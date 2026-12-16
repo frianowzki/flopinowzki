@@ -13,6 +13,12 @@ Auth: header `X-Claim-Token` or `?token=`, compared against
 <state>/trigger.token. No token, no run - and the token never
 appears in a response, a log line or this file.
 
+PUBLIC BY DESIGN: /api/status (balance, vouchers, spend, grants) and /api/wake-all
+(pings every box in boxes.json) answer without a token, because /wake loads them from
+the browser and has nowhere to keep one. If port 3000 is published on the internet,
+anyone can read those numbers and trigger a wake. Set FLOP_GATE_STATUS=1 to require
+FLOP_VIEW_TOKEN on both; the wake pages then need ?t=<token> in their URL.
+
 A request to a published port wakes a paused sandbox, which is what makes a daily
 job possible on a machine that idles: something outside pings it, it wakes, the
 job runs. The status page only reads files the farm already writes, so it costs
@@ -35,6 +41,8 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
 # layout is baked in
 WORK = os.environ.get("FLOP_STATE") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEW_TOKEN = os.environ.get("FLOP_VIEW_TOKEN", "")
+# off: the wake page can fetch without a token. on: every JSON endpoint needs one.
+GATE_STATUS = os.environ.get("FLOP_GATE_STATUS", "") not in ("", "0", "false", "no")
 BOT_URL = os.environ.get("FLOP_BOT_URL", "https://t.me/")
 
 SCRIPT = os.environ.get("FLOP_DAILY_SCRIPT") or os.path.join(WORK, "daily.sh")
@@ -468,6 +476,17 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, payload, extra=None):
         self._send(code, json.dumps(payload).encode(), "application/json", extra)
 
+    def _view_ok(self):
+        """X-Farm-Token header or ?t=, compared against FLOP_VIEW_TOKEN."""
+        got = self.headers.get("X-Farm-Token", "")
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        for pair in query.split("&"):
+            key, _, value = pair.partition("=")
+            if key == "t":
+                got = value
+                break
+        return bool(got) and hmac.compare_digest(got, VIEW_TOKEN)
+
     def _token_ok(self):
         expected = load_token()
         if not expected:
@@ -518,6 +537,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         if path == "/api/wake-all":
+            if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                self._json(403, {"error": "forbidden"})
+                return
             self._json(200, {"boxes": wake_all(), "at": wib_clock()})
             return
         if path == "/wake-all":
@@ -558,6 +580,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"box": box_label(), "action": action, "text": view(action)})
             return
         if path == "/api/status":
+            if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                self._json(403, {"error": "forbidden"})
+                return
             self._json(200, status_snapshot())
             return
         if path == "/claim/status":

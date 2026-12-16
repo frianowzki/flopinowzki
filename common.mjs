@@ -88,7 +88,8 @@ export function loadConfig(path) {
     if (typeof cfg[k] === 'string' && !cfg[k].trim()) delete cfg[k]
   }
   if (cfg.faucet && !/^https?:\/\//i.test(cfg.faucet)) cfg.faucet = 'https://' + cfg.faucet
-  if (cfg.rpc && !/^wss?:\/\//i.test(cfg.rpc)) cfg.rpc = 'wss://' + cfg.rpc
+  // an operator may put an http(s) endpoint in the config: connect() accepts it, so do not prefix it
+  if (cfg.rpc && !/^(wss?|https?):\/\//i.test(cfg.rpc)) cfg.rpc = 'wss://' + cfg.rpc
   cfg.wallets = cfg.wallets.map((w) => ({ ...w, proxy: (w.proxy || '').trim() }))
   cfg.base = base
   return cfg

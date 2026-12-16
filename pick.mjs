@@ -9,7 +9,7 @@
 //   node pick.mjs                 -> miner|endpoint|model|floor   (exit 1 when none available)
 //   node pick.mjs --failed <addr> -> park <addr> for 30 minutes
 //   node pick.mjs --ok <addr>     -> clear <addr> from the cooldown
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -29,6 +29,7 @@ const load = () => {
 }
 // write through a temp file so a crash mid-write cannot leave a truncated JSON behind
 const save = (o) => {
+  mkdirSync(dirname(FILE), { recursive: true })
   const tmp = `${FILE}.${process.pid}.tmp`
   writeFileSync(tmp, JSON.stringify(o, null, 1))
   renameSync(tmp, FILE)
@@ -45,6 +46,7 @@ const loadStats = () => {
   catch { return {} }
 }
 const saveStats = (o) => {
+  mkdirSync(dirname(STATS), { recursive: true })
   const tmp = `${STATS}.${process.pid}.tmp`
   writeFileSync(tmp, JSON.stringify(o, null, 1))
   renameSync(tmp, STATS)

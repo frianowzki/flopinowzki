@@ -254,8 +254,12 @@ async function freeFlop(addr) {
 async function addressOf(w) {
   if (addresses.has(w.name)) return addresses.get(w.name)
   await cryptoWaitReady()
-  const pair = new Keyring({ type: 'ed25519', ss58Format: 42 })
-    .addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
+  const json = JSON.parse(readFileSync(w.keystore, 'utf8'))
+  if (json.address) {            // clear in the keystore: no need to unlock just for the address
+    addresses.set(w.name, json.address)
+    return json.address
+  }
+  const pair = new Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(json)
   pair.decodePkcs8(password(w))
   addresses.set(w.name, pair.address)
   return pair.address

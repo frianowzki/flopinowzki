@@ -47,7 +47,10 @@ async function addressFrom(addr, cfgPath) {
   await cryptoWaitReady()
   const w = (cfg.wallets || [])[0]
   if (!w) { console.error('no wallet in config — pass --address <ss58>'); process.exit(2) }
-  const pair = new Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
+  // read-only: the address is stored in clear, so a monitoring host without the passphrase still works
+  const json = JSON.parse(readFileSync(w.keystore, 'utf8'))
+  if (json.address) return json.address
+  const pair = new Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(json)
   pair.decodePkcs8(password(w))
   return pair.address
 }

@@ -46,7 +46,8 @@ async function pass(w) {
   for (const l of lines) {
     let j
     try { j = JSON.parse(l) } catch { continue }
-    if (j.ok && j.call === 'timeout') { back += Number(j.escrowFlop || 0); closed++ }
+    // expireForceOpen closes a pendingAck channel and gives the escrow back too
+    if (j.ok && (j.call === 'timeout' || j.call === 'expireForceOpen')) { back += Number(j.escrowFlop || 0); closed++ }
     else if (j.ok && /finalize/i.test(j.call || '')) closed++
     // NOT_DUE is the normal state of a channel waiting for its deadline: logging it every sweep
     // buried the real errors

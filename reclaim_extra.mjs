@@ -40,8 +40,14 @@ const BASE_OPEN_FLOP = 0.0121   // measured at 1x; fee = base x nextFeeMultiplie
 let _agent = null
 function agent() {
   if (_agent) return _agent
+  const json = JSON.parse(readFileSync(KEYSTORE, 'utf8'))
+  if (json.address) {
+    // the address is stored in clear; decrypting here broke --dry-run on any host without a password
+    _agent = json.address
+    return _agent
+  }
   const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
-  const acc = kr.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
+  const acc = kr.addFromJson(json)
   acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
   _agent = acc.address
   return _agent
@@ -102,7 +108,8 @@ async function main() {
   const api = await connectFlopApi(rpcUrl, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
   const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const account = keyring.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
-  account.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
+  // --dry-run never signs, so it must not need the passphrase: that is what broke the Expired view
+  if (!DRY) account.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
 
   let mult = 0
   try { mult = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18 } catch {}
@@ -110,11 +117,18 @@ async function main() {
   const feeEst = BASE_OPEN_FLOP * (mult || 1)
 
   if (!CHANNEL && !ALL) {
-    out({ ok: false, code: 'ARGS', message: 'need --channel or --all' }); process.exit(2)
+    out({ ok: false, code: 'ARGS', message: 'need --channel or --all' })
+    try { await api.disconnect() } catch {}
+    process.exitCode = 2
+    return
   }
   const ids = CHANNEL ? [CHANNEL] : (await openChannels()).map((c) => c.channelId)
   // a healthy wallet has nothing to close: exit 0 so the caller does not log a false error
-  if (!ids.length) { out({ ok: true, closed: 0, message: 'no open channel' }); process.exit(0) }
+  if (!ids.length) {
+    out({ ok: true, closed: 0, message: 'no open channel' })
+    try { await api.disconnect() } catch {}
+    return
+  }
 
   for (const id of ids) {
     const raw = await api.query.computeChannel.channels(id)
