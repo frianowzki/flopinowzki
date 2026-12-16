@@ -10,7 +10,10 @@
 #   * a miner that opens a channel and never settles burns the open fee and locks the escrow
 #     until the deadline, so it is parked for 30 minutes instead of being retried at once.
 #
-# The channel deadline (--duration) must stay well above the time a miner needs to finish. A
+# The channel deadline (--duration, in blocks) must stay well above the time a miner needs to finish,
+# but every block past that is escrow sitting idle when a miner walks away. 900 blocks was ~90 minutes;
+# 240 (~24 min) still covers the 600 s session timeout with room, and a failed session is reclaimable
+# four times sooner. A
 # 300 s deadline aborted every session before settlement, which looks exactly like a lazy miner
 # but is our own clock: 900 s is the value that settles.
 #
@@ -86,7 +89,7 @@ for i in $(seq 1 "$ROUNDS"); do
   out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$PASSFILE" 2>/dev/null)}" \
         timeout 640 node session.mjs --keystore "$KS" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
-        --escrow "$ESCROW" --max-tokens "$MAX_TOKENS" --timeout 600 --duration 900 \
+        --escrow "$ESCROW" --max-tokens "$MAX_TOKENS" --timeout 600 --duration "${FLOP_SESSION_DURATION:-240}" \
         --fee-ceiling "$FEE_CEILING" 2>&1 \
         | grep -oE '\{"ok":[^\n]*' | tail -1)
 
