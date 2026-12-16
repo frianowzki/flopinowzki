@@ -118,6 +118,8 @@ User=$RUN_USER
 Group=$RUN_USER
 Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=FLOP_STATE=$STATE
+Environment=FLOP_CONFIG=$DIR/config.json
 Type=simple
 ExecStart=/usr/bin/python3 /usr/local/lib/keepawake/health.py 3000
 Restart=always
