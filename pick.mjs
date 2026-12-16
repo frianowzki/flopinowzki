@@ -38,6 +38,13 @@ const save = (o) => {
 const args = process.argv.slice(2)
 if (args[0] === '--failed' && args[1]) {
   const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
+  // a miner that timed out has to lose standing, or a single lucky session keeps it at the top
+  const s0 = existsSync(STATS) ? JSON.parse(readFileSync(STATS, 'utf8')) : {}
+  const cur = s0[args[1]] || {}
+  s0[args[1]] = { ...cur, ok: cur.ok || 0, fail: (cur.fail || 0) + 1 }
+  const tmp = `${STATS}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(s0, null, 1))
+  renameSync(tmp, STATS)
   console.log(`parked ${args[1].slice(0, 12)}... for 30 min`); process.exit(0)
 }
 const loadStats = () => {
@@ -55,9 +62,16 @@ const saveStats = (o) => {
 if (args[0] === '--ok' && args[1]) {
   const o = load(); if (o[args[1]]) { delete o[args[1]]; save(o) }
   // a miner that settles is worth remembering: the same machines tend to keep settling, while a
-  // rotation that forgets this keeps walking back into the ones that never answer
+  // rotation that forgets this keeps walking back into the ones that never answer. The G_n of the
+  // session is recorded too: settling often is not the same as settling usefully, and a 1.7B machine
+  // that settles nine times still did less work than one 32B session.
   const s = loadStats()
-  s[args[1]] = { ok: ((s[args[1]] || {}).ok || 0) + 1, fail: (s[args[1]] || {}).fail || 0 }
+  const prev = s[args[1]] || {}
+  const gn = Number(args[2] || 0)
+  const rec = { ok: (prev.ok || 0) + 1, fail: prev.fail || 0 }
+  if (prev.gnSum || prev.gnN) { rec.gnSum = prev.gnSum || 0; rec.gnN = prev.gnN || 0 }
+  if (Number.isFinite(gn) && gn > 0) { rec.gnSum = (rec.gnSum || 0) + gn; rec.gnN = (rec.gnN || 0) + 1 }
+  s[args[1]] = rec
   saveStats(s)
   process.exit(0)
 }
@@ -75,8 +89,22 @@ try {
 if (!ready.length) { console.error('no ready miners - run scan.mjs first'); process.exit(1) }
 
 const stats = loadStats()
+// work and reliability together: G_n per session, discounted by how often the machine actually settles.
+// Laplace smoothing keeps a miner with no history in the running instead of writing it off unseen.
+const scoreOf = (m) => {
+  const s = stats[m] || {}
+  const ok = s.ok || 0
+  const fail = s.fail || 0
+  const rate = (ok + 1) / (ok + fail + 2)
+  const gn = s.gnN ? s.gnSum / s.gnN : 0
+  return gn * rate
+}
 const open = ready.filter((r) => !cooldown[r.miner]).sort((a, b) => {
-    // proven settlers first, then the cheapest floor
+    // work first: a miner that produced more G_n per session beats one that merely settles often.
+    // Then proven settlers, then the cheapest floor.
+    const sa2 = scoreOf(a.miner)
+    const sb2 = scoreOf(b.miner)
+    if (sa2 !== sb2) return sb2 - sa2
     const sa = (stats[a.miner] || {}).ok || 0
     const sb = (stats[b.miner] || {}).ok || 0
     if (sa !== sb) return sb - sa
@@ -86,5 +114,22 @@ const open = ready.filter((r) => !cooldown[r.miner]).sort((a, b) => {
   })
 if (!open.length) { console.error('every ready miner is in cooldown'); process.exit(1) }
 
-const best = open[0]
+// A model preference chain: pick from the most productive model first and fall back only when it has
+// nothing usable (no ready miner, every one cooled down, or a floor above the escrow we want to spend).
+// FLOP_MODEL_ORDER="32b-fp8,14b" asks for the big model and accepts the smaller one as a fallback.
+const order = String(process.env.FLOP_MODEL_ORDER || '')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+const escrow = Number(process.env.FLOP_ESCROW || 0)
+let pool = open
+if (order.length) {
+  for (const want of order) {
+    const inModel = open.filter((r) => String(r.model || '').toLowerCase().includes(want))
+    const affordable = escrow > 0
+      ? inModel.filter((r) => !Number.isFinite(r.floor) || r.floor <= escrow)
+      : inModel
+    if (affordable.length) { pool = affordable; break }
+  }
+}
+
+const best = pool[0]
 console.log([best.miner, best.endpoint, best.model, best.floor ?? ''].join('|'))

@@ -8,7 +8,8 @@ so a run can be described by a name instead of a dozen numbers.
 | `conservative` | 1 | 40 FLOP | first run, or a wallet under ~20 FLOP |
 | `balanced` | 10, up to 80 | 500 FLOP | the default: fills the daily refill allowance |
 | `aggressive` | 40, up to 120 | 500 FLOP | above ~200 FLOP, when a failed round is affordable |
-| `tiny` | 1 | 30 FLOP | a wallet under ~15 FLOP: one FLOP per round farms the refill floor |
+| `tiny` | 3, up to 6 | 30 FLOP | a wallet under ~15 FLOP: farms the refill floor with the smallest round that can still be closed |
+| `gn-max` | 10, up to 20 | 500 FLOP | when what matters is G_n (work) rather than escrow: biggest model first, 1024 output tokens |
 | `claim-only` | none | 0 | after a heavy day, or while a channel is still locked |
 
 ## Why 500 FLOP of spend
@@ -56,12 +57,23 @@ node transfer.mjs --keystore wallet.json --to <new-address> --amount 25
 25 FLOP is enough to open a ~12 FLOP session, which settles, which earns a 24 FLOP refill — the
 loop then grows on the faucet's 2x instead of on your balance.
 
-## Why `tiny` spends 1 FLOP
 
-A refill pays **the larger of 10 FLOP or twice the spend**. Below 5 FLOP of spend the floor is the
-bigger number, so 1 FLOP spent comes back as 10 — about ten times the outlay, where any larger
-escrow only ever doubles. What limits a tiny wallet is therefore not its balance but the three
-grants an IP gets in 24 hours: three single-FLOP rounds, three tens, roughly +25 a day after fees.
+## Why `gn-max` asks for 32B and 1024 tokens
 
-The fee is the reason not to go below one: an open costs about 1.2 FLOP whatever the escrow, so a
+`G_n = effective-FLOPs / 1e9` is the network's work unit, and it follows the model and the tokens
+generated, not the escrow. Measured on-chain from this wallet: 32B-FP8 returned ~72,000 G_n a session
+(escrow 10, 512 tokens), 14B ~15,800, 8B ~12,300 and 1.7B ~1,900. Doubling the output token budget
+doubles the generated term, which is the largest lever available to an agent. `pick.mjs` ranks miners
+by `average G_n x settle rate`, and falls back to 14B when no 32B miner is usable.
+
+## Why `tiny` spends 3 FLOP and not 1
+
+A refill pays **the larger of 10 FLOP or twice the spend**, so below 5 FLOP the floor decides and the
+ratio is the same whether the round was 1 or 3. What separates them is failure: a one-FLOP channel that
+never settles cannot be closed for less than it holds — `reclaim` reports `SKIP_NOT_WORTH_FEE` and the
+FLOP stays locked — while three FLOP is still worth closing. Four such one-FLOP channels were found
+stranded on one wallet before this changed.
+
+The fee is the reason not to go below three: an open costs about 1.2 FLOP whatever the escrow, so a
 round has to spend enough to make that back, and the floor takes care of the rest.
+

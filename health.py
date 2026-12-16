@@ -357,13 +357,22 @@ def http_json(url, timeout=25):
 
 def wallet_address():
     """The keystore carries the address in clear: no passphrase, no signing, just the number."""
-    cfg = os.environ.get("FLOP_CONFIG") or "config.json"
-    if not os.path.isabs(cfg):
-        cfg = os.path.join(DIR, cfg)
-    try:
-        with open(cfg, "r", encoding="utf-8") as fh:
-            ks = ((json.load(fh).get("wallets") or [{}])[0]).get("keystore", "")
-    except (OSError, ValueError):
+    # three layouts in the wild: FLOP_CONFIG (the main host keeps its config outside the repo), the
+    # repo's own config.json (a box), and a config.json at the state root
+    candidates = []
+    if os.environ.get("FLOP_CONFIG"):
+        c = os.environ["FLOP_CONFIG"]
+        candidates.append(c if os.path.isabs(c) else os.path.join(DIR, c))
+    candidates += [os.path.join(DIR, "config.json"), os.path.join(WORK, "config.json")]
+    ks = ""
+    for cfg in candidates:
+        try:
+            with open(cfg, "r", encoding="utf-8") as fh:
+                ks = ((json.load(fh).get("wallets") or [{}])[0]).get("keystore", "")
+            break
+        except (OSError, ValueError):
+            continue
+    if not ks:
         return ""
     if not ks:
         return ""

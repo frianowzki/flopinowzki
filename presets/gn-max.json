@@ -1,0 +1,26 @@
+{
+  "name": "gn-max",
+  "summary": "Maksimalkan kerja (G_n) per sesi: model terbesar dulu, fallback ke yang lebih kecil, output panjang.",
+  "why": "G_n = effective-FLOPs / 1e9 dan jaringan menghitung kerja dari model + token yang dihasilkan, bukan dari besar escrow. Data on-chain wallet ini: Qwen3-32B-FP8 menghasilkan ~72.000 G_n per sesi (escrow 10, 512 token) sementara Qwen3-14B ~15.800 dan Qwen3-1.7B ~1.900. Kalau aturan voucher min(escrow, G_n x 2e-8) ditegakkan, G_n inilah satu-satunya yang tersisa bernilai. Preset ini memilih 32B lebih dulu, jatuh ke 14B kalau semua miner 32B sedang cooldown atau floor-nya di atas escrow, dan menaikkan output ke 1024 token karena G_n mengikuti token yang dihasilkan.",
+  "env": {
+    "FLOP_MODEL_ORDER": "32b-fp8,14b",
+    "FLOP_MIN_ESCROW": "10",
+    "FLOP_MAX_ESCROW": "20",
+    "FLOP_MAX_TOKENS": "1024",
+    "FLOP_RESERVE": "15",
+    "FLOP_DAILY_SPEND_TARGET": "500",
+    "FLOP_GRANTS_PER_DAY": "3"
+  },
+  "config": {
+    "escrow": 10,
+    "escrowMax": 20,
+    "claimMinHours": 0,
+    "requireBalance": true
+  },
+  "notes": [
+    "Escrow 10 adalah titik di mana 32B sudah memberi ~72.000 G_n; escrow 1 hanya ~3.400 karena sesi tidak bisa 'membeli' kerja sebanyak itu dengan saldo sekecil itu.",
+    "pick.mjs memeringkat miner dengan skor = rata-rata G_n per sesi x tingkat settle (Laplace), jadi miner yang sering settle tapi menghasilkan sedikit G_n tidak lagi selalu menang.",
+    "Kalau semua miner 32B diparkir 30 menit karena gagal, ronde berikutnya otomatis memakai 14B — tidak ada yang perlu diubah manual.",
+    "Setelah sesi settle, push.sh mencatat gn ke logs/settlements.log dan ke miner-stats.json, jadi peringkat miner makin akurat dengan sendirinya."
+  ]
+}

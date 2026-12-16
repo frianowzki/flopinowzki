@@ -26,6 +26,8 @@ cd "$FLOP_DIR" || exit 1
 ROUNDS=${1:-3}
 CFG=${FLOP_CONFIG:-config.json}
 ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
+# output tokens per session: G_n counts generated work, so this is the main lever on it
+MAX_TOKENS=${FLOP_MAX_TOKENS:-512}
 KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 PASSFILE=${FLOP_PASSFILE:-wallets/password.txt}
 COOLDOWN=$FLOP_STATE/miner-cooldown.json
@@ -53,7 +55,9 @@ for i in $(seq 1 "$ROUNDS"); do
     echo "balance $bal too low for escrow $ESCROW, stopping"; break
   fi
 
-  pick=$(node "$FLOP_DIR/pick.mjs" 2>&1)
+  # pick.mjs reads FLOP_MODEL_ORDER and FLOP_ESCROW: the operator can ask for a model, and a floor
+  # above the escrow we are willing to spend is not a candidate
+  pick=$(FLOP_ESCROW="$ESCROW" node "$FLOP_DIR/pick.mjs" 2>&1)
   case "$pick" in
     *"|"*) : ;;
     *) echo "$pick"; break;;
@@ -65,7 +69,7 @@ for i in $(seq 1 "$ROUNDS"); do
   out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$PASSFILE" 2>/dev/null)}" \
         timeout 640 node session.mjs --keystore "$KS" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
-        --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 \
+        --escrow "$ESCROW" --max-tokens "$MAX_TOKENS" --timeout 600 --duration 900 \
         --fee-ceiling "$FEE_CEILING" 2>&1 \
         | grep -oE '\{"ok":[^\n]*' | tail -1)
 
@@ -114,7 +118,7 @@ print(d.get("gn") if d.get("gn") is not None else "")' 2>/dev/null)
       >> "${FLOP_STATE:-.}/logs/settlements.log" 2>/dev/null || true
   fi
   if [ "$settled" = "1" ]; then
-    node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
+    node "$FLOP_DIR/pick.mjs" --ok "$miner" "${gn:-0}" >/dev/null 2>&1
     echo "  settled"
   else
     echo "  no settlement and no voucher mint - parking this miner for 30 min, journalled for a late mint"
