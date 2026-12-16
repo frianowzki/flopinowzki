@@ -67,7 +67,7 @@ for i in $(seq 1 "$ROUNDS"); do
         --miner "$miner" --endpoint "$ep" --model "$model" \
         --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 \
         --fee-ceiling "$FEE_CEILING" 2>&1 \
-        | grep -oE '\{"ok":[^\n]{0,160}' | tail -1)
+        | grep -oE '\{"ok":[^\n]*' | tail -1)
 
   settled=0
   case "$out" in *'"ok":true'*) settled=1;; esac
@@ -97,6 +97,22 @@ for i in $(seq 1 "$ROUNDS"); do
     done
   fi
 
+  # G_n is the network's own work unit (effective-FLOPs / 1e9) and it only appears in the settlement
+  # object the client prints; the old 160-char cut discarded it. Recorded here because a closed channel
+  # is pruned from storage and the settlement event goes with it.
+  if [ "$settled" = "1" ]; then
+    gn=$(printf '%s' "$out" | python3 -c 'import sys,json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("")
+    raise SystemExit
+print(d.get("gn") if d.get("gn") is not None else "")' 2>/dev/null)
+    mkdir -p "${FLOP_STATE:-.}/logs" 2>/dev/null || true
+    printf '%s gn=%s escrow=%s miner=%s model=%s voucher=%s\n' \
+      "$(date -u +%FT%TZ)" "${gn:-?}" "$ESCROW" "$miner" "$model" "${v0:-?}->${v1:-?}" \
+      >> "${FLOP_STATE:-.}/logs/settlements.log" 2>/dev/null || true
+  fi
   if [ "$settled" = "1" ]; then
     node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
     echo "  settled"
