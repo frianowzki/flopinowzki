@@ -49,6 +49,23 @@ if [ ! -f ready-miners.json ] || [ "$(find ready-miners.json -mmin +10 2>/dev/nu
 fi
 
 for i in $(seq 1 "$ROUNDS"); do
+  # The chain multiplies every fee by transactionPayment.nextFeeMultiplier. At 58x a small channel
+  # costs almost its escrow to open and miners stop serving small escrows at all, so the cheapest
+  # move is to wait: a failed session costs about one successful one. fees.mjs also reports the
+  # smallest escrow a miner has a reason to serve at the current multiplier.
+  feeinfo=$(node "$FLOP_DIR/fees.mjs" 2>/dev/null || true)
+  feemult=$(printf '%s' "$feeinfo" | awk '{print $1}')
+  feemode=$(printf '%s' "$feeinfo" | awk '{print $2}')
+  feefloor=$(printf '%s' "$feeinfo" | awk '{print $3}')
+  if [ "${feemode:-unknown}" = "wait" ]; then
+    echo "fee gate: multiplier ${feemult}x is above ${FLOP_MAX_FEE_MULT:-30}x - no new session this round"
+    break
+  fi
+  if [ -n "${feefloor:-}" ] && awk "BEGIN{exit !($feefloor > $ESCROW)}"; then
+    echo "escrow $ESCROW is below the ${feemode} fee floor - raising to $feefloor"
+    ESCROW=$feefloor
+  fi
+
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) echo "cannot read balance after retries, stopping"; break;; esac
   if awk "BEGIN{exit !($bal < $ESCROW + 2)}"; then

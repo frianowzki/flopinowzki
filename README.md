@@ -175,6 +175,22 @@ account per rolling 24 hours. Straight from the faucet's own description:
 So spending half the balance and then claiming turns `10 -> 5 spent -> +10 back -> 15`, and the
 next cycle starts from a bigger number. `refillFlop: 10` in `/limits` is a floor, not a ceiling.
 
+**A high fee multiplier makes every session a loss, so `push.sh` checks it first.** Every
+transaction is multiplied by `transactionPayment.nextFeeMultiplier` (1x on empty blocks, 50-60x when
+they are full; the runtime caps at 100x and the SDK refuses to open above 50x). At 58x a small channel
+costs almost its escrow to open, miners stop serving escrows below roughly 3.3 FLOP because the
+evidence fee eats the payment, and one failed session costs about one successful one. `fees.mjs`
+reports the multiplier, the mode and the smallest escrow worth opening:
+
+```bash
+node fees.mjs            # 36.17 wait 3.3 0.4
+node fees.mjs --gate     # exit 3 = do not open anything now
+```
+
+`push.sh` refuses to open a session while the mode is `wait` (default limit 30x, `FLOP_MAX_FEE_MULT`)
+and raises the escrow to the mode floor otherwise, so a round at 38x does not quietly burn 0.5 FLOP on
+a channel no miner wants. The bot shows the same numbers behind the `⛽ Fee` button.
+
 **Three grants per IP per day is the limit that actually binds.**
 
 ```

@@ -106,7 +106,7 @@ const KEYBOARD = (idx = 0) => ({
     [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
     [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }],
     [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '📐 G_n', callback_data: `a:gn:${idx}` }],
-    [{ text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
+    [{ text: '⛽ Fee', callback_data: `a:fees:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 })
@@ -120,12 +120,12 @@ const detailBar = (action, idx) => ({
     [{ text: '🔁 Refresh', callback_data: `a:${action}:${idx}` }],
   ],
 })
-const kbFor = (action, idx) => (['home', 'status', 'boxes', 'calc', 'gn'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
+const kbFor = (action, idx) => (['home', 'status', 'boxes', 'calc', 'gn', 'fees'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
 
 // ask the selected box for the page; fall back to this machine's own renderer for the main box
 async function remoteView(idx, action) {
   // these two read every box at once, so proxying them to one box would answer with that box's home
-  if (action === 'boxes' || action === 'calc' || action === 'gn') return view(action)
+  if (action === 'boxes' || action === 'calc' || action === 'gn' || action === 'fees') return view(action)
 
   const box = BOXES[idx] || BOXES[0]
   try {
@@ -352,6 +352,17 @@ async function view(action) {
     }
     case 'calc':
       return calculator()
+    case 'fees': {
+      // health.py owns this view: it already runs the repo scripts with the right env
+      try {
+        const tok = readFileSync(join(STATE, 'tg', 'view.token'), 'utf8').trim()
+        const r = await fetch(`http://127.0.0.1:3000/api/view?action=fees&t=${encodeURIComponent(tok)}`,
+          { signal: AbortSignal.timeout(45000) })
+        const j = await r.json()
+        if (j && typeof j.text === 'string' && j.text.trim()) return j.text
+      } catch {}
+      return '<b>Network fee</b>\nstatus page did not answer — try Refresh'
+    }
     case 'gn': {
       // health.py owns the G_n arithmetic: it knows the wallet and reads the explorer's channel index
       try {

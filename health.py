@@ -449,6 +449,24 @@ def gn_view():
     return head + f"<pre>{esc(chr(10).join(lines))}</pre>"
 
 
+def fees_view():
+    """What the chain charges right now, and whether a session is worth opening at all."""
+    raw = run_node("fees.mjs", "--json").strip()
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return "<b>Network fee</b>\ncould not read the multiplier from the RPC"
+    mult = d.get("multiplier")
+    mode = d.get("mode")
+    gate = "wait" if mode == "wait" else "open"
+    return (f"<b>Network fee</b>\n"
+            f"multiplier : <b>{'?' if mult is None else f'{mult:.2f}'}x</b>\n"
+            f"mode       : {esc(str(mode))}\n"
+            f"min escrow : {d.get('floorFlop')} FLOP\n"
+            f"reserve    : {int(100 * float(d.get('reserveFrac') or 0))}% of escrow\n"
+            f"gate       : <b>{gate}</b> (limit {d.get('maxFeeMult')}x)")
+
+
 def view(action):
     """The same pages the bot shows, rendered here so any box can serve them over HTTP."""
     snap = status_snapshot()
@@ -512,6 +530,8 @@ def view(action):
         return f"<b>Open channels</b> ({len(rows)})\n<pre>{esc(chr(10).join(lines))}</pre>"
     if action == "gn":
         return gn_view()
+    if action == "fees":
+        return fees_view()
     return view("home")
 
 
