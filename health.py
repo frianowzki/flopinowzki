@@ -346,6 +346,100 @@ def box_label():
     return os.environ.get("FLOP_LABEL") or "FLOP farm"
 
 
+EXPLORER = os.environ.get("FLOP_EXPLORER", "https://testnet.flopscan.io")
+
+
+def http_json(url, timeout=25):
+    req = urllib.request.Request(url, headers={"user-agent": "flop-health/1", "accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def wallet_address():
+    """The keystore carries the address in clear: no passphrase, no signing, just the number."""
+    cfg = os.environ.get("FLOP_CONFIG") or "config.json"
+    if not os.path.isabs(cfg):
+        cfg = os.path.join(DIR, cfg)
+    try:
+        with open(cfg, "r", encoding="utf-8") as fh:
+            ks = ((json.load(fh).get("wallets") or [{}])[0]).get("keystore", "")
+    except (OSError, ValueError):
+        return ""
+    if not ks:
+        return ""
+    # the keystore is relative to the repo on a box and to the state dir on the main host
+    for path in (ks, os.path.join(DIR, ks), os.path.join(WORK, ks)):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return str(json.load(fh).get("address", ""))
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
+def _flop(units):
+    try:
+        return int(str(units)) / 1e18
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def gn_view():
+    """G_n (effective-FLOPs / 1e9) per model, and what one voucher cost in work.
+
+    Escrow does not decide G_n: a 200 FLOP session that answers in twenty tokens does less work than
+    a 50 FLOP session that fills its token budget. The explorer keeps aggregateGn per channel after
+    the channel leaves storage, so this is the only place that number survives.
+    """
+    addr = wallet_address()
+    if not addr:
+        return "<b>G_n</b>\nno wallet address in config.json"
+    names = {}
+    try:
+        for m in http_json(f"{EXPLORER}/api/models").get("models", []):
+            nm = (m.get("metadata") or {}).get("name")
+            if m.get("modelHash") and nm:
+                names[str(m["modelHash"]).lower()] = nm
+    except (OSError, ValueError):
+        pass
+    try:
+        rows = http_json(f"{EXPLORER}/api/compute-channels?agent={addr}&limit=500").get("data", [])
+    except (OSError, ValueError):
+        return "<b>G_n</b>\nthe explorer did not answer"
+    gn = escrow = settled = 0
+    per = {}
+    for r in rows:
+        g = int(r.get("aggregateGn") or 0)
+        e = _flop(r.get("escrow"))
+        escrow += e
+        if "settled" in str(r.get("status", "")).lower():
+            settled += 1
+            gn += g
+            key = str(r.get("modelHash") or "unknown").lower()
+            row = per.setdefault(key, {"name": names.get(key, key[:10]), "n": 0, "gn": 0})
+            row["n"] += 1
+            row["gn"] += g
+    snap = status_snapshot()
+    vouchers = snap.get("vouchers")
+    per_voucher = int(gn / vouchers) if vouchers else None
+    lines = [f"{'model':24} {'sesi':>5} {'G_n/sesi':>9}"]
+    for row in sorted(per.values(), key=lambda x: -x["gn"])[:6]:
+        avg = int(row["gn"] / row["n"]) if row["n"] else 0
+        lines.append(f"{row['name'][:24]:24} {row['n']:>5} {avg:>9,}")
+    head = (f"<b>Kerja (G_n)</b> — effective-FLOPs / 1e9\n"
+            f"channel {len(rows)} · settle {settled}\n"
+            f"G_n <b>{gn:,}</b> · escrow {escrow:,.2f} FLOP\n"
+            f"G_n/sesi {int(gn / settled) if settled else 0:,} · "
+            f"G_n/FLOP {int(gn / escrow) if escrow else 0:,}\n"
+            f"G_n/voucher {per_voucher:,}\n" if per_voucher else
+            f"<b>Kerja (G_n)</b> — effective-FLOPs / 1e9\n"
+            f"channel {len(rows)} · settle {settled}\n"
+            f"G_n <b>{gn:,}</b> · escrow {escrow:,.2f} FLOP\n"
+            f"G_n/sesi {int(gn / settled) if settled else 0:,} · "
+            f"G_n/FLOP {int(gn / escrow) if escrow else 0:,}\n")
+    return head + f"<pre>{esc(chr(10).join(lines))}</pre>"
+
+
 def view(action):
     """The same pages the bot shows, rendered here so any box can serve them over HTTP."""
     snap = status_snapshot()
@@ -407,6 +501,8 @@ def view(action):
         lines = [f"{str(r.get('channel'))[:10]}… {r.get('state')} {r.get('escrowFlop', '?')} FLOP"
                  for r in rows[:10]]
         return f"<b>Open channels</b> ({len(rows)})\n<pre>{esc(chr(10).join(lines))}</pre>"
+    if action == "gn":
+        return gn_view()
     return view("home")
 
 
