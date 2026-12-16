@@ -16,7 +16,7 @@
     ],
     "escrow": 3,
     "escrowMax": 6,
-    "tokens": 512,
+    "tokens": 1024,
     "sessionTimeout": 900,
     "pauseSeconds": 60,
     "maxTriesPerRound": 2,

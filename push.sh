@@ -27,7 +27,7 @@ ROUNDS=${1:-3}
 CFG=${FLOP_CONFIG:-config.json}
 ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
 # output tokens per session: G_n counts generated work, so this is the main lever on it
-MAX_TOKENS=${FLOP_MAX_TOKENS:-512}
+MAX_TOKENS=${FLOP_MAX_TOKENS:-1024}
 KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 PASSFILE=${FLOP_PASSFILE:-wallets/password.txt}
 COOLDOWN=$FLOP_STATE/miner-cooldown.json

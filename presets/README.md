@@ -62,7 +62,8 @@ loop then grows on the faucet's 2x instead of on your balance.
 
 `G_n = effective-FLOPs / 1e9` is the network's work unit, and it follows the model and the tokens
 generated, not the escrow. Measured on-chain from this wallet: 32B-FP8 returned ~72,000 G_n a session
-(escrow 10, 512 tokens), 14B ~15,800, 8B ~12,300 and 1.7B ~1,900. Doubling the output token budget
+(escrow 10, 512 tokens), 14B ~15,800, 8B ~12,300 and 1.7B ~1,900 — measured at 512, the default is
+now 1024. Doubling the output token budget
 doubles the generated term, which is the largest lever available to an agent. `pick.mjs` ranks miners
 by `average G_n x settle rate`, and falls back to 14B when no 32B miner is usable.
 
