@@ -29,7 +29,16 @@ fi
 bal=$("$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1)
 vou=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
 case "$bal" in ''|*[!0-9.]*) bal="?";; esac
-case "$vou" in ''|*[!0-9.]*) vou="?";; esac
+# the voucher number comes from the explorer, not the chain: when it hiccups the card showed "?"
+# even though the balance was fine. Keep the last good value and prefer it over a blank card.
+VO_CACHE=$FLOP_STATE/.vou-cache
+case "$vou" in
+  ''|*[!0-9.]*)
+    vou=$(cat "$VO_CACHE" 2>/dev/null | tail -1)
+    case "$vou" in ''|*[!0-9.]*) vou="?";; esac
+    ;;
+  *) printf '%s\n' "$vou" > "$VO_CACHE" 2>/dev/null || true ;;
+esac
 
 # each wallet writes its own <name>-claim.log; FLOP_CLAIM_LOG overrides, otherwise take the newest
 LOG=${FLOP_CLAIM_LOG:-}
