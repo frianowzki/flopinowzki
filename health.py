@@ -431,21 +431,21 @@ def gn_view():
     snap = status_snapshot()
     vouchers = snap.get("vouchers")
     per_voucher = int(gn / vouchers) if vouchers else None
-    lines = [f"{'model':24} {'sesi':>5} {'G_n/sesi':>9}"]
+    lines = [f"{'model':24} {'sessions':>8} {'G_n/session':>11}"]
     for row in sorted(per.values(), key=lambda x: -x["gn"])[:6]:
         avg = int(row["gn"] / row["n"]) if row["n"] else 0
         lines.append(f"{row['name'][:24]:24} {row['n']:>5} {avg:>9,}")
-    head = (f"<b>Kerja (G_n)</b> — effective-FLOPs / 1e9\n"
-            f"channel {len(rows)} · settle {settled}\n"
+    head = (f"<b>Work in G_n</b> — effective-FLOPs / 1e9\n"
+            f"channels {len(rows)} · settled {settled}\n"
             f"G_n <b>{gn:,}</b> · escrow {escrow:,.2f} FLOP\n"
-            f"G_n/sesi {int(gn / settled) if settled else 0:,} · "
-            f"G_n/FLOP {int(gn / escrow) if escrow else 0:,}\n"
-            f"G_n/voucher {per_voucher:,}\n" if per_voucher else
-            f"<b>Kerja (G_n)</b> — effective-FLOPs / 1e9\n"
-            f"channel {len(rows)} · settle {settled}\n"
+            f"G_n per session {int(gn / settled) if settled else 0:,} · "
+            f"G_n per FLOP {int(gn / escrow) if escrow else 0:,}\n"
+            f"G_n per voucher {per_voucher:,}\n" if per_voucher else
+            f"<b>Work in G_n</b> — effective-FLOPs / 1e9\n"
+            f"channels {len(rows)} · settled {settled}\n"
             f"G_n <b>{gn:,}</b> · escrow {escrow:,.2f} FLOP\n"
-            f"G_n/sesi {int(gn / settled) if settled else 0:,} · "
-            f"G_n/FLOP {int(gn / escrow) if escrow else 0:,}\n")
+            f"G_n per session {int(gn / settled) if settled else 0:,} · "
+            f"G_n per FLOP {int(gn / escrow) if escrow else 0:,}\n")
     return head + f"<pre>{esc(chr(10).join(lines))}</pre>"
 
 
