@@ -17,6 +17,11 @@ import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { loadConfig, password, log, proxiedFetch, readState, writeState, sleep, takeLock, dropLock } from './common.mjs'
 
+// Every grant that succeeds writes exactly one "GRANT ok" line, whichever path it took, so a day's
+// count is `grep -c "GRANT ok"` instead of reading daily-budget.json and guessing which of the other
+// two wordings ("200 granted", "finalized") counts as a grant.
+const grantOk = (w, tx, via) => log(w, 'claim', `GRANT ok via=${via} tx=${tx || '?'}`)
+
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const ONCE = args.includes('--once')
@@ -92,6 +97,7 @@ async function pollReceipt(w, st) {
     const waitSeconds = Math.max(5, retryAfter(pr, 20))
     if (/included|finalized/i.test(status)) {
       log(w, 'claim', `finalized tx=${pj.txHash || pj.tx_hash || ''}`)
+      grantOk(w, pj.txHash || pj.tx_hash, 'receipt')
       st.lastClaim = Date.now()
       st.nonce = null
       st.receipt = null
@@ -174,6 +180,7 @@ async function claimOnce(w) {
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
       writeState(w, 'claim', st)
       log(w, 'claim', `200 granted tx=${j.txHash || j.tx_hash || '?'}`)
+      grantOk(w, j.txHash || j.tx_hash, 'accepted')
       return { r: 'granted' }
     }
     const receipt = j.receipt || j.receiptId || st.receipt
