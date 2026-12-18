@@ -92,11 +92,15 @@ const BOXES = (() => {
 })()
 
 const shortName = (name) => String(name).replace(/\(.*\)/, '').trim().slice(0, 12)
+const ALL_IDX = BOXES.length   // pseudo-box: every wallet summed into one card
 
-const selector = (idx) => BOXES.map((b, i) => [{
-  text: `${i === idx ? '• ' : ''}${shortName(b.name)}`,
-  callback_data: `a:home:${i}`,
-}])
+const selector = (idx) => [
+  ...BOXES.map((b, i) => [{
+    text: `${i === idx ? '• ' : ''}${shortName(b.name)}`,
+    callback_data: `a:home:${i}`,
+  }]),
+  [{ text: `${idx === ALL_IDX ? '• ' : ''}🌐 ALL (${BOXES.length} wallets)`, callback_data: `a:home:${ALL_IDX}` }],
+]
 
 const KEYBOARD = (idx = 0) => ({
   inline_keyboard: [
@@ -105,33 +109,40 @@ const KEYBOARD = (idx = 0) => ({
     [{ text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
     [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
     [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }],
-    [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '📐 G_n', callback_data: `a:gn:${idx}` }],
-    [{ text: '⛽ Fee', callback_data: `a:fees:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
+    [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 })
 
 // A detail page is the same message, redrawn: the selector stays on top so switching wallet is one
 // tap from anywhere, and the way back is one row below.
-const detailBar = (action, idx) => ({
-  inline_keyboard: [
-    ...selector(idx),
-    [{ text: '⬅️ Back to dashboard', callback_data: `a:home:${idx}` }],
-    [{ text: '🔁 Refresh', callback_data: `a:${action}:${idx}` }],
-  ],
-})
-const kbFor = (action, idx) => (['home', 'status', 'boxes', 'calc', 'gn', 'fees'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
+const detailBar = (action, idx, page = 0) => {
+  const rows = [...selector(idx)]
+  if (action === 'settled') {
+    rows.push([
+      { text: '⏪ Prev', callback_data: `a:settled:${idx}:${Math.max(0, page - 1)}` },
+      { text: `📄 ${page + 1}`, callback_data: `a:settled:${idx}:${page}` },
+      { text: 'Next ⏩', callback_data: `a:settled:${idx}:${page + 1}` },
+    ])
+  }
+  rows.push([{ text: '⬅️ Back to dashboard', callback_data: `a:home:${idx}` }])
+  rows.push([{ text: '🔁 Refresh', callback_data: action === 'settled' ? `a:settled:${idx}:${page}` : `a:${action}:${idx}` }])
+  return { inline_keyboard: rows }
+}
+const kbFor = (action, idx, page = 0) => (['home', 'status', 'boxes', 'calc'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx, page))
 
 // ask the selected box for the page; fall back to this machine's own renderer for the main box
-async function remoteView(idx, action) {
+async function remoteView(idx, action, page = 0) {
   // these two read every box at once, so proxying them to one box would answer with that box's home
-  if (action === 'boxes' || action === 'calc' || action === 'gn' || action === 'fees') return view(action)
+  if (action === 'boxes' || action === 'calc') return view(action)
+  if (idx === ALL_IDX) return allView(action, page)
 
   const box = BOXES[idx] || BOXES[0]
   try {
     const base = String(box.url).replace(/\/$/, '')
     const token = box.token ? `&t=${encodeURIComponent(box.token)}` : ''
-    const url = `${base}/api/view?action=${encodeURIComponent(action)}${token}`
+    const act = action === 'settled' ? `settled:${page}` : action
+    const url = `${base}/api/view?action=${encodeURIComponent(act)}${token}`
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) })
     const j = await r.json()
     if (j && typeof j.text === 'string' && j.text.trim()) return j.text
@@ -301,6 +312,111 @@ ${lines}
 <i>Each mint raises the denominator too, so the rate falls slightly as the network grows.</i>`
 }
 
+// ---------- ALL wallets: every box summed into one card ----------
+const wibMs = (ms) => {
+  try {
+    const t = new Date(Number(ms) + WIB_MS)
+    const p = (n) => String(n).padStart(2, '0')
+    return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())} WIB`
+  } catch { return '—' }
+}
+const _n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
+const _f2 = (x) => Number(x || 0).toFixed(2)
+
+async function boxJson(box, path) {
+  const base = String(box.url).replace(/\/$/, '')
+  const q = box.token ? `${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(box.token)}` : ''
+  try {
+    const r = await fetch(`${base}${path}${q}`, { signal: AbortSignal.timeout(25000) })
+    return await r.json()
+  } catch { return null }
+}
+
+async function allBoxes() {
+  const [sts, sds] = await Promise.all([
+    Promise.all(BOXES.map((b) => boxJson(b, '/api/status'))),
+    Promise.all(BOXES.map((b) => boxJson(b, '/api/settled'))),
+  ])
+  return BOXES.map((b, i) => ({ name: shortName(b.name), st: sts[i], sd: sds[i] }))
+}
+
+async function allView(action, page = 0) {
+  const parts = await allBoxes()
+  const online = parts.filter((p) => p.st)
+  const sumField = (k) => parts.reduce((a, p) => a + (p.st ? _n(p.st[k]) : 0), 0)
+  const sds = parts.map((p) => (p.sd && !p.sd.error ? p.sd : { totals: {}, channels: [] }))
+  const t = { count: 0, escrow: 0, gn: 0, voucher: 0 }
+  for (const s of sds) for (const k of Object.keys(t)) t[k] += _n(s.totals?.[k])
+  const bal = sumField('balance'), vou = sumField('vouchers'), spent = sumField('spent'), grants = sumField('grants')
+
+  if (action === 'settled') {
+    const rows = []
+    sds.forEach((s, i) => (s.channels || []).forEach((c) => rows.push({ ...c, wallet: parts[i].name })))
+    rows.sort((a, b) => _n(b.block) - _n(a.block))
+    const per = 3
+    const pages = Math.max(1, Math.ceil(rows.length / per))
+    const pg = Math.min(Math.max(0, page), pages - 1)
+    const head = `<b>✅ Settled — ALL wallets (${parts.length})</b>\n<b>${t.count}</b> channels · escrow <b>${_f2(t.escrow)}</b> FLOP · G_n <b>${t.gn.toLocaleString('en-US')}</b> · voucher <b>${t.voucher.toFixed(4)}</b>\n<i>voucher = min(escrow, G_n × 2e-8)</i>`
+    if (!rows.length) return head + '\n\nno settled channel yet'
+    const blocks = rows.slice(pg * per, pg * per + per).map((c, i) => {
+      const n = pg * per + i + 1
+      const turns = c.turns ? `${c.turns} turns` : 'turns ?'
+      const kind = `${c.marketKind || '?'} · ${c.cooperative ? 'cooperative' : 'timeout'}`
+      return `<b>#${n} · ${wibMs(c.atMs)} · ${esc(c.wallet)}</b>\n` +
+        `escrow <b>${_f2(c.escrowFlop)}</b> · ${esc(kind)} · <b>${turns}</b>\n` +
+        `model ${esc(c.model || '?')}\n` +
+        `G_n <b>${_n(c.gn).toLocaleString('en-US')}</b> → voucher <b>+${_n(c.voucher).toFixed(4)}</b>\n` +
+        `miner ${esc(c.minerName || '—')} <code>${esc(c.miner || '?')}</code>`
+    })
+    return head + '\n\n' + blocks.join('\n\n') + `\n\n<i>page ${pg + 1}/${pages}</i>`
+  }
+
+  if (action === 'vou') {
+    const lines = parts.map((p) => `   ${esc(p.name)}: ${p.st ? _n(p.st.vouchers).toFixed(2) : 'down'}`)
+    return `<b>🎟 Vouchers — ALL wallets</b>\n\non-chain total <b>${vou.toFixed(2)}</b>\n` +
+      `settled calc <b>${t.voucher.toFixed(4)}</b> (min(escrow, G_n×2e-8))\n\n${lines.join('\n')}`
+  }
+
+  if (action === 'bal') {
+    const lines = parts.map((p) => `   ${esc(p.name)}: ${p.st ? _f2(p.st.balance) : 'down'} FLOP`)
+    return `<b>💰 Balance — ALL wallets</b>\n\n<b>${_f2(bal)}</b> FLOP total\n\n${lines.join('\n')}`
+  }
+
+  if (action === 'gn') {
+    const bym = {}
+    for (const s of sds) for (const c of (s.channels || [])) {
+      const k = c.modelHash || c.model || '?'
+      const r = bym[k] || (bym[k] = { name: c.model || k, n: 0, gn: 0 })
+      r.n++; r.gn += _n(c.gn)
+    }
+    const lines = Object.values(bym).sort((a, b) => b.gn - a.gn).slice(0, 8)
+      .map((r) => `   ${esc(r.name)}: ${r.n} ch · ${r.gn.toLocaleString('en-US')} G_n`)
+    return `<b>⚙️ G_n — ALL wallets</b>\n\n<b>${t.gn.toLocaleString('en-US')}</b> across <b>${t.count}</b> settled channels\n` +
+      `avg ${Math.round(t.gn / Math.max(1, t.count)).toLocaleString('en-US')} G_n/session\n\n<b>by model</b>\n${lines.join('\n') || '—'}`
+  }
+
+  if (action === 'faucet') return `<b>Faucet</b>\n${await faucetInfo()}`
+
+  if (action === 'miners' || action === 'expired')
+    return '<b>ALL wallets</b>\nthis view is per wallet — pick a wallet above.'
+
+  const per = parts.map((p) => {
+    const st = p.st || {}
+    const sdm = p.sd && !p.sd.error ? p.sd.totals : null
+    return `   ${esc(p.name)}: ${p.st ? _f2(st.balance) : '—'} FLOP · ${p.st ? _n(st.vouchers).toFixed(2) : '—'} 🎟 · G_n ${sdm ? _n(sdm.gn).toLocaleString('en-US') : '—'} · ${sdm ? _n(sdm.count) : '—'} settled`
+  })
+  const fstat = online[0]?.st?.faucet_status || '?'
+  const fqueue = online[0]?.st?.faucet_queue ?? '?'
+  return `<b>🌐 ALL WALLETS (${online.length}/${parts.length} online)</b>\n\n` +
+    `💰 Balance   : <b>${_f2(bal)}</b> FLOP\n` +
+    `🎟 Vouchers  : <b>${vou.toFixed(2)}</b>\n` +
+    `✅ Settled   : <b>${t.count}</b> · G_n <b>${t.gn.toLocaleString('en-US')}</b>\n` +
+    `💸 Escrow    : ${_f2(t.escrow)} FLOP → voucher <b>${t.voucher.toFixed(4)}</b>\n` +
+    `📊 Today     : ${_f2(spent)} FLOP spent · ${grants} grants\n` +
+    `🚰 Faucet    : ${esc(fstat)} · ${esc(fqueue)} waiting\n\n` +
+    `<b>by wallet</b>\n${per.join('\n')}`
+}
+
 async function view(action) {
   switch (action) {
     case 'bal': {
@@ -352,28 +468,6 @@ async function view(action) {
     }
     case 'calc':
       return calculator()
-    case 'fees': {
-      // health.py owns this view: it already runs the repo scripts with the right env
-      try {
-        const tok = readFileSync(join(STATE, 'tg', 'view.token'), 'utf8').trim()
-        const r = await fetch(`http://127.0.0.1:3000/api/view?action=fees&t=${encodeURIComponent(tok)}`,
-          { signal: AbortSignal.timeout(45000) })
-        const j = await r.json()
-        if (j && typeof j.text === 'string' && j.text.trim()) return j.text
-      } catch {}
-      return '<b>Network fee</b>\nstatus page did not answer — try Refresh'
-    }
-    case 'gn': {
-      // health.py owns the G_n arithmetic: it knows the wallet and reads the explorer's channel index
-      try {
-        const tok = readFileSync(join(STATE, 'tg', 'view.token'), 'utf8').trim()
-        const r = await fetch(`http://127.0.0.1:3000/api/view?action=gn&t=${encodeURIComponent(tok)}`,
-          { signal: AbortSignal.timeout(60000) })
-        const j = await r.json()
-        if (j && typeof j.text === 'string' && j.text.trim()) return j.text
-      } catch {}
-      return '<b>G_n</b>\nstatus page did not answer — try Refresh'
-    }
     case 'boxes':
       return boxesView()
     case 'status':
@@ -428,12 +522,13 @@ while (!stopping) {
       const cq = u.callback_query
       const parts = String(cq.data || '').split(':')
       const action = parts[1] || 'home'
-      const idx = Math.max(0, Math.min(BOXES.length - 1, Number(parts[2] || 0) || 0))
+      const idx = Math.max(0, Math.min(ALL_IDX, Number(parts[2] || 0) || 0))
+      const page = Math.max(0, Number(parts[3] || 0) || 0)
       await api('answerCallbackQuery', { callback_query_id: cq.id, text: 'reading the chain…' })
-      const text = await remoteView(idx, action)
+      const text = await remoteView(idx, action, page)
       const r = await api('editMessageText', {
         chat_id: chatId, message_id: cq.message.message_id, text, parse_mode: 'HTML',
-        reply_markup: kbFor(action, idx), disable_web_page_preview: true,
+        reply_markup: kbFor(action, idx, page), disable_web_page_preview: true,
       })
       // "message is not modified" means the card already says exactly this: answer it as a no-op
       // rather than posting a duplicate message into the chat

@@ -9,7 +9,7 @@
 //   node notify.mjs "text"        plain text (HTML escaping applied)
 //   node notify.mjs --html "<b>bold</b>"   already-valid HTML
 //   node notify.mjs --html --buttons "..."  HTML plus the inline keyboard
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, writeFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -74,11 +74,25 @@ try {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   })
+  const j = await r.json().catch(() => ({}))
   if (!r.ok) {
     // the reason is useful, the token is not: log the status and the API's own description only
-    const j = await r.json().catch(() => ({}))
     console.error(`notify: ${r.status} ${j.description || ''}`.trim())
     process.exit(1)
+  }
+  // FLOP_ALERT_TTL_S > 0: the alert is queued for deletion, so the chat does not fill up
+  const ttl = Number(process.env.FLOP_ALERT_TTL_S || 0)
+  const mid = j?.result?.message_id
+  if (ttl > 0 && mid) {
+    try {
+      const qf = join(STATE, 'tg', 'autodelete.json')
+      let q = []
+      try { q = JSON.parse(readFileSync(qf, 'utf8')) } catch {}
+      if (!Array.isArray(q)) q = []
+      q.push({ chat_id: chat, message_id: mid, delete_at: Math.floor(Date.now() / 1000) + ttl })
+      writeFileSync(qf + '.tmp', JSON.stringify(q))
+      renameSync(qf + '.tmp', qf)
+    } catch {}
   }
 } catch (e) {
   console.error(`notify: ${String(e.message).slice(0, 120)}`)
