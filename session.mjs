@@ -46,6 +46,23 @@ const parseFlop = (s) => {
   return BigInt(whole) * 10n ** 18n + BigInt((frac + '0'.repeat(18)).slice(0, 18))
 }
 
+// The whole answer is the point of paying for a session; the JSON summary only carries the first
+// 160 characters. Write it next to the state so a long review can be read back later.
+const saveReply = (model, channelId, reply) => {
+  if (typeof reply !== 'string' || !reply.trim()) return null
+  try {
+    const dir = join(STATE, 'outputs')
+    mkdirSync(dir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const safeModel = String(model || 'model').replace(/[^a-zA-Z0-9._-]/g, '_')
+    const name = `${stamp}-${safeModel}-${String(channelId || '').slice(2, 10)}.md`
+    const path = join(dir, name)
+    writeFileSync(path, reply)
+    return path
+  } catch { return null }
+}
+const channelIdOf = (result, channel, prepared) => result?.channelId || channel?.id || channel?.channelId || prepared?.channelId || null
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || join(HERE, 'state')
 const keystore = flag('keystore', 'my-wallet.json')
@@ -134,7 +151,10 @@ async function main() {
       return
     }
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
-    const prompt = flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
+    const promptFile = flag('prompt-file', '')
+    const prompt = promptFile
+      ? readFileSync(promptFile, 'utf8')
+      : flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
     if (!miner || !endpoint || !model || !password) {
       out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and FLOP_KEY_PASSWORD' })
       process.exitCode = 2
@@ -209,7 +229,7 @@ async function main() {
       out({
         ok: true, mode: 'session', ms: Date.now() - started,
         miner, endpoint, model, escrowFlop: escrow, maxTokens, feeCeiling, via, feeAtOpen: feeAt,
-        channelId: result?.channelId || channel.id || channel.channelId || prepared?.channelId || null,
+        channelId: channelIdOf(result, channel, prepared),
         state: channel.state || null,
         spentFlop: Number(before - after) / 1e18,
         settlement: settledInfo,
@@ -217,6 +237,7 @@ async function main() {
         minerPaid: settledInfo?.minerPaid ?? null,
         receipts: Array.isArray(result?.receipts) ? result.receipts.length : null,
         reply: typeof result?.reply === 'string' ? result.reply.slice(0, 160) : undefined,
+        replyFile: saveReply(model, channelIdOf(result, channel, prepared), result?.reply),
       })
     } catch (err) {
       let after = null
