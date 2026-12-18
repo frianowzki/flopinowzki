@@ -416,10 +416,11 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `scan.mjs` | scan penuh direktori dengan probe dua gate |
 | `models.mjs` | ketersediaan per model dengan probe paralel |
 | `balcached.sh` | saldo dengan cache 15 detik dan retry, untuk skrip shell |
+| `session_offer.mjs` | sesi panjang offer-open: N turn satu prompt 40k token, tunggu allowance kalibrasi, close cooperative (preset `offer-long-14b`) |
 | `deploy.sh` | menyalin file rilis ke samping target lalu rename, jadi skrip yang berjalan tidak pernah terpotong |
 | `harvest.sh` | loop escrow kecil: belanja minimum, ambil lantai 10 FLOP, ulangi |
 | `ladder.sh` | tangga bertahap: lewati ambang 5 FLOP, lalu besarkan spend sampai cap |
-| `presets/` | empat konfigurasi bernama: conservative, balanced, aggressive, claim-only |
+| `presets/` | konfigurasi bernama: conservative, balanced, aggressive, tiny, gn-max, claim-only, offer-long-14b |
 | `step.sh` | satu anak tangga per pemanggilan, jadi scheduler yang menggerakkan dan gagal = satu tick |
 | `cycle.sh` | belanja separuh saldo, ambil refill, ulangi |
 | `journal.mjs` | mencatat ronde yang settlement-nya belum terkonfirmasi, untuk rekonsiliasi |

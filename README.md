@@ -435,7 +435,7 @@ cooldown          none — spend and the cap are what bind
 | `deploy.sh` | copies release files beside the target and renames them in, so a running script is never truncated |
 | `harvest.sh` | small-escrow loop: spend the minimum, take the 10 FLOP floor, repeat |
 | `ladder.sh` | staged climb: cross the 5 FLOP threshold, then grow the spend until the cap |
-| `presets/` | four named configurations: conservative, balanced, aggressive, claim-only |
+| `presets/` | named configurations: conservative, balanced, aggressive, tiny, gn-max, claim-only, offer-long-14b |
 | `claim-until-granted.sh` | keep asking the faucet with one nonce until a grant finalises |
 | `settle-then-claim.sh` | wait for the session to close, then claim the refill |
 | `earn-loop.sh` | claim → spend 80% → settle → repeat |
@@ -450,6 +450,7 @@ cooldown          none — spend and the cap are what bind
 | `fundwatch.sh` | checks the faucet can actually pay before asking |
 | `pick.mjs` | next miner to try, skipping anyone in cooldown |
 | `bal.mjs` | free balance in FLOP on one line |
+| `session_offer.mjs` | offer-open long session: N turns of one 40k-token prompt, waits the calibration allowance, closes cooperatively (the `offer-long-14b` preset) |
 | `proof.mjs` | verifies a miner's `info-proof`: sr25519 signature over the challenge, the miner account, the model identity |
 > The `info-proof` is verified cryptographically: the session key signs the fresh challenge,
 > the miner account in the proof must equal the address the directory advertised, and the model
