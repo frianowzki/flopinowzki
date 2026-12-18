@@ -36,6 +36,10 @@ const LOG = process.env.FLOP_CLAIM_LOG || (() => {
   } catch { return join(STATE, 'logs', 'claim.log') }
 })()
 const SEEN = join(STATE, 'tg', 'seen.json')
+// every pushed alert is deleted after this many seconds (default 1h) so the chat stays clean
+if (!process.env.FLOP_ALERT_TTL_S) process.env.FLOP_ALERT_TTL_S = '3600'
+const TG_TOKEN = (() => { try { return readFileSync(join(STATE, 'tg', 'token'), 'utf8').trim() } catch { return '' } })()
+const DELETE_Q = join(STATE, 'tg', 'autodelete.json')
 const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
 const LABEL = (process.env.FLOP_LABEL || 'FLOP farm').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
 const WIB_MS = 7 * 3600 * 1000
@@ -103,6 +107,29 @@ if (seen.voucher === null) {
   log(`baseline: vouchers ${seen.voucher}, balance ${seen.balance}`)
 }
 
+async function sweepDeletes() {
+  if (!TG_TOKEN) return
+  let q
+  try { q = JSON.parse(readFileSync(DELETE_Q, 'utf8')) } catch { return }
+  if (!Array.isArray(q) || !q.length) return
+  const now = Math.floor(Date.now() / 1000)
+  const rest = []
+  for (const m of q) {
+    if (!m || !m.message_id) continue
+    if (Number(m.delete_at) > now) { rest.push(m); continue }
+    try {
+      await fetch(`https://api.telegram.org/bot${TG_TOKEN}/deleteMessage`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: m.chat_id, message_id: m.message_id }),
+        signal: AbortSignal.timeout(15000),
+      })
+    } catch {}
+  }
+  if (rest.length !== q.length) {
+    try { writeFileSync(DELETE_Q + '.tmp', JSON.stringify(rest)); renameSync(DELETE_Q + '.tmp', DELETE_Q) } catch {}
+  }
+}
+
 let tick = 0
 for (;;) {
   tick++
@@ -154,5 +181,6 @@ for (;;) {
   } catch (e) {
     log(`tick error: ${String(e.message).slice(0, 100)}`)
   }
+  try { await sweepDeletes() } catch {}
   await new Promise((r) => setTimeout(r, TICK_MS))
 }

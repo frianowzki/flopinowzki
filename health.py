@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -467,6 +468,171 @@ def fees_view():
             f"gate       : <b>{gate}</b> (limit {d.get('maxFeeMult')}x)")
 
 
+
+# ---------------------------------------------------------------- settled channels (voucher detail)
+VOUCHER_PER_GN = 2e-8          # voucher minted per G_n, capped at the escrow
+TURN_GNS = (1875781, 1896744)  # G_n of one 40k-token turn (prompt11 / prompt-full-3t)
+_NAME_CACHE = {}
+
+
+def wib_ms(ms):
+    try:
+        t = time.gmtime(int(ms) / 1000 + 7 * 3600)
+        return "%d %s %02d:%02d WIB" % (t.tm_mday, MONTHS[t.tm_mon - 1], t.tm_hour, t.tm_min)
+    except (TypeError, ValueError, OSError):
+        return "—"
+
+
+def model_names():
+    """"modelHash -> qwen/qwen3-14b; cached for six hours, the explorer is not asked per row."""
+    stamp, names = _NAME_CACHE.get("models", (0, {}))
+    if names and time.time() - stamp < 6 * 3600:
+        return names
+    out = {}
+    try:
+        for m in http_json(f"{EXPLORER}/api/models").get("models", []):
+            nm = (m.get("metadata") or {}).get("name")
+            if m.get("modelHash") and nm:
+                out[str(m["modelHash"]).lower()] = nm
+    except Exception:
+        out = {}
+    if out:
+        _NAME_CACHE["models"] = (time.time(), out)
+        return out
+    return names
+
+
+def miner_names():
+    """miner ss58 -> the short name the fleet lists carry (bitscale-m04, m42 …)."""
+    stamp, names = _NAME_CACHE.get("miners", (0, {}))
+    if names and time.time() - stamp < 6 * 3600:
+        return names
+    out = {}
+    try:
+        d = http_json("https://flopmesh.com/api/miners?all=1", timeout=20)
+        for r in ((d.get("data") or []) if isinstance(d, dict) else (d or [])):
+            if isinstance(r, dict) and r.get("miner") and r.get("name"):
+                out[str(r["miner"])] = str(r["name"])
+    except Exception:
+        out = {}
+    if out:
+        _NAME_CACHE["miners"] = (time.time(), out)
+        return out
+    return names
+
+
+def _http_json_retry(url, tries=5, pause=1.5):
+    """The explorer answers 503 'Era-T reader unavailable' about half the time: retry before giving up."""
+    last = None
+    for i in range(tries):
+        try:
+            return http_json(url)
+        except Exception as exc:
+            last = exc
+            if i + 1 < tries:
+                time.sleep(pause)
+    raise last
+
+
+def settled_cache_path():
+    return os.path.join(WORK, ".settled-cache.json")
+
+
+def settled_payload():
+    """Every settled channel of this wallet with the voucher math worked out."""
+    addr = wallet_address()
+    if not addr:
+        return {"error": "no wallet address in config"}
+    try:
+        rows = _http_json_retry(f"{EXPLORER}/api/compute-channels?agent={addr}&limit=500").get("data", [])
+    except Exception as exc:
+        # the explorer is flaky: a recent answer is better than an empty page
+        cache = read_json(settled_cache_path(), None)
+        if isinstance(cache, dict) and cache.get("channels"):
+            cache["stale"] = True
+            return cache
+        return {"error": "explorer unavailable: %s" % str(exc)[:60]}
+    models, miners = model_names(), miner_names()
+    out = []
+    for r in rows:
+        if str(r.get("status", "")).lower() != "settled":
+            continue
+        escrow = _flop(r.get("escrow"))
+        gn = int(r.get("aggregateGn") or 0)
+        turns = None
+        for d in TURN_GNS:
+            if gn and gn % d == 0:
+                turns = gn // d
+                break
+        mh = str(r.get("modelHash") or "").lower()
+        out.append({
+            "channelId": r.get("channelId"),
+            "block": int(r.get("statusBlockNumber") or 0),
+            "atMs": int((r.get("settlement") or {}).get("timestamp") or r.get("updatedAt") or 0),
+            "escrowFlop": escrow,
+            "gn": gn,
+            "voucher": min(escrow, gn * VOUCHER_PER_GN),
+            "turns": turns,
+            "model": models.get(mh) or (mh[:10] + "…" if mh else "?"),
+            "modelHash": mh,
+            "miner": r.get("miner") or "",
+            "minerName": miners.get(r.get("miner") or "", ""),
+            "cooperative": bool(r.get("cooperative")),
+            "marketKind": r.get("marketKind") or "?",
+        })
+    out.sort(key=lambda x: (x["block"], x["channelId"] or ""), reverse=True)
+    totals = {
+        "count": len(out),
+        "escrow": sum(x["escrowFlop"] for x in out),
+        "gn": sum(x["gn"] for x in out),
+        "voucher": sum(x["voucher"] for x in out),
+        "turns": sum(x["turns"] for x in out if x["turns"]),
+    }
+    payload = {"label": box_label(), "address": addr, "totals": totals, "channels": out}
+    try:
+        tmp = settled_cache_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp, settled_cache_path())
+    except OSError:
+        pass
+    return payload
+
+
+def settled_view(page=0, per_page=3):
+    d = settled_payload()
+    if d.get("error"):
+        return f"<b>✅ Settled</b>\n{esc(d['error'])}"
+    stale = " · <i>cached, explorer unreachable</i>" if d.get("stale") else ""
+    ch, t = d["channels"], d["totals"]
+    pages = max(1, (len(ch) + per_page - 1) // per_page)
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        page = 0
+    page = min(max(0, page), pages - 1)
+    chunk = ch[page * per_page:(page + 1) * per_page]
+    head = (f"<b>✅ Settled — {esc(d['label'])}</b>\n"
+            f"<b>{t['count']}</b> channels · escrow <b>{t['escrow']:.2f}</b> FLOP · "
+            f"G_n <b>{t['gn']:,}</b> · voucher <b>{t['voucher']:.4f}</b>\n"
+            f"<i>voucher = min(escrow, G_n × 2e-8)</i>")
+    head += stale
+    if not ch:
+        return head + "\n\nno settled channel yet"
+    blocks = []
+    for i, c in enumerate(chunk):
+        n = page * per_page + i + 1
+        turns = f"{c['turns']} turns" if c["turns"] else "turns ?"
+        kind = f"{c['marketKind']} · {'cooperative' if c['cooperative'] else 'timeout'}"
+        blocks.append(
+            f"<b>#{n} · {wib_ms(c['atMs'])}</b>\n"
+            f"escrow <b>{c['escrowFlop']:.2f}</b> · {esc(kind)} · <b>{turns}</b>\n"
+            f"model {esc(c['model'])}\n"
+            f"G_n <b>{c['gn']:,}</b> → voucher <b>+{c['voucher']:.4f}</b>\n"
+            f"miner {esc(c['minerName'] or '—')} <code>{esc(c['miner'] or '?')}</code>")
+    return head + "\n\n" + "\n\n".join(blocks) + f"\n\n<i>page {page + 1}/{pages}</i>"
+
+
 def view(action):
     """The same pages the bot shows, rendered here so any box can serve them over HTTP."""
     snap = status_snapshot()
@@ -507,10 +673,8 @@ def view(action):
         proven = "\n".join(f"{m[:10]}… settled {(s or {}).get('ok', 0)}x" for m, s in top) or "none yet"
         return (f"<b>Miners</b>\nready <b>{len(ready)}</b> · cooling down <b>{len(cool)}</b>\n\n"
                 f"by model:\n<pre>{esc(models)}</pre>\n\nproven settlers:\n<pre>{esc(proven)}</pre>")
-    if action == "settled":
-        detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
-        mints = [ln for ln in detail if ln.strip().startswith(tuple("0123456789"))][:8]
-        return f"<b>Recent settlements</b>\n<pre>{esc(chr(10).join(mints) or 'none yet')}</pre>"
+    if action == "settled" or action.startswith("settled:"):
+        return settled_view(action.split(":", 1)[1] if ":" in action else 0)
     if action == "expired":
         out = run_node("reclaim_extra.mjs", "--all", "--dry-run",
                        "--keystore", script_env().get("FLOP_KEYSTORE", ""),
@@ -701,8 +865,21 @@ class Handler(BaseHTTPRequestHandler):
             for pair in query.split("&"):
                 key, _, value = pair.partition("=")
                 if key == "action":
-                    action = value or "home"
+                    action = urllib.parse.unquote(value) or "home"
             self._json(200, {"box": box_label(), "action": action, "text": view(action)})
+            return
+        if path == "/api/settled":
+            if VIEW_TOKEN:
+                got = self.headers.get("X-Farm-Token", "")
+                q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
+                for pair in q0.split("&"):
+                    k, _, v = pair.partition("=")
+                    if k == "t":
+                        got = v
+                if not got or not hmac.compare_digest(got, VIEW_TOKEN):
+                    self._json(403, {"error": "forbidden"})
+                    return
+            self._json(200, settled_payload())
             return
         if path == "/api/status":
             if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
