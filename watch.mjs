@@ -134,6 +134,7 @@ let tick = 0
 for (;;) {
   tick++
   try {
+    await sweepDeletes()
     // 1. a mint: the settlement the operator actually cares about
     const vou = await vouchers()
     if (vou !== null && seen.voucher !== null && vou > seen.voucher + 0.0001) {
