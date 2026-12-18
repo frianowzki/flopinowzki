@@ -99,6 +99,20 @@ async function openChannels() {
   return [...ids.keys()].map((id) => ({ channelId: id }))
 }
 
+async function hotspotExpired() {
+  // Hotspot (flop.silknodes.io) lists this agent's expired channels with a ready timeout
+  // call; a second candidate source next to the explorer, cheap (few hundred bytes).
+  try {
+    const r = await fetch(`https://flop.silknodes.io/api/refunds?agent=${agent()}`, {
+      headers: { 'user-agent': 'flop-reclaim2', referer: 'https://flop.silknodes.io/' },
+      signal: AbortSignal.timeout(20000),
+    })
+    if (!r.ok) return []
+    const j = await r.json()
+    return (j.channels || []).map((c) => c.id).filter(Boolean)
+  } catch { return [] }
+}
+
 async function main() {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
@@ -122,7 +136,16 @@ async function main() {
     process.exitCode = 2
     return
   }
-  const ids = CHANNEL ? [CHANNEL] : (await openChannels()).map((c) => c.channelId)
+  let ids
+  if (CHANNEL) ids = [CHANNEL]
+  else {
+    let fromExplorer = []
+    try { fromExplorer = (await openChannels()).map((c) => c.channelId) } catch (e) {
+      if (process.env.FLOP_DEBUG) console.error(`explorer: ${e.message}`)
+    }
+    const fromHotspot = await hotspotExpired()
+    ids = [...new Set([...fromExplorer, ...fromHotspot])]
+  }
   // a healthy wallet has nothing to close: exit 0 so the caller does not log a false error
   if (!ids.length) {
     out({ ok: true, closed: 0, message: 'no open channel' })
