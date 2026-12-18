@@ -538,8 +538,20 @@ def settled_cache_path():
     return os.path.join(WORK, ".settled-cache.json")
 
 
+def settled_fresh(max_age=120):
+    """settled_payload() from a fresh cache; refetch only when stale."""
+    cache = read_json(settled_cache_path(), None)
+    if isinstance(cache, dict) and cache.get("channels") is not None:
+        try:
+            if time.time() - os.path.getmtime(settled_cache_path()) < max_age:
+                return cache
+        except OSError:
+            pass
+    return settled_payload()
+
+
 def settled_payload():
-    """Every settled channel of this wallet with the voucher math worked out."""
+    """Every channel of this wallet, grouped: settled (voucher math), active, expired."""
     addr = wallet_address()
     if not addr:
         return {"error": "no wallet address in config"}
@@ -548,39 +560,61 @@ def settled_payload():
     except Exception as exc:
         # the explorer is flaky: a recent answer is better than an empty page
         cache = read_json(settled_cache_path(), None)
-        if isinstance(cache, dict) and cache.get("channels"):
+        if isinstance(cache, dict) and (cache.get("channels") or cache.get("active")):
             cache["stale"] = True
             return cache
         return {"error": "explorer unavailable: %s" % str(exc)[:60]}
     models, miners = model_names(), miner_names()
-    out = []
+    out, active, expired = [], [], []
     for r in rows:
-        if str(r.get("status", "")).lower() != "settled":
-            continue
+        st = str(r.get("status", "")).lower()
         escrow = _flop(r.get("escrow"))
-        gn = int(r.get("aggregateGn") or 0)
-        turns = None
-        for d in TURN_GNS:
-            if gn and gn % d == 0:
-                turns = gn // d
-                break
         mh = str(r.get("modelHash") or "").lower()
-        out.append({
-            "channelId": r.get("channelId"),
-            "block": int(r.get("statusBlockNumber") or 0),
-            "atMs": int((r.get("settlement") or {}).get("timestamp") or r.get("updatedAt") or 0),
+        common = {
+            "channelId": r.get("channelId") or "",
             "escrowFlop": escrow,
-            "gn": gn,
-            "voucher": min(escrow, gn * VOUCHER_PER_GN),
-            "turns": turns,
             "model": models.get(mh) or (mh[:10] + "…" if mh else "?"),
             "modelHash": mh,
             "miner": r.get("miner") or "",
             "minerName": miners.get(r.get("miner") or "", ""),
-            "cooperative": bool(r.get("cooperative")),
-            "marketKind": r.get("marketKind") or "?",
-        })
-    out.sort(key=lambda x: (x["block"], x["channelId"] or ""), reverse=True)
+        }
+        if st == "settled":
+            gn = int(r.get("aggregateGn") or 0)
+            turns = None
+            for d in TURN_GNS:
+                if gn and gn % d == 0:
+                    turns = gn // d
+                    break
+            out.append({**common,
+                "block": int(r.get("statusBlockNumber") or 0),
+                "atMs": int((r.get("settlement") or {}).get("timestamp") or r.get("updatedAt") or 0),
+                "gn": gn,
+                "voucher": min(escrow, gn * VOUCHER_PER_GN),
+                "turns": turns,
+                "cooperative": bool(r.get("cooperative")),
+                "marketKind": r.get("marketKind") or "?",
+            })
+        elif st in ("open", "settling"):
+            active.append({**common,
+                "status": st,
+                "payment": r.get("paymentStatus") or "?",
+                "openedBlock": int(r.get("openedBlock") or 0),
+                "atMs": int(r.get("openedAt") or r.get("updatedAt") or 0),
+                "timeoutPath": r.get("timeoutPath") or "",
+                "marketKind": r.get("marketKind") or "?",
+            })
+        elif st in ("timedout", "expired", "closed"):
+            expired.append({**common,
+                "status": st,
+                "payment": r.get("paymentStatus") or "?",
+                "refunded": _flop(r.get("refunded") or 0),
+                "block": int(r.get("statusBlockNumber") or 0),
+                "atMs": int(r.get("updatedAt") or r.get("openedAt") or 0),
+                "openedBlock": int(r.get("openedBlock") or 0),
+            })
+    out.sort(key=lambda x: (x["block"], x["channelId"]), reverse=True)
+    active.sort(key=lambda x: x["openedBlock"])
+    expired.sort(key=lambda x: (x["block"], x["channelId"]), reverse=True)
     totals = {
         "count": len(out),
         "escrow": sum(x["escrowFlop"] for x in out),
@@ -588,7 +622,29 @@ def settled_payload():
         "voucher": sum(x["voucher"] for x in out),
         "turns": sum(x["turns"] for x in out if x["turns"]),
     }
-    payload = {"label": box_label(), "address": addr, "totals": totals, "channels": out}
+    payload = {"label": box_label(), "address": addr, "totals": totals, "channels": out,
+               "active": active, "expired": expired,
+               "active_totals": {"count": len(active),
+                                 "escrow": sum(a["escrowFlop"] for a in active),
+                                 "settling": sum(1 for a in active if a["status"] == "settling")},
+               "expired_totals": {"count": len(expired),
+                                  "escrow": sum(e["escrowFlop"] for e in expired),
+                                  "refunded": sum(e.get("refunded") or 0 for e in expired)}}
+    # active channels: ask the chain for the SLA duration so the tab can show a countdown
+    if active:
+        try:
+            meta = json.loads(run_node("chanmeta.mjs", ",".join(a["channelId"] for a in active), timeout=60) or "{}")
+            blk = meta.get("block")
+            for a in active:
+                m = (meta.get("channels") or {}).get(a["channelId"]) or {}
+                md = m.get("maxDuration")
+                if md:
+                    a["maxDuration"] = int(md)
+                    if blk:
+                        a["blocksLeft"] = a["openedBlock"] + int(md) - int(blk)
+            payload["block"] = blk
+        except Exception:
+            pass
     try:
         tmp = settled_cache_path() + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -612,37 +668,144 @@ def settled_view(page=0, per_page=3):
         page = 0
     page = min(max(0, page), pages - 1)
     chunk = ch[page * per_page:(page + 1) * per_page]
-    head = (f"<b>✅ Settled — {esc(d['label'])}</b>\n"
-            f"<b>{t['count']}</b> channels · escrow <b>{t['escrow']:.2f}</b> FLOP · "
-            f"G_n <b>{t['gn']:,}</b> · voucher <b>{t['voucher']:.4f}</b>\n"
+    head = (f"<b>✅ Settled — {esc(d['label'])}</b>{stale}\n"
+            f"🧾 <b>{t['count']}</b> channels · 💸 {t['escrow']:.2f} FLOP\n"
+            f"⚡ G_n <b>{t['gn']:,}</b> · 💎 voucher <b>{t['voucher']:.4f}</b>\n"
             f"<i>voucher = min(escrow, G_n × 2e-8)</i>")
-    head += stale
     if not ch:
-        return head + "\n\nno settled channel yet"
+        return head + "\n\n<i>no settled channel yet</i>"
     blocks = []
     for i, c in enumerate(chunk):
         n = page * per_page + i + 1
         turns = f"{c['turns']} turns" if c["turns"] else "turns ?"
         kind = f"{c['marketKind']} · {'cooperative' if c['cooperative'] else 'timeout'}"
         blocks.append(
-            f"<b>#{n} · {wib_ms(c['atMs'])}</b>\n"
-            f"escrow <b>{c['escrowFlop']:.2f}</b> · {esc(kind)} · <b>{turns}</b>\n"
-            f"model {esc(c['model'])}\n"
-            f"G_n <b>{c['gn']:,}</b> → voucher <b>+{c['voucher']:.4f}</b>\n"
-            f"miner {esc(c['minerName'] or '—')} <code>{esc(c['miner'] or '?')}</code>")
-    return head + "\n\n" + "\n\n".join(blocks) + f"\n\n<i>page {page + 1}/{pages}</i>"
+            f"<b>#{n} · 🕒 {wib_ms(c['atMs'])}</b>\n"
+            f"💸 <b>{c['escrowFlop']:.2f}</b> FLOP · {esc(kind)} · 🔁 <b>{turns}</b>\n"
+            f"🤖 {esc(c['model'])}\n"
+            f"⚡ <b>{c['gn']:,}</b> G_n → 💎 <b>+{c['voucher']:.4f}</b>\n"
+            f"⛏ {esc(c['minerName'] or '—')} · <code>{esc(c['miner'] or '?')}</code>")
+    return head + "\n\n" + "\n\n".join(blocks) + f"\n\n<i>📄 page {page + 1}/{pages}</i>"
+
+
+def _page_of(page, n, per_page):
+    pages = max(1, (n + per_page - 1) // per_page)
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        page = 0
+    return min(max(0, page), pages - 1), pages
+
+
+def active_view(page=0, per_page=4):
+    d = settled_payload()
+    if d.get("error"):
+        return f"<b>🔄 Active</b>\n{esc(d['error'])}"
+    act = d.get("active") or []
+    at = d.get("active_totals") or {}
+    stale = " · <i>cached</i>" if d.get("stale") else ""
+    page, pages = _page_of(page, len(act), per_page)
+    chunk = act[page * per_page:(page + 1) * per_page]
+    head = (f"<b>🔄 Active channels — {esc(d['label'])}</b>{stale}\n"
+            f"⏳ <b>{at.get('count', len(act))}</b> open"
+            + (f" · ⏱ {at.get('settling')} settling" if at.get('settling') else "")
+            + f" · 🔒 <b>{at.get('escrow', 0):.2f}</b> FLOP locked")
+    if not act:
+        return head + "\n\n<i>no active channel 🎉</i>"
+    blocks = []
+    for i, a in enumerate(chunk):
+        n = page * per_page + i + 1
+        left = a.get("blocksLeft")
+        if a["status"] == "settling":
+            due = "⏱ settling (challenge window)"
+        elif left is None:
+            due = "⏳ due ?"
+        elif left < 0:
+            due = f"⌛ overdue {-left} blocks"
+        else:
+            due = f"⏳ due in {left} blocks"
+        blocks.append(
+            f"<b>#{n} · {esc(a['status'])} · <code>{esc(a['channelId'][:14])}…</code></b>\n"
+            f"💸 <b>{a['escrowFlop']:.2f}</b> FLOP · ⛏ {esc(a['minerName'] or '—')}\n"
+            f"🤖 {esc(a['model'])}\n"
+            f"🕒 opened {wib_ms(a['atMs'])}\n"
+            f"{due}")
+    return head + "\n\n" + "\n\n".join(blocks) + f"\n\n<i>📄 page {page + 1}/{pages}</i>"
+
+
+def expired_view(page=0, per_page=6):
+    d = settled_payload()
+    if d.get("error"):
+        return f"<b>⏳ Expired</b>\n{esc(d['error'])}"
+    ex = d.get("expired") or []
+    et = d.get("expired_totals") or {}
+    stale = " · <i>cached</i>" if d.get("stale") else ""
+    page, pages = _page_of(page, len(ex), per_page)
+    chunk = ex[page * per_page:(page + 1) * per_page]
+    head = (f"<b>⏳ Expired channels — {esc(d['label'])}</b>{stale}\n"
+            f"🧾 <b>{et.get('count', len(ex))}</b> timed out · 💸 {et.get('escrow', 0):.2f} FLOP escrowed"
+            f" · ↩️ {et.get('refunded', 0):.2f} refunded")
+    if not ex:
+        return head + "\n\n<i>nothing expired 🎉</i>"
+    lines = []
+    for i, c in enumerate(chunk):
+        n = page * per_page + i + 1
+        lines.append(
+            f"<b>#{n}</b> · <code>{esc(c['channelId'][:12])}…</code> · 🕒 {wib_ms(c['atMs'])}\n"
+            f"    💸 {c['escrowFlop']:.2f} FLOP · ↩️ {c.get('refunded', 0):.2f} refunded · ⛏ {esc(c['minerName'] or '—')}")
+    return head + "\n\n" + "\n\n".join(lines) + f"\n\n<i>📄 page {page + 1}/{pages}</i>"
+
+
+def vou_view():
+    """Vouchers rendered with the G_n model: voucher = min(escrow, G_n x 2e-8)."""
+    d = settled_fresh(180)
+    if d.get("error"):
+        return f"<b>🎟 Vouchers</b>\n{esc(d['error'])}"
+    ch, t = d.get("channels") or [], d.get("totals") or {}
+    by_model = {}
+    for c in ch:
+        r = by_model.setdefault(c["model"], {"n": 0, "gn": 0, "v": 0.0})
+        r["n"] += 1
+        r["gn"] += c["gn"]
+        r["v"] += c["voucher"]
+    mlines = [f"   🤖 {esc(m)} — {r['n']} ch · {r['gn']:,} G_n · <b>{r['v']:.4f}</b>"
+              for m, r in sorted(by_model.items(), key=lambda kv: -kv[1]["gn"])[:8]]
+    latest = [f"   🕒 {wib_ms(c['atMs'])} · +{c['voucher']:.4f} · ⚡ {c['gn']:,} G_n"
+              for c in (ch or [])[:5]]
+    snap = status_snapshot()
+    legacy = snap.get("vouchers")
+    tail = f"\n\n<i>on-chain units incl. legacy mints: {legacy}</i>" if legacy else ""
+    return (f"<b>🎟 Vouchers — G_n model</b>\n\n"
+            f"💎 <b>{t.get('voucher', 0):.4f}</b> vouchers\n"
+            f"⚡ G_n <b>{t.get('gn', 0):,}</b> · 🧾 <b>{t.get('count', 0)}</b> settled\n"
+            f"📐 <i>voucher = min(escrow, G_n × 2e-8)</i>\n\n"
+            f"<b>by model</b>\n" + ("\n".join(mlines) or "   —") + "\n\n"
+            f"<b>latest</b>\n" + ("\n".join(latest) or "   —") + tail)
+
+
+def home_view(snap=None):
+    snap = snap or status_snapshot()
+    d = settled_fresh(120)
+    tot = (d.get("totals") or {}) if isinstance(d, dict) and not d.get("error") else {}
+    vou = f"{tot['voucher']:.4f}" if tot else "?"
+    gn = f"{tot['gn']:,}" if tot else "?"
+    n = tot.get("count", "?") if tot else "?"
+    return (f"<b>🏠 {esc(box_label())}</b> · 🕒 {wib_clock()}\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"💰 Balance  · <b>{snap['balance'] or '?'}</b> FLOP\n"
+            f"🎟 Vouchers · <b>{vou}</b> <i>(G_n model)</i>\n"
+            f"⚡ G_n      · <b>{gn}</b> · {n} settled\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"📊 Today    · {snap['spent']}/500 FLOP · {snap['grants']} grants\n"
+            f"🚰 Faucet   · <b>{esc(snap['faucet_status'])}</b> · {snap['faucet_queue']} waiting\n"
+            f"🕒 Last claim · {esc(snap['last_claim'])}")
 
 
 def view(action):
     """The same pages the bot shows, rendered here so any box can serve them over HTTP."""
     snap = status_snapshot()
     if action == "home":
-        return (f"<b>{esc(box_label())}</b>\n\n"
-                f"💰 Balance   : <b>{snap['balance'] or '?'}</b> FLOP\n"
-                f"🎟 Vouchers  : <b>{snap['vouchers'] if snap['vouchers'] is not None else '?'}</b>\n"
-                f"📊 Today     : {snap['spent']}/500 FLOP spent · {snap['grants']} grants (max 3/24h)\n"
-                f"🚰 Faucet    : {esc(snap['faucet_status'])} · {snap['faucet_queue']} waiting\n"
-                f"🕒 Last claim: {esc(snap['last_claim'])}")
+        return home_view(snap)
     if action == "bal":
         rows = [ln for ln in run_node("status.mjs", "--config", "config.json").splitlines()
                 if ln.strip() and "block" not in ln]
@@ -650,11 +813,7 @@ def view(action):
                        lambda m: wib(f"{m.group(1)} {m.group(2)}"), ln) for ln in rows]
         return f"<b>Balance &amp; vouchers</b>\n<pre>{esc(chr(10).join(rows) or 'no answer from the RPC')}</pre>"
     if action == "vou":
-        total = run_node("vouchers.mjs", "--config", "config.json", "--total").strip().splitlines()
-        detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
-        mints = [ln for ln in detail if ln.strip().startswith(tuple("0123456789"))][:5]
-        return (f"<b>Vouchers</b>\ntotal <b>{esc(total[-1] if total else '?')}</b>\n\n"
-                f"latest mints:\n<pre>{esc(chr(10).join(mints) or '—')}</pre>")
+        return vou_view()
     if action == "faucet":
         return "<b>Faucet</b>\n" + faucet_lines()
     if action == "miners":
@@ -675,23 +834,10 @@ def view(action):
                 f"by model:\n<pre>{esc(models)}</pre>\n\nproven settlers:\n<pre>{esc(proven)}</pre>")
     if action == "settled" or action.startswith("settled:"):
         return settled_view(action.split(":", 1)[1] if ":" in action else 0)
-    if action == "expired":
-        out = run_node("reclaim_extra.mjs", "--all", "--dry-run",
-                       "--keystore", script_env().get("FLOP_KEYSTORE", ""),
-                       "--rpc", "wss://testnet.flop.network", timeout=170)
-        rows = []
-        for ln in out.splitlines():
-            ln = ln.strip()
-            if ln.startswith("{"):
-                try:
-                    rows.append(json.loads(ln))
-                except ValueError:
-                    pass
-        if not rows:
-            return "<b>Channels</b>\nno open channel (or the RPC did not answer)"
-        lines = [f"{str(r.get('channel'))[:10]}… {r.get('state')} {r.get('escrowFlop', '?')} FLOP"
-                 for r in rows[:10]]
-        return f"<b>Open channels</b> ({len(rows)})\n<pre>{esc(chr(10).join(lines))}</pre>"
+    if action == "active" or action.startswith("active:"):
+        return active_view(action.split(":", 1)[1] if ":" in action else 0)
+    if action == "expired" or action.startswith("expired:"):
+        return expired_view(action.split(":", 1)[1] if ":" in action else 0)
     if action == "gn":
         return gn_view()
     if action == "fees":
