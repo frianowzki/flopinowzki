@@ -166,20 +166,6 @@ async function main() {
     }, { channelId, decodePolicyHash: identity.decodePolicyHash, escrow: maxFlop, pricePerGn: openedCh.pricePerGn })
     await rt.open(channelId, key)
 
-    const receipts = []
-    for (let i = 0; i < turns; i++) {
-      const request = { version: 'flop.chat-turn.v1', model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
-      encodeChatTurnEnvelope(request)
-      const t0 = Date.now()
-      const receipt = await session.chatTurn(request, (turn) => {
-        const payable = forceSettlePayable(rt.basePerTurn, i + 1, session.aggregateGn() + turn.gN, openedCh.pricePerGn)
-        if (payable > maxFlop) throw new Error('turn tariff exceeds escrow')
-      })
-      receipts.push(receipt)
-      log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
-      if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
-    }
-
     const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
     const settleCooperative = async (gnValue) => {
       let scanFrom
@@ -216,6 +202,36 @@ async function main() {
       }
     }
     salvageSettle = settleCooperative
+
+
+    const receipts = []
+    for (let i = 0; i < turns; i++) {
+      const request = { version: 'flop.chat-turn.v1', model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
+      encodeChatTurnEnvelope(request)
+      const t0 = Date.now()
+      let receipt = null
+      for (let attempt = 0; attempt < 4 && !receipt; attempt++) {
+        const turnsBefore = session.turnsVerified()
+        try {
+          receipt = await session.chatTurn(request, (turn) => {
+            const payable = forceSettlePayable(rt.basePerTurn, i + 1, session.aggregateGn() + turn.gN, openedCh.pricePerGn)
+            if (payable > maxFlop) throw new Error('turn tariff exceeds escrow')
+          })
+        } catch (e) {
+          const m = String(e?.message || e)
+          const retriable = session.turnsVerified() === turnsBefore
+            && / 5\d\d |Timeout|deadline|timeout|WebSocket|ECONN|fetch failed/i.test(m)
+          log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 140)}`)
+          if (!retriable) throw e
+          await sleepMs(6000)
+        }
+      }
+      if (!receipt) throw new Error(`turn ${i + 1} failed after 4 attempts`)
+      receipts.push(receipt)
+      log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
+      if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
+    }
+
     const gn = session.aggregateGn()
     let settlement
     try {
