@@ -39,6 +39,7 @@ const DIRS = cfg.directories || [
   'https://live.138-201-203-184.sslip.io/api/miners',
   'https://hayesfloptribe.com/api/miners',
   'https://m1.flop.outcrop.vc/api/miners',
+  'https://dash.mn.brilliantnodes.com/api/miners',
 ]
 
 const cat = new Map()
