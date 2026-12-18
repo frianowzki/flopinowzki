@@ -11,6 +11,7 @@ so a run can be described by a name instead of a dozen numbers.
 | `tiny` | 3, up to 6 | 30 FLOP | a wallet under ~15 FLOP: farms the refill floor with the smallest round that can still be closed |
 | `gn-max` | 10, up to 20 | 500 FLOP | when what matters is G_n (work) rather than escrow: biggest model first, 1024 output tokens |
 | `offer-long-14b` | 0.5 | — | long-session offer recipe: 3 × 40,367-token turns on qwen3-14b → 5,627,343 G_n per session, cooperative settle (run `session_offer.mjs`, not a shell step) |
+| `offer-4turn-parallel` | 0.5 | — | 4-turn offer session: 7,503,124 G_n (voucher 0.1501) per session, 3× settled PAID, parallel shooter across wallets — step-by-step in [`offer-4turn-parallel.md`](offer-4turn-parallel.md) |
 | `claim-only` | none | 0 | after a heavy day, or while a channel is still locked |
 
 ## Why 500 FLOP of spend
