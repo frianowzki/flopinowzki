@@ -106,10 +106,11 @@ const KEYBOARD = (idx = 0) => ({
   inline_keyboard: [
     ...selector(idx),
     [{ text: '💰 Balance', callback_data: `a:bal:${idx}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${idx}` }],
-    [{ text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
-    [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
+    [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '🔄 Active', callback_data: `a:active:${idx}` }],
+    [{ text: '⏳ Expired', callback_data: `a:expired:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
     [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }],
-    [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
+    [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }],
+    [{ text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 })
@@ -118,7 +119,7 @@ const KEYBOARD = (idx = 0) => ({
 // tap from anywhere, and the way back is one row below.
 const detailBar = (action, idx, page = 0) => {
   const rows = [...selector(idx)]
-  if (action === 'settled') {
+  if (['settled', 'active', 'expired'].includes(action)) {
     rows.push([
       { text: '⏪ Prev', callback_data: `a:settled:${idx}:${Math.max(0, page - 1)}` },
       { text: `📄 ${page + 1}`, callback_data: `a:settled:${idx}:${page}` },
@@ -126,7 +127,7 @@ const detailBar = (action, idx, page = 0) => {
     ])
   }
   rows.push([{ text: '⬅️ Back to dashboard', callback_data: `a:home:${idx}` }])
-  rows.push([{ text: '🔁 Refresh', callback_data: action === 'settled' ? `a:settled:${idx}:${page}` : `a:${action}:${idx}` }])
+  rows.push([{ text: '🔁 Refresh', callback_data: ['settled', 'active', 'expired'].includes(action) ? `a:${action}:${idx}:${page}` : `a:${action}:${idx}` }])
   return { inline_keyboard: rows }
 }
 const kbFor = (action, idx, page = 0) => (['home', 'status', 'boxes', 'calc'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx, page))
@@ -141,7 +142,7 @@ async function remoteView(idx, action, page = 0) {
   try {
     const base = String(box.url).replace(/\/$/, '')
     const token = box.token ? `&t=${encodeURIComponent(box.token)}` : ''
-    const act = action === 'settled' ? `settled:${page}` : action
+    const act = ['settled', 'active', 'expired'].includes(action) ? `${action}:${page}` : action
     const url = `${base}/api/view?action=${encodeURIComponent(act)}${token}`
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) })
     const j = await r.json()
@@ -369,6 +370,50 @@ async function allView(action, page = 0) {
         `miner ${esc(c.minerName || '—')} <code>${esc(c.miner || '?')}</code>`
     })
     return head + '\n\n' + blocks.join('\n\n') + `\n\n<i>page ${pg + 1}/${pages}</i>`
+  }
+
+  if (action === 'active') {
+    const rows = []
+    sds.forEach((s, i) => (s.active || []).forEach((c) => rows.push({ ...c, wallet: parts[i].name })))
+    rows.sort((a, b) => _n(a.blocksLeft === undefined ? 9e9 : a.blocksLeft) - _n(b.blocksLeft === undefined ? 9e9 : b.blocksLeft))
+    const per = 3
+    const pages = Math.max(1, Math.ceil(rows.length / per))
+    const pg = Math.min(Math.max(0, page), pages - 1)
+    const lock = rows.reduce((a, c) => a + _n(c.escrowFlop), 0)
+    const head = `<b>🔄 Active channels — ALL wallets</b>\n⏳ <b>${rows.length}</b> open · 🔒 <b>${_f2(lock)}</b> FLOP locked`
+    if (!rows.length) return head + '\n\n<i>no active channel 🎉</i>'
+    const blocks = rows.slice(pg * per, pg * per + per).map((c, i) => {
+      const n = pg * per + i + 1
+      let due
+      if (c.status === 'settling') due = '⏱ settling'
+      else if (c.blocksLeft === undefined || c.blocksLeft === null) due = '⏳ due ?'
+      else if (_n(c.blocksLeft) < 0) due = `⌛ overdue ${-_n(c.blocksLeft)} blocks`
+      else due = `⏳ due in ${_n(c.blocksLeft)} blocks`
+      return `<b>#${n} · ${esc(c.status)} · ${esc(c.wallet)}</b>\n` +
+        `<code>${esc(String(c.channelId || '').slice(0, 14))}…</code>\n` +
+        `💸 <b>${_f2(c.escrowFlop)}</b> FLOP · ⛏ ${esc(c.minerName || '—')}\n` +
+        `🤖 ${esc(c.model || '?')}\n` +
+        `🕒 ${wibMs(c.atMs)} · ${due}`
+    })
+    return head + '\n\n' + blocks.join('\n\n') + `\n\n<i>📄 page ${pg + 1}/${pages}</i>`
+  }
+
+  if (action === 'expired') {
+    const rows = []
+    sds.forEach((s, i) => (s.expired || []).forEach((c) => rows.push({ ...c, wallet: parts[i].name })))
+    rows.sort((a, b) => _n(b.block) - _n(a.block))
+    const per = 6
+    const pages = Math.max(1, Math.ceil(rows.length / per))
+    const pg = Math.min(Math.max(0, page), pages - 1)
+    const ref = rows.reduce((a, c) => a + _n(c.refunded || c.escrowFlop), 0)
+    const head = `<b>⏳ Expired channels — ALL wallets</b>\n🧾 <b>${rows.length}</b> timed out · ↩️ <b>${_f2(ref)}</b> FLOP refunded`
+    if (!rows.length) return head + '\n\n<i>nothing expired 🎉</i>'
+    const blocks = rows.slice(pg * per, pg * per + per).map((c, i) => {
+      const n = pg * per + i + 1
+      return `<b>#${n}</b> · ${esc(c.wallet)} · <code>${esc(String(c.channelId || '').slice(0, 12))}…</code>\n` +
+        `    💸 ${_f2(c.escrowFlop)} FLOP · ↩️ ${_f2(c.refunded)} · ⛏ ${esc(c.minerName || '—')} · ${wibMs(c.atMs)}`
+    })
+    return head + '\n\n' + blocks.join('\n\n') + `\n\n<i>📄 page ${pg + 1}/${pages}</i>`
   }
 
   if (action === 'vou') {
