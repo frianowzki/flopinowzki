@@ -1,0 +1,41 @@
+{
+  "name": "offer-long-14b",
+  "summary": "Sesi panjang offer-open di Qwen3-14B: 1 channel, 3 turn x prompt 40.367 token, output 256 token, escrow 0.5 FLOP -> 5.627.343 G_n (voucher 0.112547) per sesi, settle cooperative.",
+  "why": "G_n = effective-FLOPs / 1e9 dan voucher per channel = min(escrow, G_n x 2e-8). Prompt 215.759 karakter = 40.367 token Qwen; tiga turn dengan prompt yang sama (konteks di-reset tiap turn, max_tokens 256) memberi 1.875.781 G_n per turn = 5.627.343 G_n total, tepat di bawah konteks 40.960 (40.367 + 256 = 40.623, margin 337). Channel dibuka lewat signed offer miner (openChannelWithOffer), bukan forceOpen: spot channel hasil force-open pasca-upgrade tidak punya pinned per-G_n price dan close-nya gagal ChannelPriceMissing D-0554. Extra 0.5 FLOP membayar 0.425 ke miner (85% escrow); sisanya voucher.",
+  "env": {
+    "FLOP_MODEL": "qwen/qwen3-14b",
+    "FLOP_ESCROW": "0.5",
+    "FLOP_TURNS": "3",
+    "FLOP_MAX_TOKENS": "256",
+    "FLOP_DURATION": "1200",
+    "FLOP_FEE_CEILING": "120",
+    "FLOP_TIMEOUT_S": "2100",
+    "FLOP_PROMPT_FILE": "prompt-long.txt"
+  },
+  "command": "node prompts/make-long-prompt.mjs > prompt-long.txt && node session_offer.mjs --keystore wallet.json --miner <SS58> --endpoint <https://...> --model qwen/qwen3-14b --escrow 0.5 --max-tokens 256 --turns 3 --duration 1200 --fee-ceiling 120 --wait-capacity 1 --timeout 2100 --prompt-file prompt-long.txt",
+  "gates": [
+    "Signed offer hidup di mailbox untuk miner itu: GET https://mailbox.testnet.flop.network/api/session-offers?miner=<SS58>&limit=100 -> minEscrow <= 0.5, maxDuration >= 1200, modelHash 14b (0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce), feeProfile == 1, expiry > block, nonce belum dipakai. Offer berputar: kalau kosong, coba miner lain / ulang.",
+    "Endpoint miner diketahui: flopmesh.com/api/miners?all=1 (736 miner + endpoint); filter ready + capacity_fits + minEscrowFlop <= 0.5.",
+    "Capacity: free = benchmarkBurstCaps(miner).capGflopsPerSec - SUM(rateGnPerSec reservasi dengan lapsesAt > block) >= rateGnPerSec(miner). Kalau penuh tunggu (--wait-capacity 1, polling 2,5 dtk).",
+    "Rate cukup: need = ceil(5.627.343 / rate) <= 0.6 x maxDuration (sisa blok cukup untuk close; deadline SDK = sisa_blok x 1 dtk + 60 dtk, blok asli ~1,7 dtk).",
+    "Reliability: settled/(settled+timeout) tinggi + recentPaidSettlementAt baru. Contoh: bitscale-m03 28.745 settled / 9.116 timeout (~76%)."
+  ],
+  "evidence": {
+    "date": "2026-12-18",
+    "channels": [
+      "0x8ce69843e38606acd84ae904bfd8f40d62b746c961011f996bbe8b17d86a1704 (bitscale-m03, block 1583006 -> 1583447, settled PAID cooperative, gn 5627343)",
+      "0x307c3def0c70c4de68fa7a149ee3dfbc61aaa96cd57c1b9f277f03a04647c4d0 (bitscale-m03, block ~1584480 -> 1584937, settled PAID cooperative, gn 5627343)"
+    ],
+    "allowance": "ceil(5.627.343 / 14.740) = 382 blok setelah open (aturan pallet: settlement <= min(snapshot_cap, current_cap) x elapsed_blocks).",
+    "cost": "fee multiplier 100x: total ~3,25 FLOP per sesi (escrow 0,5 + fee ~2,75). Di multiplier 20-30x fee turun ke ~0,5-1 FLOP."
+  },
+  "notes": [
+    "Jangan close sebelum allowance: kalau G_n > cap x elapsed_blocks, settle ditolak SettlementExceedsCalibrationCap.",
+    "Cooperative close = agent tanda tangan claim -> POST /session/close ke miner -> miner submit settle tx -> event computeChannel.Settled (cooperative=true). Force close (session.close) pasca-upgrade selalu gagal ChannelPriceMissing D-0554 untuk spot channel.",
+    "SDK sering mencetak 'cooperative close failed' lalu 'ChannelPriceMissing' padahal miner sudah submit settle: cek flopscan (settled PAID) sebelum percaya log — ini balapan rekonsiliasi SDK.",
+    "Kalau ini terjadi: 3 turn sudah di-ack miner (checkpoint ada di miner) -> miner bisa submit settle sendiri (jadi settling/challenge window) atau channel timeout -> escrow refund, G_n hangus.",
+    "Kalau RPC publik degraded (websocket putus), session_offer.mjs retry snapshot tiap 3 dtk dan close tiap 5 dtk untuk error WebSocket/unconfirmed/reconcile.",
+    "Kalau miner tidak settle sampai expiry: escrow 0.5 refund, G_n hangus. Pilih miner dengan riwayat settled tinggi supaya tidak kejadian.",
+    "Variasi hemat: --turns 1 dengan prompt 40k -> G_n 1.875.781 (voucher 0,0375), allowance cuma ceil(1.875.781/rate) blok (~128 blok di rate 14.740) -> close jauh lebih cepat."
+  ]
+}

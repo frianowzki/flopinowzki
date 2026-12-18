@@ -10,6 +10,7 @@ so a run can be described by a name instead of a dozen numbers.
 | `aggressive` | 40, up to 120 | 500 FLOP | above ~200 FLOP, when a failed round is affordable |
 | `tiny` | 3, up to 6 | 30 FLOP | a wallet under ~15 FLOP: farms the refill floor with the smallest round that can still be closed |
 | `gn-max` | 10, up to 20 | 500 FLOP | when what matters is G_n (work) rather than escrow: biggest model first, 1024 output tokens |
+| `offer-long-14b` | 0.5 | — | long-session offer recipe: 3 × 40,367-token turns on qwen3-14b → 5,627,343 G_n per session, cooperative settle (run `session_offer.mjs`, not a shell step) |
 | `claim-only` | none | 0 | after a heavy day, or while a channel is still locked |
 
 ## Why 500 FLOP of spend
@@ -77,4 +78,35 @@ stranded on one wallet before this changed.
 
 The fee is the reason not to go below three: an open costs about 1.2 FLOP whatever the escrow, so a
 round has to spend enough to make that back, and the floor takes care of the rest.
+
+## `offer-long-14b`: the long-session offer recipe
+
+Two on-chain runs of this recipe settled cooperatively for **5,627,343 G_n** each (escrow 0.5, voucher
+0.112547): channels `0x8ce69843…` (block 1583006 → 1583447) and `0x307c3def…` (block ~1584480 → 1584937)
+on `bitscale-m03`, `qwen/qwen3-14b`. The preset JSON carries the full gate list and notes; the short
+version:
+
+```bash
+# prompt: 464-char paragraph x 464 lines = 215,759 chars = 40,367 Qwen tokens
+node prompts/make-long-prompt.mjs > prompt-long.txt
+
+node session_offer.mjs --keystore wallet.json \
+  --miner <SS58> --endpoint https://<miner-host> --model qwen/qwen3-14b \
+  --escrow 0.5 --max-tokens 256 --turns 3 --duration 1200 \
+  --fee-ceiling 120 --wait-capacity 1 --timeout 2100 \
+  --prompt-file prompt-long.txt
+```
+
+1. **Miner must have a live signed offer** (mailbox `?miner=<SS58>`: `minEscrow ≤ 0.5`, `maxDuration ≥ 1200`,
+   14b model hash, `feeProfile == 1`, `expiry > block`). Offers rotate every few minutes — if the miner's
+   mailbox is empty, pick another candidate (endpoints: `flopmesh.com/api/miners?all=1`).
+2. **Capacity**: `free = benchmarkBurstCaps(miner) − Σ live reservations ≥ rate` — `--wait-capacity 1`
+   polls this every 2.5 s and opens when a slot frees up.
+3. **Allowance**: the pallet settles at most `min(snapshot_cap, current_cap) × elapsed_blocks`, so the
+   script waits `ceil(5,627,343 / rate)` blocks (382 at rate 14,740) after open before closing.
+4. **Close cooperatively** (`rt.close(claim)` → `POST /session/close` → miner submits `settle`). Force
+   close of a post-upgrade spot channel fails `ChannelPriceMissing D-0554` — never rely on it.
+5. The SDK can log `cooperative close failed` + `ChannelPriceMissing` while the miner's settle lands
+   anyway (reconciliation race). Verify on flopscan: `status=settled`, `paymentStatus=PAID`,
+   `cooperative=true`.
 
