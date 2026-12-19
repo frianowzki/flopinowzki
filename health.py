@@ -256,7 +256,19 @@ def status_snapshot():
         except Exception:
             pass
 
-    snap["vouchers"] = read_json(SEEN, {}).get("voucher")
+    # "vouchers" is the G_n model number (min(escrow, G_n x 2e-8)); the old on-chain mint units
+    # (which still include legacy mints) stay around as vouchers_onchain for the footnote
+    snap["vouchers_onchain"] = read_json(SEEN, {}).get("voucher")
+    snap["vouchers"] = snap["vouchers_onchain"]
+    try:
+        _sd = settled_fresh(120)
+        _t = (_sd.get("totals") or {}) if isinstance(_sd, dict) and not _sd.get("error") else {}
+        if _t:
+            snap["vouchers"] = round(float(_t.get("voucher") or 0), 4)
+            snap["gn"] = int(_t.get("gn") or 0)
+            snap["settled"] = int(_t.get("count") or 0)
+    except Exception:
+        pass
     _budget = read_json(BUDGET, {})
     snap["spent"] = _budget.get("spent", 0) if _budget.get("date") == time.strftime("%Y-%m-%d", time.gmtime()) else 0
 
@@ -453,7 +465,7 @@ def gn_view():
     except (OSError, ValueError):
         pass
     try:
-        rows = http_json(f"{EXPLORER}/api/compute-channels?agent={addr}&limit=500").get("data", [])
+        rows = _channels_all(addr)
     except (OSError, ValueError):
         return "<b>G_n</b>\nthe explorer did not answer"
     gn = escrow = settled = 0
@@ -469,9 +481,7 @@ def gn_view():
             row = per.setdefault(key, {"name": names.get(key, key[:10]), "n": 0, "gn": 0})
             row["n"] += 1
             row["gn"] += g
-    snap = status_snapshot()
-    vouchers = snap.get("vouchers")
-    per_voucher = int(gn / vouchers) if vouchers else None
+    per_voucher = int(1 / VOUCHER_PER_GN) if gn else None
     lines = [f"{'model':24} {'sessions':>8} {'G_n/session':>11}"]
     for row in sorted(per.values(), key=lambda x: -x["gn"])[:6]:
         avg = int(row["gn"] / row["n"]) if row["n"] else 0
@@ -590,13 +600,25 @@ def settled_fresh(max_age=120):
     return settled_payload()
 
 
+def _channels_all(addr):
+    """The explorer caps limit at 100 — page through every channel of the wallet."""
+    rows, off = [], 0
+    while True:
+        page = _http_json_retry(f"{EXPLORER}/api/compute-channels?agent={addr}&limit=100&offset={off}").get("data", [])
+        rows.extend(page)
+        if len(page) < 100 or off > 20000:
+            break
+        off += 100
+    return rows
+
+
 def settled_payload():
     """Every channel of this wallet, grouped: settled (voucher math), active, expired."""
     addr = wallet_address()
     if not addr:
         return {"error": "no wallet address in config"}
     try:
-        rows = _http_json_retry(f"{EXPLORER}/api/compute-channels?agent={addr}&limit=500").get("data", [])
+        rows = _channels_all(addr)
     except Exception as exc:
         # the explorer is flaky: a recent answer is better than an empty page
         cache = read_json(settled_cache_path(), None)
@@ -813,7 +835,7 @@ def vou_view():
     latest = [f"   🕒 {wib_ms(c['atMs'])} · +{c['voucher']:.4f} · ⚡ {c['gn']:,} G_n"
               for c in (ch or [])[:5]]
     snap = status_snapshot()
-    legacy = snap.get("vouchers")
+    legacy = snap.get("vouchers_onchain")
     tail = f"\n\n<i>on-chain units incl. legacy mints: {legacy}</i>" if legacy else ""
     return (f"<b>🎟 Vouchers — G_n model</b>\n\n"
             f"💎 <b>{t.get('voucher', 0):.4f}</b> vouchers\n"
