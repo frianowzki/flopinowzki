@@ -200,21 +200,61 @@ def read_json(path, default):
         return default
 
 
+def keystore_path():
+    """The keystore the wallet's config points at — the main host keeps its config outside the repo."""
+    candidates = []
+    if os.environ.get("FLOP_CONFIG"):
+        c = os.environ["FLOP_CONFIG"]
+        candidates.append(c if os.path.isabs(c) else os.path.join(DIR, c))
+    candidates += [os.path.join(DIR, "config.json"), os.path.join(WORK, "config.json")]
+    for cfg in candidates:
+        try:
+            with open(cfg, "r", encoding="utf-8") as fh:
+                ks = ((json.load(fh).get("wallets") or [{}])[0]).get("keystore", "")
+        except (OSError, ValueError):
+            continue
+        if not ks:
+            continue
+        for p in (ks, os.path.join(DIR, ks), os.path.join(WORK, ks)):
+            if os.path.exists(p):
+                return p
+    return ""
+
+
 def status_snapshot():
     """Everything the farm already wrote to disk, plus one short faucet call."""
     snap = {"balance": None, "vouchers": None, "spent": 0, "grants": 0,
             "faucet_status": "?", "faucet_queue": "?", "last_claim": "—", "age_s": 0}
 
     # one cache per keystore, so take the freshest .bal-*.cache rather than a fixed name
+    def _bal_cache():
+        files = [os.path.join(WORK, f) for f in os.listdir(WORK)
+                 if f.startswith(".bal-") and f.endswith(".cache")]
+        return max(files, key=os.path.getmtime) if files else ""
+
     try:
-        caches = [os.path.join(WORK, f) for f in os.listdir(WORK)
-                  if f.startswith(".bal-") and f.endswith(".cache")]
-        cache = max(caches, key=os.path.getmtime) if caches else ""
+        cache = _bal_cache()
         with open(cache, "r", encoding="utf-8") as fh:
             snap["balance"] = fh.read().strip()
         snap["age_s"] = int(time.time() - os.path.getmtime(cache))
     except (OSError, ValueError):
         pass
+
+    # only a reader refreshes this cache; with the hourly card gone it went stale and the bot
+    # showed the same balance all day. Refresh it here when it is older than a minute.
+    if snap["age_s"] > 60 or snap["balance"] is None:
+        try:
+            env = script_env()
+            subprocess.run(["bash", os.path.join(DIR, "balcached.sh"), "--fresh",
+                            keystore_path() or env.get("FLOP_KEYSTORE", "")],
+                           cwd=DIR, env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=55)
+            cache = _bal_cache()
+            with open(cache, "r", encoding="utf-8") as fh:
+                snap["balance"] = fh.read().strip()
+            snap["age_s"] = int(time.time() - os.path.getmtime(cache))
+        except Exception:
+            pass
 
     snap["vouchers"] = read_json(SEEN, {}).get("voucher")
     _budget = read_json(BUDGET, {})
