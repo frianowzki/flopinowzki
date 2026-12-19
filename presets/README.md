@@ -12,6 +12,7 @@ so a run can be described by a name instead of a dozen numbers.
 | `gn-max` | 10, up to 20 | 500 FLOP | when what matters is G_n (work) rather than escrow: biggest model first, 1024 output tokens |
 | `offer-long-14b` | 0.5 | — | long-session offer recipe: 3 × 40,367-token turns on qwen3-14b → 5,627,343 G_n per session, cooperative settle (run `session_offer.mjs`, not a shell step) |
 | `offer-4turn-parallel` | 0.5 | — | 4-turn offer session: 7,503,124 G_n (voucher 0.1501) per session, 3× settled PAID, parallel shooter across wallets — step-by-step in [`offer-4turn-parallel.md`](offer-4turn-parallel.md) |
+| `offer-56turn-mixed` | 0.5 | — | random 5/6 turn offer session (~70% 6-turn): 9,378,905 / 11,254,686 G_n → voucher 0.18758 / 0.22509 per session, settled PAID, parallel multi-wallet shooter `shoot_mix.py` — step-by-step in [`offer-56turn-mixed.md`](offer-56turn-mixed.md) |
 | `claim-only` | none | 0 | after a heavy day, or while a channel is still locked |
 
 ## Why 500 FLOP of spend
