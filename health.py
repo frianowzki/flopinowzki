@@ -34,8 +34,11 @@ import sys
 import time
 import urllib.request
 import urllib.parse
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+_SETTLED_LOCK = threading.Lock()
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
 # the state directory is whatever the unit says, or the directory above this script: no machine's
@@ -589,15 +592,30 @@ def settled_cache_path():
 
 
 def settled_fresh(max_age=120):
-    """settled_payload() from a fresh cache; refetch only when stale."""
-    cache = read_json(settled_cache_path(), None)
-    if isinstance(cache, dict) and cache.get("channels") is not None:
-        try:
-            if time.time() - os.path.getmtime(settled_cache_path()) < max_age:
-                return cache
-        except OSError:
-            pass
-    return settled_payload()
+    """settled_payload() from a fresh cache; refetch only when stale.
+
+    Single-flight: a page refresh can hit several views at once (ALL wallets asks 4 boxes, each
+    box asks its own /api/status + /api/settled) — without the lock each request reran the slow
+    explorer pagination and the bot's 25 s timeout dropped boxes at random (numbers bounced).
+    """
+    def _cached():
+        cache = read_json(settled_cache_path(), None)
+        if isinstance(cache, dict) and cache.get("channels") is not None:
+            try:
+                if time.time() - os.path.getmtime(settled_cache_path()) < max_age:
+                    return cache
+            except OSError:
+                pass
+        return None
+
+    hit = _cached()
+    if hit is not None:
+        return hit
+    with _SETTLED_LOCK:
+        hit = _cached()
+        if hit is not None:
+            return hit
+        return settled_payload()
 
 
 def _channels_all(addr):
@@ -626,6 +644,15 @@ def settled_payload():
             cache["stale"] = True
             return cache
         return {"error": "explorer unavailable: %s" % str(exc)[:60]}
+    # offset pagination over a moving list can repeat a row across pages — count each channel once
+    _seen, _uniq = set(), []
+    for _r in rows:
+        _cid = _r.get("channelId")
+        if _cid in _seen:
+            continue
+        _seen.add(_cid)
+        _uniq.append(_r)
+    rows = _uniq
     models, miners = model_names(), miner_names()
     out, active, expired = [], [], []
     for r in rows:
@@ -718,7 +745,7 @@ def settled_payload():
 
 
 def settled_view(page=0, per_page=3):
-    d = settled_payload()
+    d = settled_fresh(60)
     if d.get("error"):
         return f"<b>✅ Settled</b>\n{esc(d['error'])}"
     stale = " · <i>cached, explorer unreachable</i>" if d.get("stale") else ""
@@ -760,7 +787,7 @@ def _page_of(page, n, per_page):
 
 
 def active_view(page=0, per_page=4):
-    d = settled_payload()
+    d = settled_fresh(60)
     if d.get("error"):
         return f"<b>🔄 Active</b>\n{esc(d['error'])}"
     act = d.get("active") or []
@@ -796,7 +823,7 @@ def active_view(page=0, per_page=4):
 
 
 def expired_view(page=0, per_page=6):
-    d = settled_payload()
+    d = settled_fresh(60)
     if d.get("error"):
         return f"<b>⏳ Expired</b>\n{esc(d['error'])}"
     ex = d.get("expired") or []
@@ -1087,7 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not got or not hmac.compare_digest(got, VIEW_TOKEN):
                     self._json(403, {"error": "forbidden"})
                     return
-            self._json(200, settled_payload())
+            self._json(200, settled_fresh(30))
             return
         if path == "/api/status":
             if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
