@@ -38,9 +38,10 @@ channel.
 
 - **5-turn** — terbukti: 5/5 turn sukses, settle PAID, satu sesi ≈ 25 menit.
 - **6-turn** — terbukti: 3 channel settled PAID beruntun (0,22509 each).
-- **7-turn** — jangan dulu: sudah dicoba, 6/7 turn sukses lalu miner balas **502** di turn 7
-  empat kali; pas salvage, WS RPC agent kebetulan putus → close gagal → channel tetap `open`
-  sampai deadline → G_n 11,25 jt hangus. Terlalu rapuh.
+- **7-turn** — terbukti (20 Des 2026): 7/7 turn → 13.130.467 G_n → 0,26261, settled PAID —
+  **hanya** dengan gate ketat (rate ≥ 14.500 · dur 1200 · free ≥ 10× rate), lihat
+  [`offer-7turn.md`](offer-7turn.md). Percobaan pertama gagal (6/7 → 502 ×4 → channel `open`)
+  karena miner asal-asalan — jangan tembak 7-turn tanpa gate itu.
 
 Karena 6-turn = +50% voucher vs 4-turn tapi cuma +50% durasi, **default sekarang: 70% 6-turn,
 30% 5-turn** (biar kalau miner 6-turn lagi rewel, 5-turn tetap jalan).
@@ -297,7 +298,7 @@ node balq.mjs <SS58>
   0,22509); `0.5` kalau 6-turn banyak gagal.
 - **Adaptif per miner**: pilih `turns` menurut `need` kandidat (`need6 ≤ dur−280` → 6-turn,
   `need5 ≤ dur−280` tapi 6 nggak → 5-turn).
-- **6-turn = batas aman sekarang**; 7-turn butuh miner yang benar-benar stabil (belum ada bukti).
+- **6-turn = batas aman tanpa gate**; 7-turn sudah terbukti dengan gate ketat → `offer-7turn.md`.
 - Semua angka G_n mengikuti formula:
   `effectiveFlops = 2·P_act·N + 4·d_attn·n_layer·N(N+1)/2`, `G_n = effectiveFlops / 1e9`,
   `N = prompt + output`. Voucher per channel: `min(escrow, G_n × 2e-8)`.
