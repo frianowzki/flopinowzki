@@ -1,7 +1,7 @@
 # Preset `offer-4turn-parallel` — sesi 4-turn paralel (step-by-step)
 
 Status: **PROVEN** — 3 channel 4-turn settled `PAID` di Qwen3-14B (m04 bitscale), 18 Des 2026.
-Dipakai untuk main bareng: beberapa wallet jalan sendiri-sendiri, masing-masing pakai daftar
+Dipakai untuk main bareng: satu wallet berjalan sendiri memakai daftar
 kandidat miner yang sama.
 
 ---
@@ -57,7 +57,7 @@ Hasil pengukuran nyata (m04, cap 14.423):
 | `--fee-ceiling` | `120` | ceiling mult fee (mult pasar 90–100x) |
 | `--timeout` | `2400` | detik, batas total proses |
 | `--wait-capacity` | `1` | tunggu sampai `free ≥ rate` sebelum open |
-| `--keystore` | per wallet | `wallets/w2.json` (5GYuka), `w3.json` (5Frian), `w4.json` (5GFrian) |
+| `--keystore` | per wallet | `wallets/w2.json` (wallet), `w3.json` (wallet), `w4.json` (wallet) |
 
 Biaya per sesi (mult ~94x): **escrow 0.5 + fee ~2.6 ≈ 3.1 FLOP**.
 Anggaran shot: `floor(balance / 3.2)`.
@@ -163,10 +163,10 @@ for tiap kandidat di fit4_out.json (urut need):
 ```
 
 - Satu sesi hidup ±20–33 menit (allowance 521 blok = 17 mnt + turn 7 mnt) → semua shot
-  otomatis jalan paralel.
+  otomatis berjalan paralel (banyak sesi sekaligus untuk wallet yang sama).
 - **Multi-wallet**: daftar kandidat sama persis, cuma `--keystore` beda.
   Target per wallet = `floor(balance / 3.2)`.
-  (run 18 Des: 5Frio 16 shot · 5Frian 12 · 5GYuka 2 · 5GFrian 1)
+  (run 18 Des: wallet 16 shot · wallet 12 · wallet 2 · wallet 1)
 - Banyak `skip` itu normal — offer single-use: dua shooter bisa rebutan offer yang sama
   (yang kalah kena `OfferNonceUsed`, exit cepat, lanjut). Capacity penuh → `MinerCapacityFullyReserved`.
 
@@ -174,10 +174,10 @@ Perintah:
 
 ```bash
 # box: /data/workspace/flop/flop_farmOS
-python3 shoot_box.py wallets/w3.json 12 frian     # 5Frian
-python3 shoot_box.py wallets/w2.json 2  gyuka     # 5GYuka
-python3 shoot_box.py wallets/w4.json 1  gfrian    # 5GFrian
-# lokal (5Frio): python3 /tmp/v4/shoot_20.py — MAX_SHOTS=16
+python3 shoot_box.py wallets/w3.json 12 frian     # wallet
+python3 shoot_box.py wallets/w2.json 2  gyuka     # wallet
+python3 shoot_box.py wallets/w4.json 1  gfrian    # wallet
+# lokal (wallet): python3 /tmp/v4/shoot_20.py — MAX_SHOTS=16
 ```
 
 ---
@@ -214,7 +214,7 @@ python3 shoot_box.py wallets/w4.json 1  gfrian    # 5GFrian
 
 ---
 
-## 8. Bukti hasil (5Frio, settled PAID)
+## 8. Bukti hasil (wallet, settled PAID)
 
 | channel | miner | G_n | voucher | blok |
 |---|---|---|---|---|
