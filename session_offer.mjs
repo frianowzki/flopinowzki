@@ -33,10 +33,24 @@ const eqU8 = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
 const log = (m) => console.error(`[session_offer ${new Date().toISOString().slice(11, 19)}] ${m}`)
 const out = (o) => console.log(JSON.stringify(o, (k, v) => (typeof v === 'bigint' ? v.toString() : v)))
 
+async function connectWithRetry(rpc, opts) {
+  let last
+  for (let i = 0; i < 8; i++) {
+    try { return await connectFlopApi(rpc, undefined, opts) } catch (e) {
+      last = e
+      const msg = String(e?.message || e)
+      if (i === 7 || !/RPC unreachable|non-101|WebSocket|closed/i.test(msg)) throw e
+      log(`rpc connect retry ${i + 2}/8: ${msg.slice(0, 90)}`)
+      await new Promise((r) => setTimeout(r, 1500 + i * 1000))
+    }
+  }
+  throw last
+}
+
 async function main() {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
-  const api = await connectFlopApi(flag('rpc', profile.rpc), undefined, { expectedGenesisHash: profile.expectedGenesisHash })
+  const api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
   const started = Date.now()
   let session = null
   let channelId = null
@@ -71,9 +85,19 @@ async function main() {
     const request0 = { version: 'flop.chat-turn.v1', model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
     encodeChatTurnEnvelope(request0)
 
-    const offers = await rt.offers(identity)
+    const offersWithRetry = async () => {
+      for (let i = 0; i < 14; i++) {
+        try { return await rt.offers(identity) } catch (e) {
+          const msg = String(e?.message || e)
+          if (i === 13 || !/503|502|504|fetch failed|timeout|TimeoutError/i.test(msg)) throw e
+          log(`offers retry ${i + 2}/14: ${msg.slice(0, 90)}`)
+          await new Promise((r) => setTimeout(r, Math.min(12000, 1500 + i * 1000) + Math.random() * 900))
+        }
+      }
+    }
+    const offers = await offersWithRetry()
     log(`offers=${offers.length} miner=${miner.slice(0, 10)}`)
-    const pickOffer = async () => (await rt.offers(identity)).find(({ offer }) => !offer.forward
+    const pickOffer = async () => (await offersWithRetry()).find(({ offer }) => !offer.forward
       && offer.miner === miner
       && eqU8(offer.modelHash, identity.modelHash)
       && offer.precision === identity.precision
@@ -276,8 +300,11 @@ async function main() {
       process.exitCode = 1
     }
   } finally {
-    try { await api.disconnect() } catch {}
+    // the WS provider can hang on close after a dropped peer: never let a finished session
+    // linger and hold the shooter's concurrency slot
+    try { await Promise.race([api.disconnect(), new Promise((r) => setTimeout(r, 3000))]) } catch {}
   }
+  process.exit(process.exitCode || 0)
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

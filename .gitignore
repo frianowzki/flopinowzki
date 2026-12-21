@@ -8,18 +8,11 @@ state-*.json
 verify.log
 run.log
 node_modules/
-
-# runtime state: state/sdk-intent-<address>.json holds private session recovery material and
-# must never be committed by a user who runs "git add ."
-state/
-ready-miners.json
-miner-stats.json
-miner-pending.json
-miner-cooldown.json
-.bal*.cache
-.fundwatch.state
-*.tmp
-daily-budget.json
-boxes.json
 tg/
-stage.json
+boxes.json
+keys/
+__pycache__/
+*.bak*
+.bal-wallet.cache
+.settled-cache.json
+*.log
