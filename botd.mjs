@@ -8,7 +8,7 @@
 // Jakarta, and a UTC timestamp is one more conversion to do at a glance.
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -19,7 +19,7 @@ const CFG = process.env.FLOP_CONFIG || 'config.json'
 const KS = process.env.FLOP_KEYSTORE || (() => {
   try {
     const w = JSON.parse(readFileSync(join(DIR, CFG), 'utf8')).wallets?.[0] || {}
-    return w.keystore ? join(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
+    return w.keystore ? resolve(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
   } catch { return join(DIR, 'wallets', 'my-wallet.json') }
 })()
 const RPC = process.env.FLOP_RPC_WS || 'wss://testnet.flop.network'
@@ -31,9 +31,11 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function claimLog() {
   if (process.env.FLOP_CLAIM_LOG) return process.env.FLOP_CLAIM_LOG
   try {
-    const dir = join(STATE, 'logs')
-    const files = readdirSync(dir).filter((f) => f.endsWith('-claim.log')).map((f) => join(dir, f))
-    if (!files.length) return join(dir, 'claim.log')
+    // claim.mjs writes <keystore folder>/logs/<name>-claim.log, which is not STATE/logs when the
+    // keystore lives outside the repo: look there too
+    const dirs = [join(STATE, 'logs'), join(dirname(KS), 'logs')]
+    const files = dirs.flatMap((dir) => { try { return readdirSync(dir).filter((x) => x.endsWith('-claim.log')).map((x) => join(dir, x)) } catch { return [] } })
+    if (!files.length) return join(STATE, 'logs', 'claim.log')
     return files.map((f) => [f, statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1])[0][0]
   } catch { return join(STATE, 'logs', 'claim.log') }
 }

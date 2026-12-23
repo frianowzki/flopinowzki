@@ -308,7 +308,11 @@ _BUSY = {}
 
 
 def _sr_ok(m):
-    """flopscan settle record: >=5 closed, ratio >=0.9, last paid <=6h (Dnyelfy filter)."""
+    """FLOPScan gate (Kriptolia 0.1.27 + settlesReliably):
+    - recent channels at paying escrow must not be mostly refunded/dropped (2h)
+    - miner must not be stalled (openNow>=10 & last paid >15 min) or swamped
+    - closed>=5, settled ratio>=0.9, last paid <=6h
+    """
     import urllib.request
     now = time.time()
     e = _SR.get(m)
@@ -317,13 +321,40 @@ def _sr_ok(m):
     try:
         req = urllib.request.Request('https://testnet.flopscan.io/api/miners/' + m, headers={'user-agent': 'flop/1'})
         d = json.loads(urllib.request.urlopen(req, timeout=10).read())
-        recent = ((d.get('work') or {}).get('recentSessions') or [])
-        st = sum(1 for r in recent if r.get('status') == 'settled')
-        to = sum(1 for r in recent if r.get('status') in ('timedout', 'refunded'))
+        if d.get('isActive') is False or d.get('blacklisted'):
+            _SR[m] = (now, False); return False
+        lease = ((d.get('calibration') or {}).get('leaseState'))
+        if lease is not None and lease != 'active':
+            _SR[m] = (now, False); return False
+        if d.get('availability') == 'unavailable':
+            _SR[m] = (now, False); return False
+        work = d.get('work') or {}
+        sess = work.get('recentSessions') or []
+        now_ms = now * 1000
+        paid = [x for x in sess if x.get('paymentStatus') == 'PAID' and now_ms - int(x.get('updatedAt') or 0) < 2*3600e3]
+        min_paid = min([int(x.get('escrow') or 0) for x in paid], default=None)
+        def paying(x):
+            return min_paid is None or int(x.get('escrow') or 0) >= min_paid
+        refunded = [x for x in sess if x.get('paymentStatus') == 'REFUNDED' and now_ms - int(x.get('updatedAt') or 0) < 2*3600e3 and paying(x)]
+        stucklong = [x for x in sess if x.get('status') == 'open' and int(x.get('capGflopsPerSec') or 0) > 0
+                     and 50*60e3 < now_ms - int(x.get('openedAt') or 0) < 2*3600e3 and paying(x)]
+        opennow = sum(1 for x in sess if x.get('status') == 'open')
+        lastpaid = max([int(x.get('updatedAt') or 0) for x in paid], default=None)
+        lastpaidmin = None if lastpaid is None else max(0, round((now_ms - lastpaid)/60000))
+        failed = len(refunded) + len(stucklong)
+        if failed > 0 and failed * 2 >= len(paid):
+            _SR[m] = (now, False); return False
+        if opennow >= 10 and lastpaidmin is not None and lastpaidmin > 15:
+            _SR[m] = (now, False); return False
+        if len(paid) == 0:
+            _SR[m] = (now, False); return False
+        # settle record (Dnyelfy): closed>=5, ratio>=0.9, last paid <=6h
+        st = sum(1 for r in sess if r.get('status') == 'settled')
+        to = sum(1 for r in sess if r.get('status') in ('timedout', 'refunded'))
         closed = st + to
         lj = d.get('lastJob') or {}
-        lph = ((now * 1000 - lj.get('at')) / 3600e3) if lj.get('kind') == 'paid' and lj.get('at') else 9e9
-        ok = True if closed == 0 else (closed >= 5 and (st / closed) >= 0.9 and lph <= 6)
+        lph = ((now*1000 - lj.get('at'))/3600e3) if lj.get('kind') == 'paid' and lj.get('at') else 9e9
+        ok = True if closed == 0 else (closed >= 5 and (st/closed) >= 0.9 and lph <= 6)
         _SR[m] = (now, ok)
         return ok
     except Exception:

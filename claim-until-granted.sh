@@ -56,7 +56,7 @@ const [file, nonce] = process.argv.slice(1)
 let st = {}
 try { st = JSON.parse(fs.readFileSync(file, "utf8")) } catch {}
 st.nonce = nonce            // the same nonce, every round
-st.receipt = null
+# (receipt is no longer cleared here) keep a pending receipt: claim.mjs re-polls it instead of POSTing a second claim
 fs.mkdirSync(path.dirname(file), { recursive: true })
 fs.writeFileSync(file + ".tmp", JSON.stringify(st))
 fs.renameSync(file + ".tmp", file)
@@ -67,7 +67,8 @@ for i in $(seq 1 "$ROUNDS"); do
   seed
   out=$(timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" 2>&1)
   echo "$out" | grep -E "finalized|granted|daily cap|low_balance|rate limited|refused" | tail -3 | sed 's/^/  /' | tee -a "$LOG"
-  if echo "$out" | grep -q "finalized"; then
+  # "accepted but not finalized yet" also contains "finalized": only a real grant counts
+  if echo "$out" | grep -q "GRANT ok"; then
     say "claim-until-granted: GRANTED on round $i"
     rm -f "$NONCE_FILE"
     exit 0

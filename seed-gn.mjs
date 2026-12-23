@@ -9,12 +9,21 @@ const STATE = process.env.FLOP_STATE || '.'
 const STATS = join(STATE, 'miner-stats.json')
 const EXPLORER = 'https://testnet.flopscan.io'
 
-const stats = existsSync(STATS) ? JSON.parse(readFileSync(STATS, 'utf8')) : {}
+let stats = {}
+if (existsSync(STATS)) { try { stats = JSON.parse(readFileSync(STATS, 'utf8')) || {} } catch { stats = {} } }
+// the chain is the source of truth for the work sample: drop the previous sample first, so a
+// rerun (or the live samples pick.mjs already recorded) does not count the same channels twice
 let channels = 0
+const fetched = []
 for (const w of cfg.wallets || []) {
   const addr = JSON.parse(readFileSync(w.keystore, 'utf8')).address
   const r = await fetch(`${EXPLORER}/api/compute-channels?agent=${addr}&limit=500`)
-  const rows = (await r.json()).data || []
+  if (!r.ok) { console.error(`explorer answered ${r.status} — stats left unchanged`); process.exit(1) }
+  fetched.push((await r.json()).data || [])
+}
+// only now, with every wallet's history in hand, replace the old work sample
+for (const k of Object.keys(stats)) { if (stats[k] && typeof stats[k] === 'object') { delete stats[k].gnSum; delete stats[k].gnN } }
+for (const rows of fetched) {
   for (const row of rows) {
     if (!/settled/i.test(String(row.status))) continue
     const gn = Number(row.aggregateGn || 0)
