@@ -361,6 +361,19 @@ def _sr_ok(m):
         return True
 
 
+def _caps():
+    """on-chain benchmark cap snapshot (cap_scan.json), refreshed if older than 10 min."""
+    import os
+    p = os.environ.get('FLOP_CAP_SCAN') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'cap_scan.json')
+    try:
+        if time.time() - os.path.getmtime(p) < 600:
+            d = json.load(open(p))
+            return {r['addr']: r.get('cap') or 0 for r in (d.get('rows') or [])}
+    except Exception:
+        pass
+    return {}
+
+
 MODEL_HASH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 MODEL_NAME = 'qwen/qwen3-14b'
 MODELS = [('qwen/qwen3-14b', '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'),
@@ -422,7 +435,8 @@ def live_offers():
             break
     if rows:
         kk = _ky()
-        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0)), reverse=True)
+        cap_map = _caps()
+        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0), cap_map.get(r['miner'], 0)), reverse=True)
         try:
             top = rows[:25]
             good = [r for r in top if _sr_ok(r['miner'])]
