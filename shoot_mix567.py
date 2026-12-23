@@ -118,7 +118,7 @@ def shoot(turns, c):
     log = Path(a.logdir) / f"long-session-{tag}.log"
     cmd = ['node', 'session_offer.mjs', '--keystore', a.keystore,
            '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
-           '--escrow', str(min(3.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8 * (1.0 if balance() >= 1000 else 1.0), 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
+           '--escrow', str(min(3.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8, 2), round(float(c.get('smax') or 0) * max(0, int(c.get('dur') or 0) - 280) * 2e-8 * 1.05, 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
            '--duration', str(int(c['dur'])), '--fee-ceiling', '250', '--wait-capacity', '1',
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
@@ -374,6 +374,17 @@ def _caps():
     return {}
 
 
+def _snapmap():
+    import os
+    p = os.environ.get('FLOP_SNAP_STATS') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'snap_stats.json')
+    try:
+        if time.time() - os.path.getmtime(p) < 1800:
+            return {a: int(e.get('max') or 0) for a, e in (json.load(open(p)).get('miners') or {}).items()}
+    except Exception:
+        pass
+    return {}
+
+
 MODEL_HASH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 MODEL_NAME = 'qwen/qwen3-14b'
 MODELS = [('qwen/qwen3-14b', '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'),
@@ -425,10 +436,10 @@ def live_offers():
                     except Exception:
                         continue
                     remain = ex - head if head else 0
-                    if remain < 380:
+                    if remain < 200:
                         continue          # offer expires before a 5/6-turn session can finish (~330 blk)
                     if me <= 35 * 10 ** 17 and md >= 300 and m not in _load_bad() and m not in _quality_blocked() and m not in _tp()['bad'] and m not in _fb() and not (_BUSY.get(m, 0) > time.time()):
-                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'fp': o.get('feeProfile') is not None, 'model': mdl_name, 'modelHash': mdl_hash})
+                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'fp': o.get('feeProfile') is not None, 'smax': _snapmap().get(m, 0), 'model': mdl_name, 'modelHash': mdl_hash})
             except Exception:
                 continue
         if rows:
