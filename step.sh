@@ -63,12 +63,14 @@ fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 # a log that does not exist yet, and then only the budget remembers. Take whichever is higher.
 LOG=${FLOP_CLAIM_LOG:-}
 if [ -z "$LOG" ]; then
-  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log 2>/dev/null | head -1)
+  # claim.mjs writes <keystore folder>/logs/<name>-claim.log: look there too when the keystore
+  # lives outside the repo/state dir, otherwise the grant count stays 0
+  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log "$(dirname "$KS")"/logs/*-claim.log 2>/dev/null | head -1)
   LOG=${LOG:-$FLOP_STATE/logs/claim.log}
 fi
 log_grants=0
 if [ -f "$LOG" ]; then
-  log_grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
+  log_grants=$(grep -c "^$TODAY .*GRANT ok" "$LOG" 2>/dev/null || echo 0)
 fi
 case "$log_grants" in ''|*[!0-9]*) log_grants=0;; esac
 

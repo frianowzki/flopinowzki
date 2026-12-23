@@ -23,7 +23,19 @@ set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
-KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
+CFG=${FLOP_CONFIG:-config.json}
+# the keystore and password follow config.json unless named explicitly: a config that points at
+# another keystore used to leave this script reading wallets/my-wallet.json
+_cfg_wallet() { python3 -c '
+import json, os, sys
+try:
+    w = json.load(open(sys.argv[1]))["wallets"][0]
+    v = w.get(sys.argv[2], "")
+    print(v if os.path.isabs(v) or not v else os.path.join(os.path.dirname(sys.argv[1]) or ".", v))
+except Exception: print("")' "$1" "$2" 2>/dev/null; }
+KS=${FLOP_KEYSTORE:-$(_cfg_wallet "$CFG" keystore)}
+KS=${KS:-wallets/my-wallet.json}
+PF_CFG=$(_cfg_wallet "$CFG" passfile)
 LOW=2
 say() { [ "$QUIET" = "1" ] && return 0; echo "$@"; }
 CHANGED=0
@@ -66,7 +78,7 @@ shopt -s nullglob
 for intent in "$FLOP_STATE"/state/sdk-intent*.json; do
   CID=$(python3 -c "import json,sys;print((json.load(open(sys.argv[1])) or {}).get('channelId',''))" "$intent" 2>/dev/null)
   [ -n "$CID" ] || continue
-  R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-wallets/password.txt}" 2>/dev/null)" timeout 240 node reclaim_extra.mjs \
+  R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-${PF_CFG:-wallets/password.txt}}" 2>/dev/null)" timeout 240 node reclaim_extra.mjs \
       --channel "$CID" --keystore "$KS" --rpc "${FLOP_RPC:-wss://testnet.flop.network}" 2>&1 | tail -1)
   case "$R" in
     *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;

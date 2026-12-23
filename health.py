@@ -279,7 +279,7 @@ def status_snapshot():
     try:
         with open(claim_log(), "r", encoding="utf-8") as fh:
             lines = [ln for ln in fh.read().splitlines() if ln.strip()]
-        snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "finalized" in ln)
+        snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "GRANT ok" in ln)
         if lines:
             snap["last_claim"] = wib(lines[-1])
     except OSError:
@@ -358,8 +358,18 @@ def wake_all():
 def claim_log():
     """The newest *-claim.log: each box names it after its own wallet."""
     try:
-        files = [os.path.join(WORK, "logs", f) for f in os.listdir(os.path.join(WORK, "logs"))
-                 if f.endswith("-claim.log")]
+        # claim.mjs writes <keystore folder>/logs/<name>-claim.log: look there too when the
+        # keystore lives outside the state dir
+        dirs = [os.path.join(WORK, "logs")]
+        ks = keystore_path()
+        if ks:
+            dirs.append(os.path.join(os.path.dirname(ks), "logs"))
+        files = []
+        for d in dirs:
+            try:
+                files += [os.path.join(d, f) for f in os.listdir(d) if f.endswith("-claim.log")]
+            except OSError:
+                pass
         return max(files, key=os.path.getmtime) if files else ""
     except OSError:
         return ""
@@ -381,7 +391,11 @@ def script_env():
         ks = wallet.get("keystore", "")
         if ks:
             env["FLOP_KEYSTORE"] = os.path.join(DIR, ks)
-            env["FLOP_PASSFILE"] = os.path.join(DIR, os.path.dirname(ks), "password.txt")
+            pf = wallet.get("passfile", "")
+            if pf:
+                env["FLOP_PASSFILE"] = pf if os.path.isabs(pf) else os.path.join(DIR, pf)
+            else:
+                env["FLOP_PASSFILE"] = os.path.join(DIR, os.path.dirname(ks), "password.txt")
     except (OSError, ValueError):
         pass
     return env

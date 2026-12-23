@@ -12,7 +12,7 @@
 // resumes from what the operator was already told.
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, renameSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -23,15 +23,17 @@ const CFG = process.env.FLOP_CONFIG || 'config.json'
 const KS = process.env.FLOP_KEYSTORE || (() => {
   try {
     const w = JSON.parse(readFileSync(join(DIR, CFG), 'utf8')).wallets?.[0] || {}
-    return w.keystore ? join(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
+    return w.keystore ? resolve(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
   } catch { return join(DIR, 'wallets', 'my-wallet.json') }
 })()
 // every wallet writes its own <name>-claim.log; the freshest one is the log this box is using
 const LOG = process.env.FLOP_CLAIM_LOG || (() => {
   try {
-    const dir = join(STATE, 'logs')
-    const files = readdirSync(dir).filter((f) => f.endsWith('-claim.log')).map((f) => join(dir, f))
-    if (!files.length) return join(dir, 'claim.log')
+    // claim.mjs writes <keystore folder>/logs/<name>-claim.log, which is not STATE/logs when the
+    // keystore lives outside the repo: look there too
+    const dirs = [join(STATE, 'logs'), join(dirname(KS), 'logs')]
+    const files = dirs.flatMap((dir) => { try { return readdirSync(dir).filter((x) => x.endsWith('-claim.log')).map((x) => join(dir, x)) } catch { return [] } })
+    if (!files.length) return join(STATE, 'logs', 'claim.log')
     return files.map((f) => [f, statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1])[0][0]
   } catch { return join(STATE, 'logs', 'claim.log') }
 })()
@@ -164,11 +166,11 @@ for (;;) {
     const last = read(LOG).trim().split('\n').pop() || ''
     if (last && last !== seen.lastLine) {
       const tx = (last.match(/tx=(0x[0-9a-f]+)/) || [])[1] || ''
-      if (last.includes('finalized')) {
+      if (last.includes('GRANT ok')) {
         const bal = await balance()
         if (bal !== null) seen.balance = bal
         const today = new Date().toISOString().slice(0, 10)
-        const count = read(LOG).split('\n').filter((l) => l.startsWith(today) && l.includes('finalized')).length
+        const count = read(LOG).split('\n').filter((l) => l.startsWith(today) && l.includes('GRANT ok')).length
         await notify(`<b>${LABEL}</b>\n💰 <b>Faucet grant #${count}</b>\nbalance <b>${bal === null ? '?' : fx(bal)}</b> FLOP\ntx <code>${tx.slice(0, 14)}…</code>\n🕒 ${wib()}`)
         log(`grant #${count} ${tx.slice(0, 12)}`)
       }

@@ -39,7 +39,7 @@ const args = process.argv.slice(2)
 if (args[0] === '--failed' && args[1]) {
   const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
   // a miner that timed out has to lose standing, or a single lucky session keeps it at the top
-  const s0 = existsSync(STATS) ? JSON.parse(readFileSync(STATS, 'utf8')) : {}
+  const s0 = loadStats()
   const cur = s0[args[1]] || {}
   s0[args[1]] = { ...cur, ok: cur.ok || 0, fail: (cur.fail || 0) + 1 }
   const tmp = `${STATS}.${process.pid}.tmp`

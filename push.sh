@@ -31,8 +31,19 @@ CFG=${FLOP_CONFIG:-config.json}
 ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
 # output tokens per session: G_n counts generated work, so this is the main lever on it
 MAX_TOKENS=${FLOP_MAX_TOKENS:-1024}
-KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
-PASSFILE=${FLOP_PASSFILE:-wallets/password.txt}
+# the keystore and password follow config.json unless named explicitly: a config that points at
+# another keystore used to leave this script reading wallets/my-wallet.json
+_cfg_wallet() { python3 -c '
+import json, os, sys
+try:
+    w = json.load(open(sys.argv[1]))["wallets"][0]
+    v = w.get(sys.argv[2], "")
+    print(v if os.path.isabs(v) or not v else os.path.join(os.path.dirname(sys.argv[1]) or ".", v))
+except Exception: print("")' "$1" "$2" 2>/dev/null; }
+KS=${FLOP_KEYSTORE:-$(_cfg_wallet "$CFG" keystore)}
+KS=${KS:-wallets/my-wallet.json}
+PASSFILE=${FLOP_PASSFILE:-$(_cfg_wallet "$CFG" passfile)}
+PASSFILE=${PASSFILE:-wallets/password.txt}
 COOLDOWN=$FLOP_STATE/miner-cooldown.json
 FEE_CEILING=${FLOP_FEE_CEILING:-120}
 

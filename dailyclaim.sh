@@ -23,7 +23,15 @@ cd "$FLOP_DIR" || exit 1
 
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
 CFG=${FLOP_CONFIG:-config.json}
-KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
+# the keystore follows config.json unless named explicitly
+_cfg_ks() { python3 -c '
+import json, os, sys
+try:
+    v = json.load(open(sys.argv[1]))["wallets"][0].get("keystore", "")
+    print(v if os.path.isabs(v) or not v else os.path.join(os.path.dirname(sys.argv[1]) or ".", v))
+except Exception: print("")' "$1" 2>/dev/null; }
+KS=${FLOP_KEYSTORE:-$(_cfg_ks "$CFG")}
+KS=${KS:-wallets/my-wallet.json}
 LOG=$FLOP_STATE/logs/daily-claim.log
 mkdir -p "$FLOP_STATE/logs"
 GAP=35            # the faucet's own retry-after; faster provokes Cloudflare 1015
@@ -38,6 +46,8 @@ while [ "$tries" -lt "$MAX_TRIES" ] && [ "$(date +%s)" -lt "$END" ]; do
   tries=$((tries + 1))
   out=$(node claim.mjs --config "$CFG" --once 2>&1 | tail -1)
   case "$out" in
+    *"GRANT ok"*) granted=$((granted + 1));;
+    *"not finalized yet"*) : ;;   # accepted, still pending: not a grant yet
     *finalized*|*granted*) granted=$((granted + 1));;
     *"daily cap"*|*"cap reached"*) stop="cap reached"; break;;
     *low_balance*) stop="faucet drained"; break;;
