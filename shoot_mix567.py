@@ -27,8 +27,8 @@ ap.add_argument('--list15', default='')
 ap.add_argument('--p6', type=float, default=0.60)
 ap.add_argument('--gate', type=int, default=25)
 ap.add_argument('--cwd', default='/tmp/v4')
-ap.add_argument('--logdir', default='/data/workspace/flop/logs')
-ap.add_argument('--promptdir', default='/data/workspace/flop/prompts')
+ap.add_argument('--logdir', default=os.environ.get('FLOP_LOGDIR') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'logs'))
+ap.add_argument('--promptdir', default=os.environ.get('FLOP_PROMPTDIR') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'prompts'))
 ap.add_argument('--min-balance', type=float, default=0)
 ap.add_argument('--escrow', type=float, default=0.5)
 a = ap.parse_args()
@@ -53,7 +53,7 @@ print(f"[{a.tag}] candidates 5t={len(L[5])} 6t={len(L[6])} 7t={len(L[7])} max {a
 
 env = dict(os.environ)
 env['FLOP_KEY_PASSWORD'] = open(a.password_file).read().strip()
-env['FLOP_STATE'] = '/data/workspace/flop'
+env.setdefault('FLOP_STATE', os.environ.get('FLOP_STATE', '/data/workspace/flop'))
 env['FLOP_RPC'] = 'https://testnet.flop.network'
 env['FLOP_RPC_TIMEOUT_MS'] = '90000'
 
@@ -171,7 +171,7 @@ def balance():
 
 
 
-_BADF = '/data/workspace/flop/bad_miners.json'
+_BADF = os.environ.get('FLOP_BAD_MINERS') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'bad_miners.json')
 _QUAL = {'at': 0, 'blocked': set()}
 
 

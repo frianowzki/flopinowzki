@@ -2,13 +2,15 @@
 // nonce_guard.mjs — every 120s: if our wallet has a pending tx stuck (same nonce still pending),
 // flush it with a tipped self-transfer to advance the nonce (max 1 flush / 15 min).
 import { readFileSync, readdirSync, appendFileSync } from 'node:fs'
+import { join as pjoin } from 'node:path'
 import { ApiPromise } from '@polkadot/api'
 import { HttpProvider } from '@polkadot/rpc-provider'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 
 const RPC = 'https://testnet.flop.network'
-const LOG = '/data/workspace/flop/logs/nonce-guard.log'
+const FLOP_STATE = process.env.FLOP_STATE || '/data/workspace/flop'
+const LOG = process.env.FLOP_NONCE_GUARD_LOG || pjoin(FLOP_STATE, 'logs', 'nonce-guard.log')
 const log = (m) => { try { appendFileSync(LOG, new Date().toISOString().replace('T', ' ').slice(0, 19) + ' ' + m + '\n') } catch {} ; console.log(m) }
 
 function findKeystore() {
@@ -24,8 +26,8 @@ function findKeystore() {
     }
   } catch {}
   // fallbacks
-  for (const [ks, pw] of [['/data/workspace/flop/wallet.json', '/data/workspace/flop/.keypass'],
-                          ['/data/workspace/flop/wallet-main.json', '/data/workspace/flop/.keypass-main']]) {
+  for (const [ks, pw] of [[pjoin(FLOP_STATE, 'wallet.json'), pjoin(FLOP_STATE, '.keypass')],
+                          [pjoin(FLOP_STATE, 'wallet-main.json'), pjoin(FLOP_STATE, '.keypass-main')]]) {
     try { readFileSync(ks); return { ks, pw } } catch {}
   }
   return null
