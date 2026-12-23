@@ -2,8 +2,10 @@
 """Wait ~1h; if the concurrency-6 run really improved settle rate, bump to 9."""
 import glob, os, re, subprocess, time
 
-LOGDIR = '/data/workspace/flop/logs'
-LOG = '/data/workspace/flop/logs/autobump.log'
+import os as _os
+_FLOP_STATE = _os.environ.get('FLOP_STATE', '/data/workspace/flop')
+LOGDIR = _os.environ.get('FLOP_LOGDIR') or _os.path.join(_FLOP_STATE, 'logs')
+LOG = _os.path.join(LOGDIR, 'autobump.log')
 BASE = '2026-12-23 16:19'
 
 
@@ -54,12 +56,12 @@ def main():
     s = open(p).read()
     if 'FLOP_SHOOT_CONCURRENCY=6' in s:
         open(p, 'w').write(s.replace('FLOP_SHOOT_CONCURRENCY=6', 'FLOP_SHOOT_CONCURRENCY=9'))
-    p2 = '/data/workspace/flop/shoot_loop.sh'
+    p2 = _os.path.join(_FLOP_STATE, 'shoot_loop.sh')
     s2 = open(p2).read()
     if 'FLOP_SHOOT_CONCURRENCY=6' in s2:
         open(p2, 'w').write(s2.replace('FLOP_SHOOT_CONCURRENCY=6', 'FLOP_SHOOT_CONCURRENCY=9'))
     # kill box shooters so watch relaunches them with the new env
-    KEYS = '/data/workspace/keys'
+    KEYS = _os.environ.get('FLOP_KEYS', '/data/workspace/keys')
     boxes = [('worker-1', 'worker1.key')]
     for b, kf in boxes:
         env = dict(os.environ, INSTABOX_API_KEY=open(os.path.join(KEYS, kf)).read().strip())

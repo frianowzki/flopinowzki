@@ -179,14 +179,14 @@ async function main() {
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
     const openLockDir = `/tmp/flop-openlock-${account.address}`
     let openLockHeld = false
-    for (let li = 0; li < 150 && !openLockHeld; li++) {
+    for (let li = 0; li < 240 && !openLockHeld; li++) {
       try { mkdirSync(openLockDir); openLockHeld = true; break } catch (e) {
         // stale lock (owner killed / crashed): take it over after 180s
         try { if (Date.now() - statSync(openLockDir).mtimeMs > 180000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}
         await new Promise((r) => setTimeout(r, 1000))
       }
     }
-    if (!openLockHeld) log('open lock wait timeout (continuing anyway)')
+    if (!openLockHeld) throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)')
     const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
     const recoverOpened = async () => {
       try {
