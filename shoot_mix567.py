@@ -428,7 +428,7 @@ def live_offers():
                     if remain < 380:
                         continue          # offer expires before a 5/6-turn session can finish (~330 blk)
                     if me <= 35 * 10 ** 17 and md >= 300 and m not in _load_bad() and m not in _quality_blocked() and m not in _tp()['bad'] and m not in _fb() and not (_BUSY.get(m, 0) > time.time()):
-                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'model': mdl_name, 'modelHash': mdl_hash})
+                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'fp': o.get('feeProfile') is not None, 'model': mdl_name, 'modelHash': mdl_hash})
             except Exception:
                 continue
         if rows:
@@ -436,7 +436,7 @@ def live_offers():
     if rows:
         kk = _ky()
         cap_map = _caps()
-        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0), cap_map.get(r['miner'], 0)), reverse=True)
+        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, bool(r.get('fp')), kk.get(r['miner'], {}).get('score', 0), cap_map.get(r['miner'], 0)), reverse=True)
         try:
             top = rows[:25]
             good = [r for r in top if _sr_ok(r['miner'])]

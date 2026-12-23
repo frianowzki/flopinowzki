@@ -396,11 +396,19 @@ async function main() {
 
     const gn = session.aggregateGn()
     let settlement
-    try {
-      settlement = await settleCooperative(gn)
-    } catch (closeError) {
-      log(`cooperative close failed (${String(closeError?.message || closeError).slice(0, 160)}) — trying force close`)
-      settlement = await session.close()
+    for (let ca = 0; ; ca++) {
+      try { settlement = await settleCooperative(gn); break }
+      catch (closeError) {
+        const cm = String(closeError?.message || closeError)
+        if (ca < 2 && /unconfirmed|timeout/i.test(cm)) {
+          log(`close retry ${ca + 1}/3 after: ${cm.slice(0, 90)}`)
+          await new Promise((r) => setTimeout(r, 8000 + ca * 12000))
+          continue
+        }
+        log(`cooperative close failed (${cm.slice(0, 160)}) — trying force close`)
+        settlement = await session.close()
+        break
+      }
     }
     const after = (await api.query.system.account(account.address)).data.free.toBigInt()
     out({
