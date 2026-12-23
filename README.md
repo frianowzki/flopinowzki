@@ -330,6 +330,25 @@ The deadline is read from the channel's own storage (`sla.maxDuration` + `opened
 
 ---
 
+## Session reliability & throughput (2026-12-23)
+
+What changed after the fee market pinned at 100× and most opens died before turn 1:
+
+| Area | Behaviour |
+|---|---|
+| Pre-open gate | signed `/session/info-proof` must say `ready: true` and the proof model must match the offer; 3 retries then abort **before** opening the channel |
+| Open lock | per-wallet `/tmp/flop-openlock-<addr>` mkdir lock held until the open tx is finalized; a lock older than 180 s is taken over (stale) |
+| Unconfirmed open | scan blocks from `headBeforeOpen` for `computeChannel.ChannelOpened` (agent + miner + model match) → continue the session with the recovered channel id |
+| 1014 / nonce stuck | open retries 7× with 15/30/45/60/60/60 s waits; `nonce_guard.mjs` flushes a stuck nonce with a tipped self-transfer; `FLOP_TX_TIP` (e.g. `500000000000000000` = 0.5 FLOP) adds a tip to SDK submissions (`transaction-signer.js` / `flop-submitter.js`) |
+| gN meter | per-turn gN computed from prompt chars: `30·(tokens+out) + 819·(tokens²/2 + …)/1e6` (14B); 32B-FP8 uses `ATT=2250`. Prompt is truncated by binary search so `MAXT` turns fill the snapshot budget (`snap·(maxDur−280)`), `MAXT = min(64, max(12, maxDur·1.57/90))` |
+| Turns | min 3 (1–2 turn sessions removed), escrow floor 1.10, duration honours the offer (`maxDuration`), `dur >= 1800` offers preferred |
+| Miner selection | kiyo `score` ranking (14B primary, 32B fallback per shot), TrackingPort `successRate24h >= 0.7 & settled24h >= 8`, FLOPScan `settlesReliably` (`closed >= 5, ratio >= 0.9, lastPaid <= 6h`) |
+| Busy / failures | `miner_busy` → 5 min cooldown (not a 12 h blacklist); `/session/info` retried 14×; snapshot read capped at 15 retries with backoff |
+
+Environment: `FLOP_SHOOT_CONCURRENCY` (sessions in parallel), `FLOP_TX_TIP` (plancks, tip per submission), `FLOP_SHOOT_MIN_AVAIL_MB`.
+
+---
+
 ## Measured numbers
 
 Every figure below came from chain reads and run logs.
@@ -450,7 +469,11 @@ cooldown          none — spend and the cap are what bind
 | `fundwatch.sh` | checks the faucet can actually pay before asking |
 | `pick.mjs` | next miner to try, skipping anyone in cooldown |
 | `bal.mjs` | free balance in FLOP on one line |
-| `session_offer.mjs` | offer-open long session: N turns of one 40k-token prompt, waits the calibration allowance, closes cooperatively (the `offer-long-14b` preset) |
+| `session_offer.mjs` | offer-open long session: N turns of one prompt, signed `/session/info-proof` pre-open check, prompt trimmed by the official gN meter (`30/token + 819·attention`), MAXT 12–64 time-capped, snapshot-cap gate, per-wallet open lock w/ stale takeover, block-scan recovery for unconfirmed opens, waits the calibration allowance, closes cooperatively (the `offer-long-14b` preset) |
+| `shoot_mix567.py` | Python shooter: live offers (expiry-aware, mailbox → flopmesh → hayes), miner quality gates (TrackingPort success/settled, FLOPScan settle record `closed>=5, ratio>=0.9, lastPaid<=6h`, kiyo expected-gN ranking), 14B primary → 32B-FP8 fallback, dur>=1800 priority, escrow floor 1.10, busy cooldown 5 min, `OfferNonceUsed` cache invalidation |
+| `nonce_guard.mjs` | every 2 min: if our wallet has a tx pending at the on-chain nonce (stuck), flush it with a tipped self-transfer at that nonce (tip 10×, 50× when stuck ≥4 streaks; min 8 min between flushes) |
+| `flush_nonce.mjs` | manual tool: tipped self-transfer at the stuck nonce (`node flush_nonce.mjs <keystore> <password-file> [tipMult]`) to advance the nonce |
+| `autobump.py` | measure one hour of logs, then raise `FLOP_SHOOT_CONCURRENCY` if the settle-rate gates pass |
 | `proof.mjs` | verifies a miner's `info-proof`: sr25519 signature over the challenge, the miner account, the model identity |
 > The `info-proof` is verified cryptographically: the session key signs the fresh challenge,
 > the miner account in the proof must equal the address the directory advertised, and the model
@@ -509,6 +532,9 @@ escrow. Treat the balance as fuel for testing, not as a reward.
 | [`flop_farmOS-EN.md`](flop_farmOS-EN.md) | full playbook, English — 17 chapters, 33 documented bugs, runbook |
 | [`flop_farmOS-ID.md`](flop_farmOS-ID.md) | the same playbook in Indonesian |
 | [`CREDITS.md`](CREDITS.md) | attribution and technical contributions |
+| [`docs/CHANGES-2026-12-23.md`](docs/CHANGES-2026-12-23.md) | changelog part 1: TrackingPort, kiyo ranking, quality gates, pre-open probe, min-3 turns, adaptive prompt trim, MAXT 12–40, escrow kg, OfferNonceUsed retry, farm_ops loop, claim tick, turn alert |
+| [`docs/CHANGES-2026-12-23-PART2.md`](docs/CHANGES-2026-12-23-PART2.md) | changelog part 2: snapshot retry cap, miner_busy filters, escrow 1.0/0.8, 32B model switch + GF calibration, prompt cap |
+| [`docs/CHANGES-2026-12-23-PART3.md`](docs/CHANGES-2026-12-23-PART3.md) | changelog part 3: 14B priority with per-shot 32B fallback, diagnostics of thin voucher gains |
 | [`LICENSE`](LICENSE) | attribution license |
 
 ## Tests
