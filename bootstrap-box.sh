@@ -8,15 +8,16 @@ AGENT_HOME=${HOME:-/root}
 RUN_USER=${FLOP_USER:-$(id -un)}
 LABEL=${1:?usage: bootstrap-box.sh <LABEL> <keystore>}
 KS=${2:?keystore}
+case "$KS" in /*) KS_PATH="$KS"; KS_CFG="$KS";; *) KS_PATH="$DIR/wallets/$KS"; KS_CFG="wallets/$KS";; esac
 
 cd "$DIR"
 
 # config.json: the repo ships an example, the box only changes the wallet entry
-python3 - "$DIR" "$LABEL" "$KS" <<'PY'
+python3 - "$DIR" "$LABEL" "$KS_CFG" <<'PY'
 import json, sys
 dir_, label, ks = sys.argv[1:4]
 cfg = json.load(open(f"{dir_}/config.example.json"))
-cfg["wallets"] = [{"name": label.lower(), "keystore": f"wallets/{ks}",
+cfg["wallets"] = [{"name": label.lower(), "keystore": ks,
                    "passfile": "wallets/password.txt", "proxy": ""}]
 cfg["escrow"] = 10
 cfg["escrowMax"] = 80
@@ -49,7 +50,7 @@ Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=FLOP_DIR=$DIR
 Environment=FLOP_STATE=$STATE
 Environment=FLOP_CONFIG=config.json
-Environment=FLOP_KEYSTORE=$DIR/wallets/$KS
+Environment=FLOP_KEYSTORE=$KS_PATH
 Environment=FLOP_PASSFILE=$DIR/wallets/password.txt
 Environment=FLOP_RPC=https://testnet.flop.network
 Environment=FLOP_DAILY_SPEND_TARGET=500
@@ -89,7 +90,7 @@ Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=FLOP_DIR=$DIR
 Environment=FLOP_STATE=$STATE
 Environment=FLOP_CONFIG=config.json
-Environment=FLOP_KEYSTORE=$DIR/wallets/$KS
+Environment=FLOP_KEYSTORE=$KS_PATH
 Environment=FLOP_RPC=https://testnet.flop.network
 Environment=FLOP_WATCH_SECONDS=20
 Environment=FLOP_LABEL=$LABEL

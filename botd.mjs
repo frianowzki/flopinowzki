@@ -115,9 +115,9 @@ const detailBar = (action, idx, page = 0) => {
   const rows = [...selector(idx)]
   if (['settled', 'active', 'expired'].includes(action)) {
     rows.push([
-      { text: '⏪ Prev', callback_data: `a:settled:${idx}:${Math.max(0, page - 1)}` },
-      { text: `📄 ${page + 1}`, callback_data: `a:settled:${idx}:${page}` },
-      { text: 'Next ⏩', callback_data: `a:settled:${idx}:${page + 1}` },
+      { text: '⏪ Prev', callback_data: `a:${action}:${idx}:${Math.max(0, page - 1)}` },
+      { text: `📄 ${page + 1}`, callback_data: `a:${action}:${idx}:${page}` },
+      { text: 'Next ⏩', callback_data: `a:${action}:${idx}:${page + 1}` },
     ])
   }
   rows.push([{ text: '⬅️ Back to dashboard', callback_data: `a:home:${idx}` }])

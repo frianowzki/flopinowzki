@@ -67,17 +67,23 @@ try {
     let unsub = null
     const hash = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no finalisation within ${TX_TIMEOUT_MS / 1000}s`)), TX_TIMEOUT_MS)
-      api.tx.balances.transferKeepAlive(to, value).signAndSend(pair, (result) => {
-        if (result.dispatchError) {
-          clearTimeout(timer)
-          reject(new Error(result.dispatchError.toString()))
-          return
-        }
-        if (result.status.isFinalized) {
-          clearTimeout(timer)
-          resolve(result.txHash.toHex())
-        }
-      }).then((u) => { unsub = u }).catch((e) => { clearTimeout(timer); reject(e) })
+      // sign explicitly, then broadcast: signing and sending in one call is rejected by some
+      // runtimes as a bad signature (see reclaim_extra.mjs)
+      ;(async () => {
+        const tx = api.tx.balances.transferKeepAlive(to, value)
+        await tx.signAsync(pair)
+        return await tx.send((result) => {
+          if (result.dispatchError) {
+            clearTimeout(timer)
+            reject(new Error(result.dispatchError.toString()))
+            return
+          }
+          if (result.status.isFinalized) {
+            clearTimeout(timer)
+            resolve(result.txHash.toHex())
+          }
+        })
+      })().then((u) => { unsub = u }).catch((e) => { clearTimeout(timer); reject(e) })
     })
     if (typeof unsub === 'function') unsub()
     console.log(`finalized tx=${hash}`)
