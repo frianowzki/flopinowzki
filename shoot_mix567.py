@@ -422,7 +422,7 @@ def live_offers():
             break
     if rows:
         kk = _ky()
-        rows.sort(key=lambda r: (r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0)), reverse=True)
+        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0)), reverse=True)
         try:
             top = rows[:25]
             good = [r for r in top if _sr_ok(r['miner'])]
