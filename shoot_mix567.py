@@ -9,6 +9,7 @@
 usage: shoot_mix567.py --keystore PATH --password-file PATH --max-shots N --tag TAG
        [--list5 PATH] [--list6 PATH] [--list7 PATH] [--p7 0.15] [--p6 0.60] [--cwd DIR]
 """
+import fcntl
 import argparse, json, subprocess, os, time, random
 from pathlib import Path
 
@@ -21,6 +22,8 @@ ap.add_argument('--list5', default='/tmp/fit5_out.json')
 ap.add_argument('--list6', default='/tmp/fit6_out.json')
 ap.add_argument('--list7', default='/tmp/fit7_strict_out.json')
 ap.add_argument('--p7', type=float, default=0.15)
+ap.add_argument('--p15', type=float, default=0.0)
+ap.add_argument('--list15', default='')
 ap.add_argument('--p6', type=float, default=0.60)
 ap.add_argument('--gate', type=int, default=25)
 ap.add_argument('--cwd', default='/tmp/v4')
@@ -45,6 +48,7 @@ def load(path):
 
 
 L = {5: load(a.list5), 6: load(a.list6), 7: load(a.list7)}
+L[15] = load(a.list15) if a.list15 else L[7]
 print(f"[{a.tag}] candidates 5t={len(L[5])} 6t={len(L[6])} 7t={len(L[7])} max {a.max_shots} p7={a.p7} p6={a.p6}", flush=True)
 
 env = dict(os.environ)
@@ -101,6 +105,10 @@ def _wait_for_room():
             return False
 
 
+IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://flopmesh.com,https://hayesfloptribe.com,https://mailbox.testnet.flop.network').split(',') if x]
+_idx = [0]
+
+
 def shoot(turns, c):
     if not _wait_for_room():
         return False, 'room-timeout'
@@ -109,16 +117,45 @@ def shoot(turns, c):
     tag = f"{a.tag}-{turns}t-{n}-{c['miner'][:6]}-{c['dur']}"
     log = Path(a.logdir) / f"long-session-{tag}.log"
     cmd = ['node', 'session_offer.mjs', '--keystore', a.keystore,
-           '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', 'qwen/qwen3-14b',
-           '--escrow', str(a.escrow), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
-           '--duration', str(c['dur']), '--fee-ceiling', '120', '--wait-capacity', '1',
+           '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
+           '--escrow', str(min(3.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8 * (1.0 if balance() >= 1000 else 1.0), 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
+           '--duration', str(int(c['dur'])), '--fee-ceiling', '250', '--wait-capacity', '1',
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
+    # per-wallet open lock: serialize tx submission so two sessions of the same
+    # wallet never submit with the same nonce (1014 Priority is too low).
+    lk = open('/tmp/flop-open-%s.lock' % (os.path.basename(a.keystore).replace('.json', '')), 'w')
+    fcntl.flock(lk, fcntl.LOCK_EX)
     p = subprocess.Popen(cmd, cwd=a.cwd, stdout=f, stderr=f, stdin=subprocess.DEVNULL,
                          env=env, start_new_session=True)
-    for _ in range(a.gate):
+    t0 = time.time()
+    while time.time() - t0 < 200:
+        time.sleep(1)
+        txt = ''
+        try:
+            txt = log.read_text(errors='ignore')[-3000:]
+        except Exception:
+            pass
+        if ('turn 1/' in txt) or ('offer open submitted' in txt) or ('"ok":' in txt) or p.poll() is not None:
+            break
+    try:
+        fcntl.flock(lk, fcntl.LOCK_UN); lk.close()
+    except Exception:
+        pass
+    for _ in range(max(0, a.gate - int(time.time() - t0))):
         time.sleep(1)
         if p.poll() is not None:
+            try:
+                tail = log.read_text(errors='replace')[-600:]
+                if 'no live signed offer' in tail or 'HTTP 503' in tail:
+                    _idx[0] += 1
+                if 'miner_busy' in tail:
+                    _BUSY[c['miner']] = time.time() + 300
+                if 'OfferNonceUsed' in tail:
+                    _LIVE['at'] = 0
+                    _LIVE['rows'] = [r for r in _LIVE.get('rows', []) if r.get('miner') != c['miner']]
+            except Exception:
+                pass
             return False, tag
     return True, tag
 
@@ -132,6 +169,240 @@ def balance():
         return None
 
 
+
+
+_BADF = '/data/workspace/flop/bad_miners.json'
+_QUAL = {'at': 0, 'blocked': set()}
+
+
+def _load_bad():
+    try:
+        d = json.load(open(_BADF)); now = time.time()
+        return {k: v for k, v in d.items() if v > now}
+    except Exception:
+        return {}
+
+
+def _mark_bad(m, hours=6):
+    try:
+        d = _load_bad(); d[m] = time.time() + hours * 3600
+        json.dump(d, open(_BADF, 'w'))
+    except Exception:
+        pass
+
+
+def _quality_blocked():
+    """miners whose recent FLOPScan channels show refunds >= payments."""
+    import urllib.request
+    now = time.time()
+    if now - _QUAL['at'] < 300:
+        return _QUAL['blocked']
+    try:
+        req = urllib.request.Request('https://testnet.flopscan.io/api/compute-channels?limit=200', headers={'user-agent': 'flop/1'})
+        d = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        pa, rf = {}, {}
+        for c in (d.get('data') or []):
+            m = c.get('miner'); st = str(c.get('status') or '').lower(); ps = str(c.get('paymentStatus') or '').upper()
+            if not m: continue
+            if 'settle' in st or ps == 'PAID': pa[m] = pa.get(m, 0) + 1
+            if 'refund' in st or ps == 'REFUNDED' or 'timedout' in st: rf[m] = rf.get(m, 0) + 1
+        blocked = {m for m in rf if rf.get(m, 0) > 0 and rf.get(m, 0) >= pa.get(m, 0)}
+        _QUAL.update(at=now, blocked=blocked)
+    except Exception:
+        pass
+    return _QUAL['blocked']
+
+
+_TP = {'at': 0, 'ep': {}, 'bad': set()}
+
+
+def _tp():
+    """TrackingPort directory: endpoint + 24h success stats (cache 300s)."""
+    import urllib.request
+    now = time.time()
+    if now - _TP['at'] < 300 and (_TP['ep'] or _TP['bad']):
+        return _TP
+    try:
+        req = urllib.request.Request('https://flop.trackingport.com/api/miners', headers={'user-agent': 'flop/1'})
+        d = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        ep, bad = {}, set()
+        for m in (d.get('miners') or []):
+            a = m.get('address')
+            if not a:
+                continue
+            if m.get('endpoint'):
+                ep[a] = m['endpoint']
+            sr = m.get('successRate24h')
+            to = ((m.get('outcomes24h') or {}).get('timeout') or 0)
+            st = (m.get('outcomes24h') or {}).get('settled') or 0
+            st24 = m.get('settled24h')
+            if sr is not None and (float(sr) < 0.7 or (to > st and st > 0) or (st24 is not None and int(st24) < 8)):
+                bad.add(a)
+        _TP.update(at=now, ep=ep, bad=bad)
+    except Exception:
+        pass
+    return _TP
+
+
+_KY = {'at': 0, 'rank': {}}
+
+
+def _ky():
+    """kiyo flop-index ranking (expected G_n per channel incl failures), cache 300s."""
+    import urllib.request
+    now = time.time()
+    if now - _KY['at'] < 300 and _KY['rank']:
+        return _KY['rank']
+    out = {}
+    for mdl in (m[0] for m in MODELS):
+        try:
+            req = urllib.request.Request('https://flop.kiyo-tech.com/v1/route/best/' + mdl, headers={'user-agent': 'flop/1'})
+            d = json.loads(urllib.request.urlopen(req, timeout=15).read())
+            for i, c in enumerate(d.get('candidates') or []):
+                a = c.get('account')
+                if a:
+                    out[a] = {'score': float(c.get('score') or 0), 'success': float(c.get('success') or 0), 'endpoint': c.get('endpoint'), 'rank': i + 1, 'gn': float(c.get('gn_per_settle') or 0)}
+        except Exception:
+            pass
+    if out:
+        _KY['at'] = now; _KY['rank'] = out
+    return out
+
+
+_FB = {'at': 0, 'busy': set()}
+
+
+def _fb():
+    """flopscan miner busy/gateway flags (cache 300s). Empty set while API is down."""
+    import urllib.request
+    now = time.time()
+    if now - _FB['at'] < 300:
+        return _FB['busy']
+    try:
+        req = urllib.request.Request('https://testnet.flopscan.io/api/miners', headers={'user-agent': 'flop/1'})
+        d = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        arows = d.get('data') or []
+        b = set()
+        for m in arows:
+            a = m.get('address')
+            if not a:
+                continue
+            busy = any(m.get(k) for k in ('busy', 'minerBusy', 'miner_busy'))
+            st = m.get('status')
+            if isinstance(st, str) and 'busy' in st.lower():
+                busy = True
+            gw = m.get('gateway')
+            if isinstance(gw, dict) and (gw.get('busy') or gw.get('online') is False or str(gw.get('state') or '').lower() in ('busy', 'offline')):
+                busy = True
+            if busy:
+                b.add(a)
+        if arows:
+            _FB.update(at=now, busy=b)
+    except Exception:
+        pass
+    return _FB['busy']
+
+
+_SR = {}
+_BUSY = {}
+
+
+def _sr_ok(m):
+    """flopscan settle record: >=5 closed, ratio >=0.9, last paid <=6h (Dnyelfy filter)."""
+    import urllib.request
+    now = time.time()
+    e = _SR.get(m)
+    if e and now - e[0] < 600:
+        return e[1]
+    try:
+        req = urllib.request.Request('https://testnet.flopscan.io/api/miners/' + m, headers={'user-agent': 'flop/1'})
+        d = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        recent = ((d.get('work') or {}).get('recentSessions') or [])
+        st = sum(1 for r in recent if r.get('status') == 'settled')
+        to = sum(1 for r in recent if r.get('status') in ('timedout', 'refunded'))
+        closed = st + to
+        lj = d.get('lastJob') or {}
+        lph = ((now * 1000 - lj.get('at')) / 3600e3) if lj.get('kind') == 'paid' and lj.get('at') else 9e9
+        ok = True if closed == 0 else (closed >= 5 and (st / closed) >= 0.9 and lph <= 6)
+        _SR[m] = (now, ok)
+        return ok
+    except Exception:
+        return True
+
+
+MODEL_HASH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
+MODEL_NAME = 'qwen/qwen3-14b'
+MODELS = [('qwen/qwen3-14b', '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'),
+          ('qwen/qwen3-32b-fp8', '0x68ea6d37ba07a5725bd9ec63053ea7b3cca2a224282b816b66fd43e73696bd8e')]
+_LIVE = {'at': 0, 'rows': []}
+_EP = {'at': 0, 'm': {}}
+
+
+def live_offers():
+    """Fetch currently live signed offers straight from the indexers (cached 20s)."""
+    import urllib.request
+    now = time.time()
+    if now - _LIVE['at'] < 20 and _LIVE['rows']:
+        return _LIVE['rows']
+    if not _EP['m'] or now - _EP['at'] > 120:
+        try:
+            u = 'https://flopmesh.com/api/miners?all=1'
+            dd = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={'user-agent': 'flop/1'}), timeout=15).read())
+            m = {x['miner']: x.get('endpoint') for x in (dd.get('data') or []) if x.get('endpoint') and x.get('ready') and not x.get('gasPaused')}
+            for t in L.values():
+                for c in t:
+                    if c.get('endpoint'):
+                        m.setdefault(c['miner'], c['endpoint'])
+            if m:
+                _EP.update(at=now, m=m)
+        except Exception:
+            pass
+    try:
+        req = urllib.request.Request('https://testnet.flop.network/', data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "chain_getHeader", "params": []}).encode(), headers={'Content-Type': 'application/json'})
+        _HEAD = int(json.loads(urllib.request.urlopen(req, timeout=10).read())['result']['number'], 16)
+    except Exception:
+        _HEAD = 0
+    rows = []
+    for mdl_name, mdl_hash in MODELS:
+        for base in ('https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com'):
+            try:
+                u = '%s/api/session-offers?model=%s&limit=100' % (base, mdl_hash)
+                req = urllib.request.Request(u, headers={'user-agent': 'flop/1'})
+                d = json.loads(urllib.request.urlopen(req, timeout=12).read())
+                head = int(d.get('head') or 0) or _HEAD
+                for x in (d.get('data') or []):
+                    o = x.get('offer') or {}
+                    m = o.get('miner')
+                    ep = x.get('venue') or _EP['m'].get(m) or _tp()['ep'].get(m) or (_ky().get(m) or {}).get('endpoint')
+                    if not m or not ep or m not in _EP['m']:
+                        continue
+                    try:
+                        me = int(o.get('minEscrow') or 0); md = int(o.get('maxDuration') or 0); ex = int(o.get('expiry') or 0)
+                    except Exception:
+                        continue
+                    remain = ex - head if head else 0
+                    if remain < 380:
+                        continue          # offer expires before a 5/6-turn session can finish (~330 blk)
+                    if me <= 35 * 10 ** 17 and md >= 300 and m not in _load_bad() and m not in _quality_blocked() and m not in _tp()['bad'] and m not in _fb() and not (_BUSY.get(m, 0) > time.time()):
+                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'model': mdl_name, 'modelHash': mdl_hash})
+            except Exception:
+                continue
+        if rows:
+            break
+    if rows:
+        kk = _ky()
+        rows.sort(key=lambda r: (r.get('dur', 0) >= 1800, kk.get(r['miner'], {}).get('score', 0)), reverse=True)
+        try:
+            top = rows[:25]
+            good = [r for r in top if _sr_ok(r['miner'])]
+            if good:
+                rows = good + rows[25:]
+        except Exception:
+            pass
+        _LIVE.update(at=now, rows=rows)
+    return rows
+
+
 shots = 0
 i = random.randrange(0, 100000)  # stagger per process: wallets do not line up on the same miner offer
 DEADLINE = time.time() + max(2400, a.max_shots * 150)
@@ -143,9 +414,11 @@ while shots < a.max_shots and time.time() < DEADLINE:
             print(f"{time.strftime('%H:%M:%S')} balance {b:.2f} <= {a.min_balance:.2f} FLOP — stop (reserve)", flush=True)
             break
     r = random.random()
-    if r < a.p7 and L[7]:
+    if r < a.p15 and L[15]:
+        turns = 15
+    elif r < a.p15 + a.p7 and L[7]:
         turns = 7
-    elif r < a.p7 + a.p6 and L[6]:
+    elif r < a.p15 + a.p7 + a.p6 and L[6]:
         turns = 6
     elif L[5]:
         turns = 5
@@ -153,7 +426,7 @@ while shots < a.max_shots and time.time() < DEADLINE:
         turns = 6
     else:
         turns = 7
-    lst = L[turns]
+    lst = live_offers() or L[turns]
     c = lst[i % len(lst)]
     i += 1
     ok, tag = shoot(turns, c)
@@ -164,6 +437,12 @@ while shots < a.max_shots and time.time() < DEADLINE:
         time.sleep(random.uniform(2, 4))
     else:
         print(f"{time.strftime('%H:%M:%S')} skip {tag}", flush=True)
+        try:
+            _t = (Path(a.logdir) / ('long-session-' + tag + '.log')).read_text(errors='replace')[-800:]
+            if ('/session/info failed' in _t) or (' 502 ' in _t) or ('snapshot cap too low' in _t):
+                _mark_bad(c['miner'], 12)
+        except Exception:
+            pass
         fails += 1
         time.sleep(min(30.0, 2.0 * fails) + random.uniform(0, 2.0))
 print(f"[{a.tag}] shooter done: {shots} alive shots", flush=True)

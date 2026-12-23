@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+// nonce_guard.mjs — every 120s: if our wallet has a pending tx stuck (same nonce still pending),
+// flush it with a tipped self-transfer to advance the nonce (max 1 flush / 15 min).
+import { readFileSync, readdirSync, appendFileSync } from 'node:fs'
+import { ApiPromise } from '@polkadot/api'
+import { HttpProvider } from '@polkadot/rpc-provider'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+
+const RPC = 'https://testnet.flop.network'
+const LOG = '/data/workspace/flop/logs/nonce-guard.log'
+const log = (m) => { try { appendFileSync(LOG, new Date().toISOString().replace('T', ' ').slice(0, 19) + ' ' + m + '\n') } catch {} ; console.log(m) }
+
+function findKeystore() {
+  try {
+    for (const pid of readdirSync('/proc')) {
+      if (!/^\d+$/.test(pid)) continue
+      let cl
+      try { cl = readFileSync(`/proc/${pid}/cmdline`, 'utf8') } catch { continue }
+      if (!cl.includes('shoot_mix567.py')) continue
+      const a = cl.split('\0')
+      const i = a.indexOf('--keystore'), j = a.indexOf('--password-file')
+      if (i > 0 && j > 0 && a[i + 1] && a[j + 1]) return { ks: a[i + 1], pw: a[j + 1] }
+    }
+  } catch {}
+  // fallbacks
+  for (const [ks, pw] of [['/data/workspace/flop/wallet.json', '/data/workspace/flop/.keypass'],
+                          ['/data/workspace/flop/wallet-main.json', '/data/workspace/flop/.keypass-main']]) {
+    try { readFileSync(ks); return { ks, pw } } catch {}
+  }
+  return null
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function main() {
+  await cryptoWaitReady()
+  let lastFlush = 0
+  let streak = 0
+  for (;;) {
+    try {
+      const f = findKeystore()
+      if (!f) { log('no keystore found'); await sleep(120000); continue }
+      const pw = readFileSync(f.pw, 'utf8').trim()
+      const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
+      const account = keyring.addFromJson(JSON.parse(readFileSync(f.ks, 'utf8')))
+      account.decodePkcs8(pw)
+      const api = await ApiPromise.create({ provider: new HttpProvider(RPC), noInitWarn: true })
+      try {
+        const nonce = (await api.query.system.account(account.address)).nonce.toNumber()
+        const pend = await api.rpc.author.pendingExtrinsics()
+        const mine = pend.filter((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === nonce)
+        if (mine.length === 0) { streak = 0; }
+        else {
+          streak++
+          log(`${account.address.slice(0, 8)} pending at nonce ${nonce} (${mine[0].method.section}.${mine[0].method.method}) streak=${streak}`)
+          if (streak >= 2 && Date.now() - lastFlush > 8 * 60000) {
+            const tx = api.tx.balances.transferKeepAlive(account.address, 1000000)
+            const info = await tx.paymentInfo(account.address)
+            const mult = streak >= 4 ? 50n : 10n
+            const tip = BigInt(info.partialFee.toString()) * mult
+            log(`flushing nonce ${nonce} with tip ${tip} (x${mult})`)
+            const h = await tx.signAndSend(account, { nonce, tip, era: 0 })
+            log(`flush submitted ${h.toHex()} — nonce should advance`)
+            lastFlush = Date.now(); streak = 0
+            await sleep(30000)
+          }
+        }
+      } finally { try { await api.disconnect() } catch {} }
+    } catch (e) { log('err ' + String(e?.message || e).slice(0, 120)) }
+    await sleep(120000)
+  }
+}
+main()

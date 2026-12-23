@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// flush_nonce.mjs — submit a tipped self-transfer at the account's current nonce to
+// replace a stuck pending tx (same nonce) and advance the nonce.
+// usage: node flush_nonce.mjs <keystore.json> <password-file> [tipMultiplier=10]
+import { readFileSync } from 'node:fs'
+import { ApiPromise } from '@polkadot/api'
+import { HttpProvider } from '@polkadot/rpc-provider'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+
+const ks = process.argv[2], pwFile = process.argv[3]
+const mult = BigInt(process.argv[4] || '10')
+const pw = readFileSync(pwFile, 'utf8').trim()
+await cryptoWaitReady()
+const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
+const account = keyring.addFromJson(JSON.parse(readFileSync(ks, 'utf8')))
+account.decodePkcs8(pw)
+const api = await ApiPromise.create({ provider: new HttpProvider('https://testnet.flop.network'), noInitWarn: true })
+const nonce = (await api.query.system.account(account.address)).nonce.toNumber()
+console.log('address', account.address, 'nonce', nonce)
+const tx = api.tx.balances.transferKeepAlive(account.address, 1000000)
+const info = await tx.paymentInfo(account.address)
+const base = BigInt(info.partialFee.toString())
+const tip = base * mult            // higher priority -> replaces the stuck tx at this nonce
+console.log('baseFee', base.toString(), 'tip', tip.toString(), 'mult', mult.toString())
+const unsub = await tx.signAndSend(account, { nonce, tip, era: 0 }, (r) => {
+  if (r.status) console.log('status', r.status.type, r.status.isInBlock ? 'in ' + r.status.asInBlock.toHex() : '')
+  if (r.isInBlock || r.status?.isFinalized) {
+    console.log('INCLUDED tx', r.txHash.toHex())
+    unsub(); api.disconnect().then(() => process.exit(0))
+  }
+  if (r.dispatchError) { console.log('dispatchError', r.dispatchError.toString()); unsub(); api.disconnect().then(() => process.exit(1)) }
+})
+setTimeout(() => { console.log('TIMEOUT waiting inclusion'); process.exit(2) }, 180000)
