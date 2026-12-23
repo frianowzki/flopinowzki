@@ -7,14 +7,15 @@
  * sends the same text every turn (context resets), max_tokens small, waits for the calibrated
  * allowance (gn <= cap * elapsed blocks) and closes cooperatively.
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady, randomAsU8a } from '@polkadot/util-crypto'
-import { u8aToHex } from '@polkadot/util'
+import { u8aToHex, hexToU8a } from '@polkadot/util'
 import { connectFlopApi, getFlopNetworkProfile, computeChannel } from '@flop-labs/sdk'
 import { createDirectSessionRuntime } from './node_modules/@flop-labs/sdk/dist/compute-channel/direct-session-chain.js'
+import { requestSessionInfoProof } from './node_modules/@flop-labs/sdk/dist/compute-channel/peer-info.js'
 
 const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, signOfferAcceptance } = computeChannel
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -57,8 +58,16 @@ async function main() {
   let salvageSettle = null
   try {
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
-    const prompt = readFileSync(flag('prompt-file'), 'utf8')
-    const turns = Number(flag('turns', '3'))
+    let prompt = readFileSync(flag('prompt-file'), 'utf8')
+    let MODELN = 'qwen/qwen3-14b'
+    try { MODELN = String(flag('model') || MODELN) } catch (e) {}
+    const GF = MODELN.includes('32b') ? 3.5 : 1
+    if (GF !== 1) {
+      // 32B context is smaller: cap prompt at ~30k tokens (3.756 chars/token measured on prompt-vyn)
+      const cap = Math.floor(30000 * 3.756)
+      if (prompt.length > cap) prompt = prompt.slice(0, cap)
+    }
+    let turns = Number(flag('turns', '3'))
     const maxTokens = Number(flag('max-tokens', '256'))
     const maxFlop = parseFlop(flag('escrow', '0.5'))
     const durationSec = Number(flag('duration', '1200'))
@@ -147,16 +156,89 @@ async function main() {
       maxDuration: rt.maxDuration.toString(), turns,
     }, null, 2), { mode: 0o600 })
 
+    // pre-open readiness probe (strong): the miner's signed info proof must say ready + same model
+    {
+      let okProbe = false, lastErr = ''
+      for (let pr = 0; pr < 3 && !okProbe; pr++) {
+        try {
+          const { proof } = await requestSessionInfoProof(endpoint, fetch, AbortSignal.timeout(12000), 2)
+          if (!proof || proof.ready !== true) throw new Error('miner not ready (proof.ready!=true)')
+          const md = proof.model_identity && (proof.model_identity.modelHash || proof.model_identity.model_hash)
+          if (identity && identity.modelHash && md) {
+            const hx = (v) => (typeof v === 'string' ? v : Buffer.from(v).toString('hex')).replace(/^0x/, '').toLowerCase()
+            if (hx(md) !== hx(identity.modelHash)) throw new Error(`proof model mismatch ${hx(md).slice(0,8)} vs ${hx(identity.modelHash).slice(0,8)}`)
+          }
+          okProbe = true
+        } catch (e) { lastErr = String(e?.message || e).slice(0, 90) }
+        if (!okProbe) await new Promise((rr) => setTimeout(rr, 2000 * (pr + 1)))
+      }
+      if (!okProbe) throw new Error(`miner info-proof not ready before open: ${lastErr}`)
+    }
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
-    const opened = await rt.chain.openChannelWithOffer(open)
+    // per-wallet open lock: hold until our open tx is finalized so the next session
+    // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
+    const openLockDir = `/tmp/flop-openlock-${account.address}`
+    let openLockHeld = false
+    for (let li = 0; li < 150 && !openLockHeld; li++) {
+      try { mkdirSync(openLockDir); openLockHeld = true; break } catch (e) {
+        // stale lock (owner killed / crashed): take it over after 180s
+        try { if (Date.now() - statSync(openLockDir).mtimeMs > 180000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+    }
+    if (!openLockHeld) log('open lock wait timeout (continuing anyway)')
+    const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
+    const recoverOpened = async () => {
+      try {
+        const head = (await api.rpc.chain.getHeader()).number.toNumber()
+        const wantModel = u8aToHex(identity.modelHash).toLowerCase()
+        for (let n = head; n >= Math.max(1, headBeforeOpen - 1); n--) {
+          const bh = await api.rpc.chain.getBlockHash(n)
+          const evs = await api.at(bh).then((a) => a.query.system.events())
+          for (const rec of evs) {
+            const ev = rec.event
+            if (ev.section === 'computeChannel' && ev.method === 'ChannelOpened') {
+              const arr = ev.data.toJSON()
+              if (arr && String(arr[1]) === account.address && String(arr[2]) === miner && String(arr[4] || '').toLowerCase() === wantModel) {
+                return { channelId: hexToU8a(arr[0]), recovered: true }
+              }
+            }
+          }
+        }
+      } catch (e) { log('recover scan failed: ' + String(e?.message || e).slice(0, 80)) }
+      return null
+    }
+    let opened
+    const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
+    for (let at = 0; at < 7; at++) {
+      try { opened = await rt.chain.openChannelWithOffer(open); break }
+      catch (e) {
+        const m = String(e && e.message || e)
+        if (at < 6 && /1014|Priority is too low|PriorityTooLow|reconcile/i.test(m)) {
+          let nch = '?'
+          try { nch = (await api.query.system.account(account.address)).nonce.toString() } catch (e2) {}
+          log(`open retry ${at + 1}/6 after priority clash (nonce=${nch}): ${m.slice(0, 70)}`)
+          await new Promise((r) => setTimeout(r, waitForNonce[at]))
+          continue
+        }
+        if (/unconfirmed/i.test(m)) {
+          log(`open unconfirmed -> scanning blocks for ChannelOpened (${m.slice(0, 60)})`)
+          const r = await recoverOpened()
+          if (r) { opened = r; break }
+        }
+        throw e
+      }
+    }
     channelId = opened.channelId
-    log(`offer open submitted channel=${u8aToHex(channelId)}`)
+    log(`offer open submitted channel=${u8aToHex(channelId)}${opened.recovered ? ' (recovered)' : ''}`)
+    if (openLockHeld) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
 
     let openedCh = null
     let remainingBlocks
+    let miss = 0
     for (;;) {
       const { block, channel } = await rt.snapshot(channelId)
-      if (!channel) throw new Error('channel missing from finalized state')
+      if (!channel) { if (++miss > 60) throw new Error('channel missing from finalized state'); await rt.pause(); continue }
       if (channel.state === 'Open') { openedCh = channel; remainingBlocks = channel.openedAt + channel.maxDuration - block; break }
       if (channel.state === 'Closed' || channel.state === 'ClosedEarly') throw new Error(`channel closed before open: ${channel.state}`)
       await rt.pause()
@@ -164,9 +246,49 @@ async function main() {
     if (!eqU8(openedCh.agentKey, key.publicKey) || !eqU8(openedCh.modelHash, identity.modelHash)
       || !eqU8(openedCh.measuredRoot, identity.measuredRoot) || !eqU8(openedCh.decodePolicyHash, identity.decodePolicyHash)
       || openedCh.precision !== identity.precision || openedCh.escrow !== maxFlop) throw new Error('finalized channel identity mismatch')
+    // snapshot-cap gate: the chain caps settlement at min(snapshot_cap, current_cap) * elapsed_blocks
+    try {
+      const cs = await api.query.computeChannel.channelCalibrationSnapshots(channelId)
+      if (cs && cs.isSome) {
+        const snap = Number((cs.unwrap().toJSON() || {}).capGflopsPerSec || 0)
+        const maxDur = Number(openedCh.maxDuration || 0)
+        const budgetGn = snap > 0 && maxDur > 280 ? snap * (maxDur - 280) : 0
+        // official gN meter (Dnyelfy/flop-pr-reviewer): linear 30/token + attention quadratic
+        const CTR = 3.756, GPT = 30, OUT = 256
+        const ATT = MODELN.includes('32b') ? 2250 : 819
+        const gnOfChars = (chars) => {
+          const pt = Math.ceil(chars / CTR)
+          return Math.round(GPT * (pt + OUT) + ATT * (pt * pt / 2 + OUT * pt + OUT * OUT / 2) / 1e6)
+        }
+        const gnFull = gnOfChars(prompt.length)
+        const fitTurns = budgetGn > 0 ? Math.floor(budgetGn / gnFull) : 0
+        const expect = turns * gnFull
+        log(`snapshot-cap gate: snap=${snap} budgetGn=${budgetGn} gnFull=${gnFull} fitTurns=${fitTurns} wantTurns=${turns} maxDur=${maxDur} att=${ATT}`)
+        if (budgetGn > 0) {
+          const MAXT = Math.max(12, Math.min(64, Math.floor(maxDur * 1.57 / 90)))
+          if (budgetGn >= MAXT * gnFull) {
+            if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full, snap=${snap})`); turns = MAXT }
+          } else {
+            let lo = 2000, hi = prompt.length
+            while (lo < hi) {
+              const mid = Math.ceil((lo + hi) / 2)
+              if (MAXT * gnOfChars(mid) <= budgetGn) lo = mid; else hi = mid - 1
+            }
+            const oldLen = prompt.length
+            const newLen = Math.max(2000, lo)
+            prompt = prompt.slice(0, newLen)
+            log(`prompt trimmed ${oldLen} -> ${newLen} chars gN/turn~${gnOfChars(newLen)} for ${MAXT} turns; snap=${snap} budgetGn=${budgetGn}`)
+            turns = MAXT
+          }
+        }
+      }
+    } catch (e) {
+      if (/snapshot cap too low|auto turns/.test(String(e?.message || e))) throw e
+    }
+
 
     let info = null
-    for (let attempt = 0; attempt < 6 && !info; attempt++) {
+    for (let attempt = 0; attempt < 14 && !info; attempt++) {
       try {
         const got = await rt.info(channelId, key)
         const adv = got.modelIdentity
@@ -180,7 +302,7 @@ async function main() {
       }
       if (!info) await new Promise((r) => setTimeout(r, 3000))
     }
-    if (!info) throw new Error('miner /session/info failed after 6 attempts')
+    if (!info) throw new Error('miner /session/info failed after 14 attempts')
     const advertised = info.modelIdentity
     const transport = rt.transport(channelId, key, remainingBlocks)
     session = ChannelSession.fromOpenChannel({
@@ -193,19 +315,35 @@ async function main() {
     const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
     const settleCooperative = async (gnValue) => {
       let scanFrom
+      let needBlocks = 0
+      let snapErrs = 0
       for (;;) {
         let snap
         try { snap = await rt.snapshot(channelId) } catch (e) {
-          log(`snapshot retry: ${String(e?.message || e).slice(0, 120)}`)
-          await sleepMs(3000); continue
+          const msg = String(e?.message || e)
+          snapErrs++
+          log(`snapshot retry ${snapErrs}: ${msg.slice(0, 120)}`)
+          if (snapErrs > 15) throw new Error(`snapshot unavailable after ${snapErrs} retries: ${msg.slice(0, 120)}`)
+          await sleepMs(Math.min(15000, 3000 * (1 + (snapErrs % 4))))
+          continue
         }
+        snapErrs = 0
         const { block, channel } = snap
         if (!channel || channel.state !== 'Open') throw new Error('channel not Open at settle')
-        const cap = channel.snapshotCap === null || channel.currentCap === null ? 0n : (channel.snapshotCap < channel.currentCap ? channel.snapshotCap : channel.currentCap)
-        if (block > channel.openedAt + channel.maxDuration || (gnValue > 0n && (cap <= 0n || gnValue > cap * channel.maxDuration))) throw new Error('verified work cannot settle within calibrated lifetime')
-        const elapsed = block > channel.authoredOpenedAt ? block - channel.authoredOpenedAt : 1n
-        const dur = elapsed < channel.maxDuration ? elapsed : channel.maxDuration
-        if (gnValue <= cap * dur) { scanFrom = block; log(`allowance ok block=${block} elapsed=${dur} gn=${gnValue} cap=${cap}`); break }
+        if (block > channel.openedAt + channel.maxDuration) throw new Error('verified work cannot settle within calibrated lifetime')
+        if (!needBlocks) {
+          try {
+            const ci = (await api.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON() || {}
+            let rate = Number(ci.capGflopsPerSec || 0)
+            try {
+              const cs2 = await api.query.computeChannel.channelCalibrationSnapshots(channelId)
+              if (cs2 && cs2.isSome) { const sp2 = Number((cs2.unwrap().toJSON() || {}).capGflopsPerSec || 0); if (sp2 > 0) rate = rate > 0 ? Math.min(rate, sp2) : sp2 }
+            } catch (e) {}
+            needBlocks = rate > 0 ? Math.ceil(Number(gnValue) / rate) : 0
+          } catch (e) { log('cap query failed: ' + String(e?.message || e).slice(0, 80)) }
+        }
+        const elapsed = block - channel.openedAt
+        if (needBlocks > 0 && elapsed >= needBlocks + 5) { scanFrom = block; log(`allowance ok block=${block} elapsed=${elapsed} need=${needBlocks} gn=${gnValue}`); break }
         await rt.pause()
       }
       for (;;) {
