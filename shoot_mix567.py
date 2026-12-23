@@ -386,7 +386,7 @@ def live_offers():
     """Fetch currently live signed offers straight from the indexers (cached 20s)."""
     import urllib.request
     now = time.time()
-    if now - _LIVE['at'] < 20 and _LIVE['rows']:
+    if now - _LIVE['at'] < 5 and _LIVE['rows']:
         return _LIVE['rows']
     if not _EP['m'] or now - _EP['at'] > 120:
         try:
