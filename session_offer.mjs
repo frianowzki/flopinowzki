@@ -227,7 +227,7 @@ async function main() {
         .map((tx) => BigInt(tx.tip.toString()))
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       if (!tips.length) return null
-      const base = tips[Math.min(tips.length - 1, Math.floor(0.75 * tips.length))]
+      const base = tips[Math.min(tips.length - 1, Math.floor(0.90 * tips.length))]
       let tip = base + base / 20n + 1n
       const floor = 56000000000000000n, cap = 500000000000000000n
       if (tip < floor) tip = floor
