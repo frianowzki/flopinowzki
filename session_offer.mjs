@@ -120,7 +120,7 @@ async function main() {
         try {
           const used = await api.query.computeChannel.usedOfferNonces(miner, offer.nonce)
           if (used.isSome) { usedNonces.add(String(offer.nonce)); continue }
-        } catch (e) { log(`usedOfferNonces read failed, keeping offer: ${String(e?.message || e).slice(0, 60)}`) }
+        } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
         return cand
       }
       return undefined
@@ -146,8 +146,9 @@ async function main() {
         if (i % 10 === 0) log(`waiting capacity: block=${block} free=${cap - sum} rate=${rate} n=${live.length}`)
         await sleep(2500)
       }
-      signed = (await pickOffer()) ?? signed
-      if (usedNonces.has(String(signed.offer.nonce))) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
+      const repicked = await pickOffer()
+      if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
+      signed = repicked
     }
     log(`offer nonce=${signed.offer.nonce} minEscrow=${Number(signed.offer.minEscrow) / 1e18} maxDuration=${signed.offer.maxDuration}`)
 
@@ -220,6 +221,7 @@ async function main() {
 
   // 4.2 tip follows pool: slightly above p75 of pending openChannel*tx tips (cap 0.5 FLOP, floor 0.056)
   const poolTipFor = async () => {
+    if (process.env.FLOP_TIP_OPEN) return null  // fixed tip from preset (env) wins
     try {
       const pend = await api.rpc.author.pendingExtrinsics()
       const tips = pend
@@ -235,6 +237,40 @@ async function main() {
       return tip
     } catch { return null }
   }
+    // Re-check the chosen offer right before each submit (offer may be used/expired after pick).
+    const refreshOfferBeforeSubmit = async () => {
+      const head = (await api.rpc.chain.getHeader()).number.toNumber()
+      let stale = Number(signed.offer.expiry) <= head + 70
+      if (!stale) {
+        try {
+          const used = await api.query.computeChannel.usedOfferNonces(miner, signed.offer.nonce)
+          stale = used.isSome
+        } catch (e) {
+          log(`pre-submit usedOfferNonces read failed: ${String(e?.message || e).slice(0, 60)}`)
+          stale = true
+        }
+      }
+      if (!stale) {
+        try {
+          const at = await api.at(await api.rpc.chain.getFinalizedHead())
+          const cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON().capGflopsPerSec)
+          const rate = Number((await at.query.computeChannel.minerCapacityReservationRate(miner)).toString())
+          const raw = (await at.query.computeChannel.minerCapacityReservations(miner)).toJSON() || []
+          const sum = raw.filter((x) => Number(x.lapsesAt) > head).reduce((a, x) => a + Number(x.rateGnPerSec), 0)
+          if (cap - sum < rate) throw new Error(`miner capacity full before open: free=${cap - sum} rate=${rate}`)
+        } catch (e) {
+          if (/miner capacity full/.test(String(e?.message || e))) throw e
+        }
+      }
+      if (!stale) return
+      usedNonces.add(String(signed.offer.nonce))
+      const next = await pickOffer()
+      if (!next) throw new Error(`offer nonce ${signed.offer.nonce} used/expired before submit and no other unused offer for this miner`)
+      signed = next
+      accepted = { ...accepted, offer: signed.offer }
+      open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+      log(`offer stale before submit, switched to offer nonce=${signed.offer.nonce}`)
+    }
     let opened
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
@@ -242,6 +278,10 @@ async function main() {
       if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString()
       let _baseNonce = 0
       try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
+      try { await refreshOfferBeforeSubmit() } catch (e) {
+        if (openLockHeld) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
+        throw e
+      }
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
