@@ -106,18 +106,26 @@ async function main() {
     }
     const offers = await offersWithRetry()
     log(`offers=${offers.length} miner=${miner.slice(0, 10)}`)
-    const pickOffer = async () => (await offersWithRetry()).find(({ offer }) => !offer.forward
-      && offer.miner === miner
-      && eqU8(offer.modelHash, identity.modelHash)
-      && offer.precision === identity.precision
-      && offer.minEscrow <= maxFlop
-      && offer.maxDuration >= rt.maxDuration)
-    let signed = offers.find(({ offer }) => !offer.forward
-      && offer.miner === miner
-      && eqU8(offer.modelHash, identity.modelHash)
-      && offer.precision === identity.precision
-      && offer.minEscrow <= maxFlop
-      && offer.maxDuration >= rt.maxDuration)
+    // OfferNonceUsed fix: skip offers whose miner-scoped nonce is already accepted on-chain,
+    // and offers that are expired (or about to expire) at the current head.
+    const usedNonces = new Set()
+    const pickOffer = async () => {
+      const head = (await api.rpc.chain.getHeader()).number.toNumber()
+      for (const cand of await offersWithRetry()) {
+        const offer = cand.offer
+        if (offer.forward || offer.miner !== miner) continue
+        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) continue
+        if (!(offer.minEscrow <= maxFlop) || !(offer.maxDuration >= rt.maxDuration)) continue
+        if (Number(offer.expiry) <= head + 5 || usedNonces.has(String(offer.nonce))) continue
+        try {
+          const used = await api.query.computeChannel.usedOfferNonces(miner, offer.nonce)
+          if (used.isSome) { usedNonces.add(String(offer.nonce)); continue }
+        } catch (e) { log(`usedOfferNonces read failed, keeping offer: ${String(e?.message || e).slice(0, 60)}`) }
+        return cand
+      }
+      return undefined
+    }
+    let signed = await pickOffer()
     if (!signed) throw new Error('no live signed offer matches (escrow/duration/model)')
 
     const waitCap = flag('wait-capacity', '0') === '1'
@@ -139,16 +147,17 @@ async function main() {
         await sleep(2500)
       }
       signed = (await pickOffer()) ?? signed
+      if (usedNonces.has(String(signed.offer.nonce))) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
     }
     log(`offer nonce=${signed.offer.nonce} minEscrow=${Number(signed.offer.minEscrow) / 1e18} maxDuration=${signed.offer.maxDuration}`)
 
     const seed = randomAsU8a(32)
     const key = SessionKey.fromSeed(seed)
-    const accepted = {
+    let accepted = {
       agent: rt.agentAddress, offer: signed.offer, measuredRoot: identity.measuredRoot,
       decodePolicyHash: identity.decodePolicyHash, agentKey: key.publicKey, escrow: maxFlop,
     }
-    const open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+    let open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
     mkdirSync(STATE, { recursive: true })
     writeFileSync(join(STATE, `sdk-intent-${account.address}.json`), JSON.stringify({
       version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
@@ -219,6 +228,16 @@ async function main() {
           try { nch = (await api.query.system.account(account.address)).nonce.toString() } catch (e2) {}
           log(`open retry ${at + 1}/6 after priority clash (nonce=${nch}): ${m.slice(0, 70)}`)
           await new Promise((r) => setTimeout(r, waitForNonce[at]))
+          continue
+        }
+        if (/OfferNonceUsed/.test(m) && at < 6) {
+          usedNonces.add(String(signed.offer.nonce))
+          const next = await pickOffer()
+          if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
+          signed = next
+          accepted = { ...accepted, offer: signed.offer }
+          open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+          log(`offer nonce used, retry ${at + 1}/6 with offer nonce=${signed.offer.nonce}`)
           continue
         }
         if (/unconfirmed/i.test(m)) {

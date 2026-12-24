@@ -105,7 +105,7 @@ def _wait_for_room():
             return False
 
 
-IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://flopmesh.com,https://hayesfloptribe.com,https://mailbox.testnet.flop.network').split(',') if x]
+IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://hayesfloptribe.com,https://mailbox.testnet.flop.network,https://flopmesh.com').split(',') if x]
 _idx = [0]
 
 
@@ -118,7 +118,7 @@ def shoot(turns, c):
     log = Path(a.logdir) / f"long-session-{tag}.log"
     cmd = ['node', 'session_offer.mjs', '--keystore', a.keystore,
            '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
-           '--escrow', str(min(3.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8, 2), round(float(c.get('smax') or 0) * max(0, int(c.get('dur') or 0) - 280) * 2e-8 * 1.05, 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
+           '--escrow', str(min(4.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8, 2), round(float(c.get('smax') or 0) * max(0, int(c.get('dur') or 0) - 280) * 2e-8 * 1.05, 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
            '--duration', str(int(c['dur'])), '--fee-ceiling', '250', '--wait-capacity', '1',
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
@@ -439,7 +439,7 @@ def live_offers():
                     if remain < 200:
                         continue          # offer expires before a 5/6-turn session can finish (~330 blk)
                     if me <= 35 * 10 ** 17 and md >= 300 and m not in _load_bad() and m not in _quality_blocked() and m not in _tp()['bad'] and m not in _fb() and not (_BUSY.get(m, 0) > time.time()):
-                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'fp': o.get('feeProfile') is not None, 'smax': _snapmap().get(m, 0), 'model': mdl_name, 'modelHash': mdl_hash})
+                        rows.append({'miner': m, 'endpoint': ep, 'dur': min(md, remain - 25), 'indexer': base, 'minEscrow': me / 1e18, 'kg': float((_ky().get(m) or {}).get('gn') or 0), 'fp': o.get('feeProfile') is not None, 'exp': int(o.get('expiry') or 0), 'smax': _snapmap().get(m, 0), 'model': mdl_name, 'modelHash': mdl_hash})
             except Exception:
                 continue
         if rows:
@@ -447,7 +447,7 @@ def live_offers():
     if rows:
         kk = _ky()
         cap_map = _caps()
-        rows.sort(key=lambda r: (r.get('dur', 0) >= 2400, r.get('dur', 0) >= 1800, bool(r.get('fp')), kk.get(r['miner'], {}).get('score', 0), cap_map.get(r['miner'], 0)), reverse=True)
+        rows.sort(key=lambda r: (int(r.get('smax') or 0) >= 20000, r.get('dur', 0) >= 1200, bool(r.get('fp')), r.get('exp', 0), kk.get(r['miner'], {}).get('score', 0), cap_map.get(r['miner'], 0)), reverse=True)
         try:
             top = rows[:25]
             good = [r for r in top if _sr_ok(r['miner'])]
@@ -469,8 +469,12 @@ while shots < a.max_shots and time.time() < DEADLINE:
         if b is not None and b <= a.min_balance + 2.0:
             print(f"{time.strftime('%H:%M:%S')} balance {b:.2f} <= {a.min_balance:.2f} FLOP — stop (reserve)", flush=True)
             break
+    import os as _os
+    _ft = int(_os.environ.get('FLOP_FIXED_TURNS') or 0)
     r = random.random()
-    if r < a.p15 and L[15]:
+    if _ft in (5, 6, 7, 15) and L[_ft]:
+        turns = _ft
+    elif r < a.p15 and L[15]:
         turns = 15
     elif r < a.p15 + a.p7 and L[7]:
         turns = 7
