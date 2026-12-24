@@ -217,9 +217,31 @@ async function main() {
       } catch (e) { log('recover scan failed: ' + String(e?.message || e).slice(0, 80)) }
       return null
     }
+
+  // 4.2 tip follows pool: slightly above p75 of pending openChannel*tx tips (cap 0.5 FLOP, floor 0.056)
+  const poolTipFor = async () => {
+    try {
+      const pend = await api.rpc.author.pendingExtrinsics()
+      const tips = pend
+        .filter((tx) => tx.isSigned && tx.method.section === 'computeChannel' && /^openChannel/.test(tx.method.method))
+        .map((tx) => BigInt(tx.tip.toString()))
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      if (!tips.length) return null
+      const base = tips[Math.min(tips.length - 1, Math.floor(0.75 * tips.length))]
+      let tip = base + base / 20n + 1n
+      const floor = 56000000000000000n, cap = 500000000000000000n
+      if (tip < floor) tip = floor
+      if (tip > cap) tip = cap
+      return tip
+    } catch { return null }
+  }
     let opened
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
+      const _pt = await poolTipFor()
+      if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString()
+      let _baseNonce = 0
+      try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
@@ -244,6 +266,23 @@ async function main() {
           log(`open unconfirmed -> scanning blocks for ChannelOpened (${m.slice(0, 60)})`)
           const r = await recoverOpened()
           if (r) { opened = r; break }
+          // 4.3 settle outcome: wait until nonce advances, pending disappears, or ~60s
+          let _included = false
+          for (let w = 0; w < 12; w++) {
+            await new Promise((rr) => setTimeout(rr, 5000))
+            let nnow = _baseNonce
+            try { nnow = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
+            if (nnow > _baseNonce) { _included = true; log(`open tx landed at nonce ${_baseNonce} but no ChannelOpened (failed on-chain, fee paid)`); break }
+            try {
+              const pend = await api.rpc.author.pendingExtrinsics()
+              const still = pend.some((tx) => tx.isSigned && tx.signer.toString() === account.address && tx.nonce.toNumber() === _baseNonce)
+              if (!still) { log(`open tx dropped from pool (nonce ${_baseNonce} not advanced)`); break }
+            } catch {}
+          }
+          if (_included) {
+            const r2 = await recoverOpened()
+            if (r2) { opened = r2; break }
+          }
         }
         throw e
       }
