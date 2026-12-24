@@ -56,11 +56,15 @@ async function main() {
         else {
           streak++
           log(`${account.address.slice(0, 8)} pending at nonce ${nonce} (${mine[0].method.section}.${mine[0].method.method}) streak=${streak}`)
-          if (streak >= 2 && Date.now() - lastFlush > 8 * 60000) {
+          const isOpen = mine.some((t) => String(t.method.section) === 'computeChannel' && /^openChannel/.test(String(t.method.method)))
+          if (isOpen) { log(`skip flush: pending tx at nonce ${nonce} is ${mine[0].method.method} — let it land/expire`); }
+          else if (streak >= 2 && Date.now() - lastFlush > 8 * 60000) {
             const tx = api.tx.balances.transferKeepAlive(account.address, 1000000)
             const info = await tx.paymentInfo(account.address)
             const mult = streak >= 4 ? 50n : 10n
-            const tip = BigInt(info.partialFee.toString()) * mult
+            const t0 = BigInt(info.partialFee.toString()) * mult
+            const cap = 170000000000000000n
+            const tip = t0 > cap ? cap : t0
             log(`flushing nonce ${nonce} with tip ${tip} (x${mult})`)
             const h = await tx.signAndSend(account, { nonce, tip, era: 0 })
             log(`flush submitted ${h.toHex()} — nonce should advance`)
