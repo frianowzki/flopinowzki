@@ -121,11 +121,15 @@
   .legend .sw{width:10px;height:3px;border-radius:2px}
 
   .tiers{padding:8px 14px 12px;flex:1 1 auto}
-  #tiers{padding:4px 14px 8px}
-  #tiers .lpb{padding:3px 0}
-  #tiers .lpb .lpb-h{margin-bottom:2px}
-  #tiers .lpb .lpb-t{height:6px}
-  #tiers .lpb .lpb-l,#tiers .lpb .lpb-v{font-size:9.5px}
+  #tiers{padding:4px 12px 6px}
+  #tiers .lpb{padding:2px 0}
+  #tiers .lpb .lpb-h{margin-bottom:1px}
+  #tiers .lpb .lpb-t{height:5px}
+  #tiers .lpb .lpb-l,#tiers .lpb .lpb-v{font-size:9.5px;line-height:1.25}
+  .gain-panel .hscroll{display:flex;align-items:center;justify-content:center;flex:1 1 auto;padding:0 8px}
+  .gain-panel #gain{height:168px;min-height:0;flex:0 0 auto;width:100%;margin:0 auto}
+  .gain-panel .legend{padding:4px 15px 10px}
+  .grid2 .panel:not(.gain-panel) .tiers{display:flex;flex-direction:column;justify-content:center;flex:1 1 auto}
   #airdrop{display:grid;grid-template-columns:minmax(170px,240px) 1fr;gap:18px;align-items:center;padding:10px 15px 14px}
   #airdrop .dn-svg{width:100%;max-width:230px;margin:0 auto;display:block;overflow:visible}
   #airdrop .dn-svg circle.seg{fill:none;stroke-linecap:butt;transition:stroke-width .18s,opacity .18s;cursor:pointer}
@@ -355,9 +359,9 @@
 
 
 <div class="grid2">
-  <div class="panel">
+  <div class="panel gain-panel">
     <div class="ph"><h2>Voucher gain per hour · last 24h</h2><span class="aside">Δ / hour</span></div>
-    <div class="hscroll"><svg id="gain" class="chart" viewBox="0 0 1000 230"></svg></div>
+    <div class="hscroll"><svg id="gain" class="chart" viewBox="0 0 1000 170"></svg></div>
     <div class="legend" id="gain-legend"></div>
   </div>
   <div class="panel">
@@ -635,7 +639,7 @@ function drawGain(){
   const ws=selWs(); if(!ws.length) return;
   svg.style.minWidth = Math.max(0, (xs.length-1)*34) + 'px';
   const W = Math.max(260, Math.round(svg.clientWidth || VW));
-  const HH = Math.max(170, Math.round(svg.clientHeight || 230));
+  const HH = Math.max(120, Math.round(svg.clientHeight || 200));
   const small=W<700;
   FS = W<440 ? 9 : (W<900 ? 10 : 11);
   const n=xs.length-1, L=W<440?34:(small?42:44), R=small?8:12, T=14, B=FS+9;
