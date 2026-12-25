@@ -118,8 +118,8 @@ def shoot(turns, c):
     log = Path(a.logdir) / f"long-session-{tag}.log"
     cmd = ['node', 'session_offer.mjs', '--keystore', a.keystore,
            '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
-           '--escrow', str(min(4.5, max(1.10, a.escrow, round(turns * 0.0375 * 2.5, 2), round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2), round(float(c.get('kg') or 0) * 2e-8, 2), round(float(c.get('smax') or 0) * max(0, int(c.get('dur') or 0) - 280) * 2e-8 * 1.05, 2)))), '--max-tokens', '256', '--turns', str(turns), '--timeout', '3600',
-           '--duration', str(int(c['dur'])), '--fee-ceiling', '250', '--wait-capacity', '1',
+           '--escrow', str(min(4.5, max(a.escrow, round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2)))),
+           '--duration', str(int(c['dur'])), '--fee-ceiling', '120', '--wait-capacity', '1',
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
     # per-wallet open lock: serialize tx submission so two sessions of the same
@@ -486,7 +486,7 @@ while shots < a.max_shots and time.time() < DEADLINE:
         turns = 6
     else:
         turns = 7
-    lst = live_offers() or L[turns]
+    lst = L[turns] or live_offers()
     c = lst[i % len(lst)]
     i += 1
     ok, tag = shoot(turns, c)
