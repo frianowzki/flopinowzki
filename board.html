@@ -151,6 +151,30 @@
     background:linear-gradient(90deg,rgba(132,195,65,.10),rgba(132,195,65,.02));border:1px solid rgba(132,195,65,.28);font-size:11px;color:var(--dim)}
   #airdrop .dn-liq b{color:var(--ink);font-family:var(--f-num);font-weight:600}
   #airdrop .dn-liq .liq-v{color:var(--acc);font-family:var(--f-num);font-weight:600}
+  .calc{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:12px 15px 14px}
+  .calc-ctl{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .calc-kv{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--f-label);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2)}
+  .calc-kv b{font-family:var(--f-num);font-size:15px;letter-spacing:-.01em;color:var(--ink);font-weight:600}
+  .calc input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:99px;background:#1c2823;outline:none;margin:0}
+  .calc input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#a6e05c,var(--acc));border:2px solid #0c120e;cursor:pointer;
+    box-shadow:0 0 0 4px rgba(132,195,65,.16),0 3px 10px rgba(0,0,0,.45)}
+  .calc input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--acc);border:2px solid #0c120e;cursor:pointer}
+  .calc-scen{display:flex;gap:6px;flex-wrap:wrap}
+  .calc-scen button{flex:1 1 auto;border:1px solid var(--line2);background:var(--panel2);color:var(--dim);cursor:pointer;
+    font-family:var(--f-label);font-size:10px;font-weight:600;letter-spacing:.03em;padding:8px 9px;border-radius:9px;transition:all .15s}
+  .calc-scen button:hover{border-color:rgba(132,195,65,.5);color:var(--ink)}
+  .calc-scen button.on{background:rgba(132,195,65,.14);border-color:rgba(132,195,65,.6);color:var(--acc)}
+  .calc-note{font-family:var(--f-num);font-size:10px;color:var(--dim2)}
+  .calc-out{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-content:start}
+  .co{border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.018);border-radius:12px;padding:9px 11px;min-width:0}
+  .co span{display:block;font-family:var(--f-label);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2)}
+  .co b{display:block;font-family:var(--f-display);font-weight:700;font-size:17px;letter-spacing:-.02em;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .co-main{grid-column:1/-1;border-color:rgba(132,195,65,.35);background:linear-gradient(90deg,rgba(132,195,65,.13),rgba(132,195,65,.02))}
+  .co-main span{color:var(--dim)}
+  .co-main b{font-size:30px;color:var(--acc)}
+  .co small{display:block;font-family:var(--f-num);font-size:9.5px;color:var(--dim2);margin-top:2px}
+  @media(max-width:720px){.calc{grid-template-columns:1fr}.calc-out{grid-template-columns:1fr 1fr}}
   @media(max-width:720px){#airdrop{grid-template-columns:1fr}}
   .sp-row{display:flex;align-items:center;gap:8px;padding:3px 0}
   .sp-row .sp-n{width:62px;flex:0 0 auto;font-family:var(--f-label);font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -414,6 +438,32 @@
       <thead><tr><th>#</th><th>wallet</th><th>G_n</th><th>vouchers</th><th>share</th></tr></thead>
       <tbody id="lbody"><tr><td colspan="5" class="empty">loading…</td></tr></tbody>
     </table>
+  </div>
+</section>
+
+<section class="panel" id="calcPanel">
+  <div class="ph"><h2>Airdrop value calculator</h2><span class="aside">25% unlocked × price (FDV ÷ 18.09B supply)</span></div>
+  <div class="calc">
+    <div class="calc-ctl">
+      <div><div class="calc-kv"><span>FDV</span><b id="cv-fdv">$400M</b></div>
+        <input type="range" id="r-fdv" min="0" max="1000" step="1" aria-label="FDV"></div>
+      <div><div class="calc-kv"><span>Market cap</span><b id="cv-mc">$40M</b></div>
+        <input type="range" id="r-mc" min="0" max="1000" step="1" aria-label="Market cap"></div>
+      <div class="calc-scen">
+        <button type="button" data-scen="bear">🐻 Bearish</button>
+        <button type="button" data-scen="base">⚖️ Optimistic</button>
+        <button type="button" data-scen="bull">🚀 Bullish</button>
+      </div>
+      <div class="calc-note" id="cv-float">—</div>
+      <div class="calc-note">total supply 18.0866B FLOP · agent airdrop pool 1.2B · 25% liquid at genesis, rest unlocks by spending (3 FLOP spend → 1 FLOP)</div>
+    </div>
+    <div class="calc-out">
+      <div class="co co-main"><span>25% unlocked · est. value</span><b id="cv-val">—</b><small id="cv-unl">—</small></div>
+      <div class="co"><span>full airdrop value</span><b id="cv-full">—</b><small id="cv-tokens">—</small></div>
+      <div class="co"><span>locked part (spend-to-unlock)</span><b id="cv-lock">—</b></div>
+      <div class="co"><span>token price</span><b id="cv-price">—</b></div>
+      <div class="co"><span>implied circulating</span><b id="cv-circ">—</b></div>
+    </div>
   </div>
 </section>
 
@@ -726,6 +776,37 @@ function drawVhist(){
     fmt0(n)+' <small>· '+(n/tot*100).toFixed(0)+'%</small>', tgt)).join('');
 }
 
+const FLOP_SUPPLY=18.086624e9;
+const SCEN={bear:{fdv:150e6,mc:12e6}, base:{fdv:400e6,mc:40e6}, bull:{fdv:1500e6,mc:180e6}};
+const CALC={fdv:400e6, mc:40e6, est:0, scen:'base'};
+const FDV_MIN=20e6, FDV_MAX=5e9, MC_MIN=1e6, MC_MAX=1e9;
+const logTo=(min,max,t)=> min*Math.pow(max/min, Math.max(0,Math.min(1000,t))/1000);
+const toLog=(min,max,v)=> 1000*Math.log(Math.max(min,Math.min(max,v))/min)/Math.log(max/min);
+const fmtUsd=v=>{ v=Number(v||0); if(v>=1e9) return '$'+(v/1e9).toFixed(2)+'B'; if(v>=1e6) return '$'+(v/1e6).toFixed(v>=1e8?0:1)+'M';
+  if(v>=1e3) return '$'+(v/1e3).toFixed(0)+'K'; return '$'+v.toFixed(v<1?4:2); };
+function calcRender(){
+  const est=CALC.est||0; const price=CALC.fdv/FLOP_SUPPLY; const ratio=CALC.fdv? CALC.mc/CALC.fdv : 0;
+  const circ=CALC.fdv? CALC.mc/price : 0;
+  $('cv-fdv').textContent=fmtUsd(CALC.fdv); $('cv-mc').textContent=fmtUsd(CALC.mc);
+  $('r-fdv').value=Math.round(toLog(FDV_MIN,FDV_MAX,CALC.fdv)); $('r-mc').value=Math.round(toLog(MC_MIN,MC_MAX,CALC.mc));
+  $('cv-float').textContent='MC/FDV '+(ratio*100).toFixed(1)+'% · circulating ≈ '+(circ/1e9).toFixed(2)+'B FLOP ('+(ratio*100).toFixed(1)+'% of supply)';
+  $('cv-val').textContent=est? fmtUsd(est*0.25*price) : '—';
+  $('cv-unl').textContent=est? fmt(est*0.25,0)+' FLOP unlocked (25%)' : '';
+  $('cv-full').textContent=est? fmtUsd(est*price) : '—';
+  $('cv-tokens').textContent=est? fmt(est,0)+' tokens total' : '';
+  $('cv-lock').textContent=est? fmtUsd(est*0.75*price) : '—';
+  $('cv-price').textContent='$'+price.toFixed(price<0.01?6:4);
+  $('cv-circ').textContent=(circ/1e9).toFixed(2)+'B FLOP';
+  document.querySelectorAll('.calc-scen button').forEach(b=> b.classList.toggle('on', b.dataset.scen===CALC.scen));
+}
+function initCalc(){
+  const rf=$('r-fdv'); const rm=$('r-mc'); if(!rf||rf.dataset.w) return; rf.dataset.w='1';
+  rf.addEventListener('input', ()=>{ CALC.fdv=logTo(FDV_MIN,FDV_MAX,+rf.value); CALC.scen=''; calcRender(); });
+  rm.addEventListener('input', ()=>{ CALC.mc=logTo(MC_MIN,MC_MAX,+rm.value); CALC.scen=''; calcRender(); });
+  document.querySelectorAll('.calc-scen button').forEach(b=>{ b.onclick=()=>{ const c=SCEN[b.dataset.scen]; CALC.fdv=c.fdv; CALC.mc=c.mc; CALC.scen=b.dataset.scen; calcRender(); }; });
+  calcRender();
+}
+
 function drawAirdrop(){
   const lb=DATA.leaderboard||{};
   const supply=Number((lb.supply||{}).agents)||0;
@@ -735,7 +816,7 @@ function drawAirdrop(){
   if(!supply){ el.innerHTML='<div class="empty">…</div>'; return; }
   const POOL=1.2e9; const ws=(DATA.wallets||[]).slice();
   const tot=ws.reduce((s,w)=>s+Number(w.vouchers||0),0);
-  const est=POOL*tot/supply;
+  const est=POOL*tot/supply; CALC.est=est;
   const R=62, C=2*Math.PI*R, SW=24;
   let off=0;
   const segs=ws.map(w=>{
@@ -861,7 +942,7 @@ function equalizeCardHeights(){
 }
 
 function renderAll(){
-  kpi(); wallets(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); renderBoard();
+  kpi(); wallets(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); initCalc(); calcRender(); renderBoard();
   fitCarousels(); equalizeCardHeights();
 }
 
