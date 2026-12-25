@@ -1094,6 +1094,10 @@ def _board_collect():
     except Exception:
         fb = 0.0
     out["totals"] = {"vouchers": round(tv, 4), "gn": tg, "settled": ts, "balance": round(tb, 2), "active": ta, "fee_burnt": round(fb, 2)}
+    try:
+        out["fx"] = json.load(open(WORK + "/lb/fx.json"))
+    except Exception:
+        pass
     out["block"] = BOARD_LAST["block"]
     try:
         with open(BOARD_LAST_FILE, "w", encoding="utf-8") as fh:

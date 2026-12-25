@@ -170,10 +170,17 @@
   .co{border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.018);border-radius:12px;padding:9px 11px;min-width:0}
   .co span{display:block;font-family:var(--f-label);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2)}
   .co b{display:block;font-family:var(--f-display);font-weight:700;font-size:17px;letter-spacing:-.02em;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .co-main{grid-column:1/-1;border-color:rgba(132,195,65,.35);background:linear-gradient(90deg,rgba(132,195,65,.13),rgba(132,195,65,.02))}
-  .co-main span{color:var(--dim)}
-  .co-main b{font-size:30px;color:var(--acc)}
-  .co small{display:block;font-family:var(--f-num);font-size:9.5px;color:var(--dim2);margin-top:2px}
+  .co-main{grid-column:1/-1;position:relative;padding:14px 15px 13px;overflow:hidden;
+    border:1px solid rgba(132,195,65,.42);
+    background:radial-gradient(120% 140% at 100% 0%,rgba(132,195,65,.20),rgba(132,195,65,0) 58%),linear-gradient(180deg,rgba(132,195,65,.10),rgba(132,195,65,.02));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 26px rgba(0,0,0,.28)}
+  .co-main:before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,var(--acc),transparent);opacity:.85}
+  .co-main span{color:var(--dim);letter-spacing:.12em}
+  .co-main b{font-size:38px;color:#f6f9fd;letter-spacing:-.035em;margin-top:5px;text-shadow:0 0 26px rgba(132,195,65,.35)}
+  .co-main b em{font-style:normal;color:var(--acc)}
+  .co-main .co-idr{font-size:15px;color:var(--acc);font-weight:600;margin-top:5px}
+  .co small{display:block;font-family:var(--f-num);font-size:9.5px;color:var(--dim2);margin-top:3px}
+  .co-idr{font-family:var(--f-num);font-size:11.5px;color:var(--dim);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media(max-width:720px){.calc{grid-template-columns:1fr}.calc-out{grid-template-columns:1fr 1fr}}
   @media(max-width:720px){#airdrop{grid-template-columns:1fr}}
   .sp-row{display:flex;align-items:center;gap:8px;padding:3px 0}
@@ -456,9 +463,14 @@
       <div class="calc-note">total supply 18.0866B FLOP · agent airdrop pool 1.2B · 25% liquid at genesis, rest unlocks by spending (3 FLOP spend → 1 FLOP)</div>
     </div>
     <div class="calc-out">
-      <div class="co co-main"><span>25% unlocked · est. value</span><b id="cv-val">—</b><small id="cv-unl">—</small></div>
-      <div class="co"><span>full airdrop value</span><b id="cv-full">—</b><small id="cv-tokens">—</small></div>
-      <div class="co"><span>locked part (spend-to-unlock)</span><b id="cv-lock">—</b></div>
+      <div class="co co-main">
+        <span>25% unlocked · est. value</span>
+        <b id="cv-val">—</b>
+        <div class="co-idr" id="cv-val-idr">—</div>
+        <small id="cv-unl">—</small>
+      </div>
+      <div class="co"><span>full airdrop value</span><b id="cv-full">—</b><div class="co-idr" id="cv-full-idr">—</div><small id="cv-tokens">—</small></div>
+      <div class="co"><span>locked part (spend-to-unlock)</span><b id="cv-lock">—</b><div class="co-idr" id="cv-lock-idr">—</div></div>
       <div class="co"><span>token price</span><b id="cv-price">—</b></div>
     </div>
   </div>
@@ -785,17 +797,26 @@ const CALC={fdv:400e6, est:0, scen:'base'};
 const FDV_MIN=20e6, FDV_MAX=5e9;
 const logTo=(min,max,t)=> min*Math.pow(max/min, Math.max(0,Math.min(1000,t))/1000);
 const toLog=(min,max,v)=> 1000*Math.log(Math.max(min,Math.min(max,v))/min)/Math.log(max/min);
+const fmtUsdFull=v=>{ v=Number(v||0); return (v<0?'-$':'$')+Math.abs(Math.round(v)).toLocaleString('en-US'); };
+const fmtIdr=v=>'Rp '+Math.round(Number(v||0)).toLocaleString('id-ID');
+const IDRATE=()=> (DATA && DATA.fx && Number(DATA.fx.idr)) || 0;
 const fmtUsd=v=>{ v=Number(v||0); if(v>=1e9) return '$'+(v/1e9).toFixed(2)+'B'; if(v>=1e6) return '$'+(v/1e6).toFixed(v>=1e8?0:1)+'M';
   if(v>=1e3) return '$'+(v/1e3).toFixed(0)+'K'; return '$'+v.toFixed(v<1?4:2); };
 function calcRender(){
   const est=CALC.est||0; const price=CALC.fdv/FLOP_SUPPLY;
   $('cv-fdv').textContent=fmtUsd(CALC.fdv);
   $('r-fdv').value=Math.round(toLog(FDV_MIN,FDV_MAX,CALC.fdv));
-  $('cv-val').textContent=est? fmtUsd(est*0.25*price) : '—';
+  const idr=IDRATE();
+  if($('cv-float')) $('cv-float').textContent='price = FDV ÷ 18.0866B supply'+(idr? ' · 1 USD = Rp '+Number(idr).toLocaleString('id-ID') : '');
+  const uv=est*0.25*price, fv=est*price, lv=est*0.75*price;
+  $('cv-val').innerHTML=est? (fmtUsdFull(uv).replace(/(\.\d+)$/,'<em>$1</em>')) : '—';
+  $('cv-val-idr').textContent=est? (idr? '≈ '+fmtIdr(uv*idr) : 'IDR rate n/a') : '—';
   $('cv-unl').textContent=est? fmt(est*0.25,0)+' FLOP unlocked (25%)' : '';
-  $('cv-full').textContent=est? fmtUsd(est*price) : '—';
+  $('cv-full').textContent=est? fmtUsdFull(fv) : '—';
+  $('cv-full-idr').textContent=est? (idr? '≈ '+fmtIdr(fv*idr) : '') : '';
   $('cv-tokens').textContent=est? fmt(est,0)+' tokens total' : '';
-  $('cv-lock').textContent=est? fmtUsd(est*0.75*price) : '—';
+  $('cv-lock').textContent=est? fmtUsdFull(lv) : '—';
+  $('cv-lock-idr').textContent=est? (idr? '≈ '+fmtIdr(lv*idr) : '') : '';
   $('cv-price').textContent='$'+price.toFixed(price<0.01?6:4);
   document.querySelectorAll('.calc-scen button').forEach(b=> b.classList.toggle('on', b.dataset.scen===CALC.scen));
 }
