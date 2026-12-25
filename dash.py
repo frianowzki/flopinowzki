@@ -1414,6 +1414,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/miners":
             self._j(slim_miners())
             return
+        if path == "/api/doctor":
+            try:
+                self._j(json.load(open("/data/workspace/flop/lb/doctor.json")))
+            except Exception as e:
+                self._j({"error": str(e)[:80]})
+            return
         if path == "/api/prompt":
             self._j({"prompt": prompt_pack(1)[0], "at": int(time.time())})
             return

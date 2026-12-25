@@ -48,6 +48,40 @@ async function connectWithRetry(rpc, opts) {
   throw last
 }
 
+
+const PRECISIONS = ['FP32', 'FP16', 'BF16', 'INT8', 'INT4', 'Mixed']
+
+async function resolveIdentityManual(api, model, polIdx) {
+  const reg = api.query.modelRegistry
+  const ents = await reg.models.entries()
+  const out = []
+  for (const [k, raw] of ents) {
+    if (!raw.isSome) continue
+    const modelHash = k.args[0]
+    const mh = u8aToHex(modelHash)
+    const e = raw.unwrap()
+    let name = String(e.modelName ?? (e.get ? e.get('modelName') : '') ?? '')
+    if (name.startsWith('0x')) { try { name = Buffer.from(name.slice(2), 'hex').toString('utf8') } catch {} }
+    const match = mh.toLowerCase() === model.toLowerCase() || name.toLowerCase() === model.toLowerCase()
+      || name.split('/').pop().toLowerCase() === model.split('/').pop().toLowerCase()
+    if (!match) continue
+    const pol = await reg.allowedDecodePolicies(modelHash)
+    const allowed = pol.isSome ? Array.from(pol.unwrap(), (b) => u8aToHex(b)) : []
+    if (!allowed.length) continue
+    const choose = allowed[Math.min(Math.max(0, polIdx), allowed.length - 1)]
+    const decodePolicyHash = hexToU8a(choose)
+    for (const pr of e.supportedPrecisions) {
+      const code = PRECISIONS.indexOf(String(pr).toUpperCase())
+      if (code < 0) continue
+      const root = await reg.measuredRoots(modelHash, PRECISIONS[code])
+      if (!root.isSome) continue
+      out.push({ requestedSlug: model, registryModel: name, modelHash, measuredRoot: root.unwrap(), decodePolicyHash, precision: code })
+    }
+  }
+  if (out.length !== 1) throw new Error('manual identity ambiguous: ' + out.length)
+  return out[0]
+}
+
 async function main() {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
@@ -90,8 +124,15 @@ async function main() {
       indexerUrl: flag('indexer', 'https://mailbox.testnet.flop.network'),
       maxFeeMultiplierRaw: BigInt(Math.round(feeCeiling)) * 10n ** 18n,
     })
-    const identity = await rt.resolveIdentity()
-    const request0 = { version: 'flop.chat-turn.v1', model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
+    let identity
+    try { identity = await rt.resolveIdentity() } catch (e) {
+      const pi = flag('policy-index', '')
+      if (pi === '') throw e
+      identity = await resolveIdentityManual(api, model, Number(pi))
+      log(`manual identity: policy-index ${pi} prec ${identity.precision} hash ${u8aToHex(identity.modelHash).slice(0, 12)}`)
+    }
+    let modelReq = (identity && identity.registryModel) || model
+    const request0 = { version: 'flop.chat-turn.v1', model: modelReq, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
     encodeChatTurnEnvelope(request0)
 
     const offersWithRetry = async () => {
@@ -109,6 +150,14 @@ async function main() {
                 for (const x of (d.data || [])) if (x && x.offer && !seen.has(String(x.offer.nonce))) { base.push(x); seen.add(String(x.offer.nonce)) }
               } catch {}
             }
+            // ask the miner itself for a fresh signed offer (direct quote; indexers may lag/be stale)
+            try {
+              const dr = await fetch(`${endpoint}/session/offer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) })
+              if (dr.ok) {
+                const dj = await dr.json()
+                if (dj && dj.offer && dj.minerSignature && !seen.has(String(dj.offer.nonce))) { base.push(dj); seen.add(String(dj.offer.nonce)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) }
+              }
+            } catch {}
           } catch {}
           return base
         } catch (e) {
@@ -371,10 +420,12 @@ async function main() {
       || !eqU8(openedCh.measuredRoot, identity.measuredRoot) || !eqU8(openedCh.decodePolicyHash, identity.decodePolicyHash)
       || openedCh.precision !== identity.precision || openedCh.escrow !== maxFlop) throw new Error('finalized channel identity mismatch')
     // snapshot-cap gate: the chain caps settlement at min(snapshot_cap, current_cap) * elapsed_blocks
+    let snapRate = 0
     try {
       const cs = await api.query.computeChannel.channelCalibrationSnapshots(channelId)
       if (cs && cs.isSome) {
         const snap = Number((cs.unwrap().toJSON() || {}).capGflopsPerSec || 0)
+        snapRate = snap
         const maxDur = Number(openedCh.maxDuration || 0)
         const budgetGn = snap > 0 && maxDur > 280 ? snap * (maxDur - 280) : 0
         // official gN meter (Dnyelfy/flop-pr-reviewer): linear 30/token + attention quadratic
@@ -389,8 +440,10 @@ async function main() {
         const expect = turns * gnFull
         log(`snapshot-cap gate: snap=${snap} budgetGn=${budgetGn} gnFull=${gnFull} fitTurns=${fitTurns} wantTurns=${turns} maxDur=${maxDur} att=${ATT}`)
         if (budgetGn > 0) {
-          const MAXT = Math.max(12, Math.min(96, Math.floor(maxDur * 1.57 / 90)))
-          const CAL = 1.32  // measured: real gN/turn is ~1.26x the meter estimate (32B test: 690978 vs 547588)
+          const isDeepM = /7cc5e6b5|deepseek/i.test(String(model || '') + ' ' + String(MODELN || ''))
+          // deepseek 763B: measured 1.04M gN/turn (ms 13-37s) -> allow many more turns inside the same maxDuration
+          const MAXT = Math.max(12, Math.min(isDeepM ? 1024 : 96, Math.floor(maxDur * 1.57 / (isDeepM ? 18 : 90))))
+          const CAL = (isDeepM ? 0.58 : 1.32)
           if (budgetGn >= MAXT * gnFull * CAL) {
             if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full, snap=${snap})`); turns = MAXT }
           } else {
@@ -429,6 +482,8 @@ async function main() {
       if (!info) await new Promise((r) => setTimeout(r, 3000))
     }
     if (!info) throw new Error(`miner /session/info failed after ${FASTINFO ? 5 : 14} attempts`)
+    if (info.model) modelReq = String(info.model)  // miner serves the lowercase name; payload must match it exactly
+    try { log('info identity: ' + JSON.stringify({ modelKey: Object.keys(info.modelIdentity || {}), modelName: info.modelIdentity && info.modelIdentity.modelName != null ? String(info.modelIdentity.modelName).slice(0, 120) : null, model: info.model != null ? String(info.model).slice(0, 120) : null }).slice(0, 400)) } catch {}
     const advertised = info.modelIdentity
     const transport = rt.transport(channelId, key, remainingBlocks)
     session = ChannelSession.fromOpenChannel({
@@ -492,9 +547,10 @@ async function main() {
     salvageSettle = settleCooperative
 
 
+    const turnStartBlock = (await api.rpc.chain.getHeader()).number.toNumber()
     const receipts = []
     for (let i = 0; i < turns; i++) {
-      const request = { version: 'flop.chat-turn.v1', model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
+      const request = { version: 'flop.chat-turn.v1', model: modelReq, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
       encodeChatTurnEnvelope(request)
       const t0 = Date.now()
       let receipt = null
@@ -509,7 +565,7 @@ async function main() {
           const m = String(e?.message || e)
           const retriable = session.turnsVerified() === turnsBefore
             && / 5\d\d |Timeout|deadline|timeout|WebSocket|ECONN|fetch failed/i.test(m)
-          log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 140)}`)
+          log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 500)}`)
           if (!retriable) throw e
           await sleepMs(6000)
         }
@@ -518,6 +574,22 @@ async function main() {
       receipts.push(receipt)
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
       if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
+      // adaptive: keep enough blocks to finish the remaining turns, wait the allowance and close
+      if (i + 1 < turns) {
+        try {
+          const hdr = (await api.rpc.chain.getHeader()).number.toNumber()
+          const endBlock = Number(openedCh.openedAt) + Number(openedCh.maxDuration)
+          const left = endBlock - hdr
+          const avgBlk = Math.max(1, (hdr - turnStartBlock) / (i + 1))
+          const avgGn = session.aggregateGn() / (i + 1)
+          const needWait = snapRate > 0 ? Math.ceil(avgGn * turns / snapRate) : 0
+          const needMore = Math.ceil((turns - 1 - i) * avgBlk)
+          if (left < needMore + needWait + 80 || Date.now() - started > timeoutMs - 90000) {
+            log(`adaptive stop at turn ${i + 1}/${turns}: left=${left} need~${needMore + needWait + 80} blocks elapsed=${Math.round((Date.now() - started) / 1000)}s`)
+            turns = i + 1
+          }
+        } catch (e) {}
+      }
     }
 
     const gn = session.aggregateGn()

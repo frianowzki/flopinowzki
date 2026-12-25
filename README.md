@@ -55,8 +55,11 @@ Consequences the stack is built around:
 - **Escrow size no longer buys vouchers** — the cap is the tariff, so **G_n is the target**.
 - The per-channel G_n budget is fixed at open by the chain snapshot:
   `budgetGn = snapshotCap × (maxDuration − 280)`.
-- A high-snapshot miner (data shows up to **40,443**) gives
+- A high-snapshot miner (data shows up to **40,443** on Qwen3-14B) gives
   `40,000 × 2,120 ≈ 85M G_n ≈ 1.7 vouchers` per 2400-block session.
+- **DeepSeek-V4.1-Flash-1017 (763B)** miners publish snapshots up to **611,483**; measured
+  **1.04–1.10M G_n per turn** (`ms` 6–145 s). A 3600-block session with ~314 turns lands
+  around **330M G_n ≈ 6.6 vouchers** — the 14B is the steady workhorse, the 763B is the big score.
 - The agent conversion pool is **1.2 B tokens**; network agent-voucher supply
   `= Σ G_n × 2e-8` (miners 85 % of that). Supply refreshes from the explorer and is cached with a
   timestamp (`lb/market.json`) — never baked into code.
@@ -68,15 +71,21 @@ Consequences the stack is built around:
 `session_offer.mjs` is the runner. One invocation = one channel:
 
 1. **Pick an offer** — signed spot offers from three indexers
-   (`mailbox`, `hayesfloptribe`, `flopmesh`), filtered by `minEscrow ≤ 500`, `duration ≥ 900`,
-   `expiry > head + 10`, not blacklisted, then sorted by the miner's **snapshot cap**
-   (`miners_db.json`).
+   (`mailbox`, `hayesfloptribe`, `flopmesh`) **plus a direct quote** (`POST /session/offer`) to
+   the miner endpoint for models whose indexer listings lag (DeepSeek), filtered by
+   `minEscrow ≤ 500`, `duration ≥ 900`, `expiry > head + 10`, not blacklisted, then sorted by
+   the miner's **snapshot cap** (`miners_db.json`).
 2. **Open** — `openChannelWithProfiledOffer` (offer path, no force-open). Re-checks
    `usedOfferNonces` and re-picks if the nonce got taken while queued.
 3. **Snapshot gate** — reads `channelCalibrationSnapshots(channelId)`:
-   - `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turns @3600, 83 @4800
+   - Qwen: `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turns @3600, 83 @4800, `CAL = 1.32`
+   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turns @3600, `CAL = 0.58`
+     (measured 1.04M gN/turn)
    - if the full prompt does not fit the budget, the prompt is binary-search trimmed so
-     `MAXT × gnOfChars(len) × CAL ≤ budgetGn` (`CAL = 1.32`)
+     `MAXT × gnOfChars(len) × CAL ≤ budgetGn`
+   - **adaptive stop**: after every turn the loop compares remaining blocks against
+     `(turns left × avg blocks/turn) + allowance wait + 80` and shrinks `turns` so the session
+     always settles before `openedAt + maxDuration`
 4. **Session info** — `rt.info(channelId, key, openedCh.enclaveKey)`. The enclave key in the
    header is the single most important fix in the repo (see Engineering below). 5 attempts with
    identity verification (`modelHash`, `measuredRoot`, `decodePolicyHash`, `precision`).
@@ -97,7 +106,10 @@ Consequences the stack is built around:
 | **meter calibration `CAL = 1.32`** | the internal gN estimator is ~1.26× below measured gN (690,978 vs 547,588 per turn). With the factor, sessions stop overshooting their allowance and close instead of timing out |
 | **prompt auto-trim** | binary search over prompt length so the fixed turn count fits `snapshotCap × (maxDuration − 280)` |
 | **`MAXT` 64 → 96** | dur 4800 can now run 83 turns (~157M G_n) |
-| **dynamic escrow** | `esc = min(500, max(1.1, minEscrow×1.05+0.01, snap_max×(dur−280)×2e-8))` — accepts offers whose `minEscrow` is high while keeping escrow big enough that `min(escrow, G_n×2e-8)` never clips the voucher |
+| **minimal escrow** | `esc = min(500, max(1.1, minEscrow×1.05+0.01, want))` — `want` = 7.0 FLOP for DeepSeek, ~0.8–1.2 for Qwen (duration-scaled). Escrow only caps the payout (`min(escrow, G_n×2e-8)`), so a 29 FLOP lock for a 0.2 voucher is wasted capital; this keeps Qwen sessions at ~1.2–1.5 while DeepSeek stays at the miner's 45–60 minimum |
+| **model identity for 763B** | the on-chain `modelName` is hex bytes (`0x646565…` → `deepseek-ai/DeepSeek-V4.1-Flash-1017`); the miner serves the **lowercase** name, so the turn payload uses `info.model` from `/session/info` (`deepseek-ai/deepseek-v4.1-flash-1017`) — anything else is HTTP 500 "requested model … does not match …" |
+| **direct offer quote** | `POST /session/offer` to the miner endpoint when indexer offers are stale/consumed (`OfferNonceUsed`); DeepSeek miners return a fresh signed quote on demand |
+| **flop-miner-doctor feed** | `sync_market.py` pulls `/api/network`, `/api/agent`, `/api/miners` every 10 min → `lb/doctor.json` (`/api/doctor` on the dashboard), and merges `freeSlots`, `perSlotRateGn`, `healthTag`, `score` into `miners_db.json` (additive only, fields never overwritten) |
 | **offer filter** `minEscrow ≤ 500` | miners asking 10–60+ FLOP minimums are eligible, escrow follows `minEscrow × 1.05` |
 | **RPC failover** | `UnknownBlock` / 4003 → up to 6 retries rotating between RPC endpoints, 6 s apart |
 | **tip policy in the SDK** | `flopTipFor` now also pays a tip for `computeChannel.timeout` (0.05); 30 tip-0 timeouts used to clog the nonce queue permanently |
@@ -112,12 +124,12 @@ Consequences the stack is built around:
 | `session_offer.mjs` | the session runner described above (offer → open → turns → settle) |
 | `claim.mjs`, `claim-until-granted.sh` | faucet claim with stable nonce across 503, rotation on 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | timeout / force-open expiry / refund sweeps |
-| `miners_db.json`, `minerdb.py` | 2,282 miners: burst cap, endpoint, snapshot max, success stats |
+| `miners_db.json`, `minerdb.py` | 2,330 miners (1,209 with DeepSeek history): burst cap, endpoint, snapshot max, per-slot rate, free slots, health tag, success stats |
 | `health.py` | `/api/status`: balance, vouchers (tariff), G_n, settled count, spent today (WIB) |
 | `dash.py`, `board.html` | leaderboard + token dashboard (live explorer → cached market → labelled partial scan) |
 | `botd.mjs` | interactive Telegram card (Refresh reads live `/api/status`) |
 | `turn_alert.py` | one Telegram alert per settled session — detailed format, auto-delete 3 min |
-| `sync_market.py` | every 10 min: explorer traffic → `lb/market.json` + `lb/coverage.json` |
+| `sync_market.py` | every 10 min: explorer traffic → `lb/market.json` + `lb/coverage.json`; flop-miner-doctor → `lb/doctor.json` + miner health merge |
 | `chain_tracker.mjs` | subscribes `computeChannel.Settled` on-chain and logs settlements (`chain-settles.jsonl`) |
 | `watch.mjs`, `walletwatch.sh` | balance / grant / refund watcher (silent, no chatty notifications) |
 
@@ -166,7 +178,11 @@ Or run the loop: `./cycle.sh` (claim → sniper → reclaim, supervised), with
   Read-only, no key needed.
 - **supply / market** — `settlement-traffic` (whole-life `workGn`) every 10 min into
   `lb/market.json` with `savedAt`; fallback chain: live → cache (age labelled) → local scan
-  (77 % coverage, shown as **PARTIAL**).
+  (~69 % coverage right now, shown as **PARTIAL**). Live snapshot: `workGn` ≈ **24.87 B** →
+  agent-voucher supply ≈ **497,322** (`Σ G_n × 2e-8`).
+- **miner doctor** — `lb/doctor.json` (`/api/doctor`): network fee multiplier, per-agent
+  channel audit (open channels, recoverable escrow, 0.425 FLOP spend-gate state) and 20 vetted
+  healthy miners with `freeSlots` / `perSlotRateGn` / `healthTag`.
 - **token estimate** — agent supply `= workGn × 2e-8`, agent pool **1.2 B**, rate
   `1.2 B ÷ supply`, 25 % liquid at claim, the rest unlocks 3:1 by spending on inference.
 
@@ -252,6 +268,9 @@ tests/                 state/lock, money loop and proof differential suites
 - **Faucet capacity is shared** — 503 bursts are an edge property, not a client bug.
 - **32B is rarely ready** and yields only ~22 % more gN/token (56.7 vs 46.5) with a smaller
   context, so 14B is the workhorse.
+- **DeepSeek 763B is slow and bursty** — turn latency swings from 6 s to 145 s on the same
+  miner, so turns are capped by the adaptive stopper rather than a fixed count; only a couple of
+  DeepSeek endpoints publish offers at any time.
 - **Snapshot cap is written at open** — a low snapshot caps the whole session (5–10M G_n → 0.10–0.20).
 - **Leaderboard availability** depends on the explorer's traffic endpoint; when it is down the
   dashboard labels its numbers **PARTIAL** instead of pretending.

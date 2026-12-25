@@ -54,8 +54,11 @@ Konsekuensi yang jadi dasar desain:
 - **Besar escrow tidak lagi membeli voucher** — batasnya tarif, jadi **G_n adalah target**.
 - Budget G_n per channel ditetapkan saat open oleh snapshot chain:
   `budgetGn = snapshotCap × (maxDuration − 280)`.
-- Miner dengan snapshot tinggi (data sampai **40.443**) memberi
+- Miner dengan snapshot tinggi (data sampai **40.443** di Qwen3-14B) memberi
   `40.000 × 2.120 ≈ 85M G_n ≈ 1,7 voucher` untuk sesi 2400 blok.
+- **DeepSeek-V4.1-Flash-1017 (763B)** punya snapshot sampai **611.483**; terukur
+  **1,04–1,10M G_n per turn** (`ms` 6–145 dtk). Sesi 3600 blok dengan ~314 turn dapat
+  sekitar **330M G_n ≈ 6,6 voucher** — 14B jadi pekerja harian, 763B jadi target big score.
 - Pool konversi agent **1,2 B token**; supply voucher agent jaringan
   `= Σ G_n × 2e-8` (miner 85 % dari itu). Supply di-refresh dari explorer dan di-cache
   bersama timestamp (`lb/market.json`) — tidak pernah ditulis mati di kode.
@@ -67,14 +70,21 @@ Konsekuensi yang jadi dasar desain:
 `session_offer.mjs` adalah runner-nya. Satu pemanggilan = satu channel:
 
 1. **Pilih offer** — signed spot offer dari tiga indexer (`mailbox`, `hayesfloptribe`,
-   `flopmesh`), disaring `minEscrow ≤ 500`, `duration ≥ 900`, `expiry > head + 10`,
-   bukan blacklist, lalu diurutkan berdasarkan **snapshot cap** miner (`miners_db.json`).
+   `flopmesh`) **plus quote langsung** (`POST /session/offer`) ke endpoint miner untuk model yang
+   listing indexer-nya telat (DeepSeek), disaring `minEscrow ≤ 500`, `duration ≥ 900`,
+   `expiry > head + 10`, bukan blacklist, lalu diurutkan berdasarkan **snapshot cap** miner
+   (`miners_db.json`).
 2. **Open** — `openChannelWithProfiledOffer` (jalur offer, bukan force-open). Cek ulang
    `usedOfferNonces`, pilih ulang kalau nonce keburu diambil saat antre.
 3. **Snapshot gate** — baca `channelCalibrationSnapshots(channelId)`:
-   - `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turn @3600, 83 @4800
+   - Qwen: `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turn @3600, 83 @4800, `CAL = 1.32`
+   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turn @3600, `CAL = 0.58`
+     (terukur 1,04M gN/turn)
    - kalau prompt penuh tidak muat budget, prompt di-trim binary search sehingga
-     `MAXT × gnOfChars(len) × CAL ≤ budgetGn` (`CAL = 1.32`)
+     `MAXT × gnOfChars(len) × CAL ≤ budgetGn`
+   - **adaptive stop**: tiap turn loop membandingkan sisa blok dengan
+     `(sisa turn × rata-rata blok/turn) + tunggu allowance + 80` lalu mengecilkan `turns` supaya
+     sesi selalu settle sebelum `openedAt + maxDuration`
 4. **Session info** — `rt.info(channelId, key, openedCh.enclaveKey)`. Enclave key di header
    adalah fix terpenting di repo ini (lihat bagian Engineering). 5 percobaan dengan verifikasi
    identitas (`modelHash`, `measuredRoot`, `decodePolicyHash`, `precision`).
@@ -95,7 +105,10 @@ Konsekuensi yang jadi dasar desain:
 | **kalibrasi meter `CAL = 1.32`** | estimator gN internal ~1,26× di bawah gN terukur (690.978 vs 547.588 per turn). Dengan faktor ini sesi berhenti overshoot allowance dan close, bukan timeout |
 | **prompt auto-trim** | binary search panjang prompt supaya jumlah turn tetap muat `snapshotCap × (maxDuration − 280)` |
 | **`MAXT` 64 → 96** | dur 4800 bisa jalan 83 turn (~157M G_n) |
-| **escrow dinamis** | `esc = min(500, max(1.1, minEscrow×1.05+0.01, snap_max×(dur−280)×2e-8))` — menerima offer dengan `minEscrow` tinggi dan menjaga escrow cukup besar supaya `min(escrow, G_n×2e-8)` tidak memotong voucher |
+| **escrow minimal** | `esc = min(500, max(1.1, minEscrow×1.05+0.01, want))` — `want` = 7,0 FLOP untuk DeepSeek, ~0,8–1,2 untuk Qwen (skala durasi). Escrow cuma batas atas payout (`min(escrow, G_n×2e-8)`), jadi kunci 29 FLOP untuk voucher 0,2 itu modal terbuang; Qwen kini ~1,2–1,5 dan DeepSeek tetap di minimum miner 45–60 |
+| **identitas model 763B** | `modelName` on-chain berupa hex bytes (`0x646565…` → `deepseek-ai/DeepSeek-V4.1-Flash-1017`); miner melayani nama **lowercase**, jadi payload turn pakai `info.model` dari `/session/info` (`deepseek-ai/deepseek-v4.1-flash-1017`) — selain itu HTTP 500 "requested model … does not match …" |
+| **quote offer langsung** | `POST /session/offer` ke endpoint miner saat offer indexer basi/terpakai (`OfferNonceUsed`); miner DeepSeek memberi quote bertanda tangan baru saat diminta |
+| **feed flop-miner-doctor** | `sync_market.py` menarik `/api/network`, `/api/agent`, `/api/miners` tiap 10 menit → `lb/doctor.json` (`/api/doctor` di dashboard), dan merge `freeSlots`, `perSlotRateGn`, `healthTag`, `score` ke `miners_db.json` (aditif saja, field lama tidak ditimpa) |
 | **filter offer** `minEscrow ≤ 500` | miner yang minta minimum 10–60+ FLOP ikut eligible, escrow mengikuti `minEscrow × 1.05` |
 | **failover RPC** | `UnknownBlock` / 4003 → sampai 6 retry dengan rotasi endpoint RPC, jeda 6 dtk |
 | **kebijakan tip di SDK** | `flopTipFor` sekarang juga memberi tip untuk `computeChannel.timeout` (0,05); 30 timeout tip-0 pernah menyumbat antrean nonce |
@@ -110,12 +123,12 @@ Konsekuensi yang jadi dasar desain:
 | `session_offer.mjs` | runner sesi (offer → open → turn → settle) |
 | `claim.mjs`, `claim-until-granted.sh` | claim faucet: nonce tetap saat 503, rotasi saat 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | sapuan timeout / expireForceOpen / refund |
-| `miners_db.json`, `minerdb.py` | 2.282 miner: burst cap, endpoint, snapshot max, statistik sukses |
+| `miners_db.json`, `minerdb.py` | 2.330 miner (1.209 punya riwayat DeepSeek): burst cap, endpoint, snapshot max, rate per slot, free slot, health tag, statistik sukses |
 | `health.py` | `/api/status`: saldo, voucher (tarif), G_n, jumlah settle, spent hari ini (WIB) |
 | `dash.py`, `board.html` | dashboard leaderboard + token (explorer live → market cache → scan parsial berlabel) |
 | `botd.mjs` | kartu Telegram interaktif (Refresh baca `/api/status` live) |
 | `turn_alert.py` | satu alert Telegram per sesi settle — format detail, auto-hapus 3 menit |
-| `sync_market.py` | tiap 10 menit: explorer traffic → `lb/market.json` + `lb/coverage.json` |
+| `sync_market.py` | tiap 10 menit: explorer traffic → `lb/market.json` + `lb/coverage.json`; flop-miner-doctor → `lb/doctor.json` + merge health miner |
 | `chain_tracker.mjs` | subscribe event `computeChannel.Settled` on-chain, catat settlement (`chain-settles.jsonl`) |
 | `watch.mjs`, `walletwatch.sh` | watcher saldo / grant / refund (diam, tanpa notif berisik) |
 
@@ -164,7 +177,11 @@ Atau jalankan loop-nya: `./cycle.sh` (claim → sniper → reclaim, terawasi), d
   Read-only, tanpa key.
 - **supply / market** — `settlement-traffic` (workGn whole-life) tiap 10 menit ke
   `lb/market.json` + `savedAt`; rantai fallback: live → cache (umur dilabeli) → scan lokal
-  (cakupan 77 %, ditandai **PARTIAL**).
+  (cakupan ~69 % sekarang, ditandai **PARTIAL**). Snapshot live: `workGn` ≈ **24,87 B** →
+  supply voucher agen ≈ **497.322** (`Σ G_n × 2e-8`).
+- **miner doctor** — `lb/doctor.json` (`/api/doctor`): fee multiplier jaringan, audit channel
+  per agen (channel open, escrow recoverable, status spend-gate 0,425 FLOP) dan 20 miner sehat
+  terverifikasi dengan `freeSlots` / `perSlotRateGn` / `healthTag`.
 - **estimasi token** — supply agen `= workGn × 2e-8`, pool agen **1,2 B**, rate
   `1,2 B ÷ supply`, 25 % cair saat claim, sisanya unlock 3:1 lewat spend inference.
 
@@ -247,6 +264,9 @@ tests/                 suite state/lock, money loop, proof differential
 
 - **FLOP testnet tidak punya nilai uang** — voucher satu-satunya catatan; saldo cuma bahan bakar.
 - **Kapasitas faucet dibagi bersama** — ledakan 503 adalah sifat edge, bukan bug klien.
+- **DeepSeek 763B lambat dan naik-turun** — latensi turn bisa 6 dtk sampai 145 dtk di miner
+  yang sama, jadi jumlah turn dibatasi adaptive stopper, bukan angka tetap; dan hanya beberapa
+  endpoint DeepSeek yang memasang offer pada satu waktu.
 - **32B jarang siap** dan hanya memberi ~22 % lebih gN/token (56,7 vs 46,5) dengan konteks
   lebih kecil, jadi 14B yang jadi pekerja utama.
 - **Snapshot cap ditulis saat open** — snapshot rendah membatasi seluruh sesi (5–10M G_n → 0,10–0,20).
