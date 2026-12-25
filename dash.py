@@ -975,9 +975,33 @@ _BOARD = {"data": None, "at": 0.0, "busy": False}
 _BOARD_LOCK = threading.Lock()
 
 
+INGEST_FILE = WORK + "/logs/chain-settles-ingest.jsonl"
+
+
+def _ingest_rows():
+    """Settlements pushed by the local PC chain tracker (POST /api/chain-ingest) — deduped by channelId."""
+    out = {}
+    try:
+        with open(INGEST_FILE, "r", errors="replace") as fh:
+            lines = fh.read().splitlines()[-6000:]
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            a = r.get("agent"); cid = r.get("channelId")
+            if not a or not cid:
+                continue
+            out.setdefault(a, {})[cid] = r
+    except Exception:
+        pass
+    return out
+
+
 def _board_collect():
     """One round-trip to the 4 boxes (parallel): /api/status + /api/settled (they cache internally)."""
     boxes = _board_boxes()
+    ing = _ingest_rows()
     now_ms = int(time.time() * 1000)
     buckets = [now_ms - (24 - k) * 3600 * 1000 for k in range(24)] + [now_ms]
 
@@ -1005,7 +1029,17 @@ def _board_collect():
                 if p.get("addr"):
                     out["our"][p["addr"]] = name
             continue
-        chs = (sd or {}).get("channels") or []
+        chs = list((sd or {}).get("channels") or [])
+        _addr0 = (sd or {}).get("address") or ""
+        _ing = ing.get(_addr0) or {}
+        _have = set(c.get("channelId") for c in chs if c.get("channelId"))
+        _extra = [r for cid, r in _ing.items() if cid not in _have]
+        for r in _extra:
+            chs.append({"channelId": r.get("channelId"), "atMs": int(r.get("at") or 0),
+                        "voucher": float(r.get("voucher") or 0), "gn": int(r.get("gn") or 0),
+                        "turns": None, "model": r.get("model")})
+        _xv = sum(float(r.get("voucher") or 0) for r in _extra)
+        _xg = sum(int(r.get("gn") or 0) for r in _extra)
         act = (sd or {}).get("active") or []
         vl = sorted((int(c.get("atMs") or 0), float(c.get("voucher") or 0), int(c.get("gn") or 0)) for c in chs)
         series = []
@@ -1041,8 +1075,8 @@ def _board_collect():
         if addr:
             out["our"][addr] = name
         w = {"name": name, "idx": bi, "addr": addr, "balance": float(st.get("balance") or 0),
-             "vouchers": float(st.get("vouchers") or 0), "gn": int(st.get("gn") or 0),
-             "settled": int(st.get("settled") or 0), "active": len(act),
+             "vouchers": round(float(st.get("vouchers") or 0) + _xv, 4), "gn": int(st.get("gn") or 0) + _xg,
+             "settled": int(st.get("settled") or 0) + len(_extra), "active": len(act),
              "act_escrow": round(sum(float(a.get("escrowFlop") or 0) for a in act), 2),
              "spark": series, "cspark": cser, "gspark": gser, "tiers": tiers, "vhist": vhist, "stale": False}
         BOARD_LAST["wallets"][name] = w
@@ -1337,11 +1371,23 @@ def _board_leaderboard(our):
 def _board_refresh():
     try:
         d = _board_collect()
-        d["leaderboard"] = _board_leaderboard(d.pop("our", {}))
+        our = d.pop("our", {})
         d["atWib"] = time.strftime("%H:%M:%S", time.gmtime(time.time() + 7 * 3600)) + " WIB"
         with _BOARD_LOCK:
+            prev = _BOARD["data"] or {}
+            if prev.get("leaderboard"):
+                d["leaderboard"] = prev["leaderboard"]
+            elif not d.get("leaderboard"):
+                d["leaderboard"] = {"agents": [], "miners": []}
             _BOARD["data"] = d
-            _BOARD["at"] = time.time()
+            _BOARD["at"] = time.time()   # publish wallet numbers first; leaderboard follows
+        try:
+            lb = _board_leaderboard(our)
+            with _BOARD_LOCK:
+                if _BOARD["data"] is d:
+                    d["leaderboard"] = lb
+        except Exception:
+            pass
     except Exception:
         pass
     finally:
@@ -1355,7 +1401,7 @@ def board_payload():
     with _BOARD_LOCK:
         cur = _BOARD["data"]
         age = now - _BOARD["at"]
-        if cur is not None and age < 5:
+        if cur is not None and age < 1:
             return cur
         if not _BOARD["busy"]:
             _BOARD["busy"] = True
