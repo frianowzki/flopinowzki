@@ -243,21 +243,11 @@ def status_snapshot():
     except (OSError, ValueError):
         pass
 
-    # only a reader refreshes this cache; with the hourly card gone it went stale and the bot
-    # showed the same balance all day. Refresh it here when it is older than a minute.
+    # refresh in the BACKGROUND single-flight: a reader (bot tap, dashboard poll, /api/status)
+    # must never wait ~30 s for a balance call; it gets the cached value plus its age and the
+    # fresh number lands on the next read.
     if snap["age_s"] > 60 or snap["balance"] is None:
-        try:
-            env = script_env()
-            subprocess.run(["bash", os.path.join(DIR, "balcached.sh"), "--fresh",
-                            keystore_path() or env.get("FLOP_KEYSTORE", "")],
-                           cwd=DIR, env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=55)
-            cache = _bal_cache()
-            with open(cache, "r", encoding="utf-8") as fh:
-                snap["balance"] = fh.read().strip()
-            snap["age_s"] = int(time.time() - os.path.getmtime(cache))
-        except Exception:
-            pass
+        _bal_refresh_async()
 
     # "vouchers" is the G_n model number (min(escrow, G_n x 2e-8)); the old on-chain mint units
     # (which still include legacy mints) stay around as vouchers_onchain for the footnote
@@ -270,16 +260,24 @@ def status_snapshot():
             snap["vouchers"] = round(float(_t.get("voucher") or 0), 4)
             snap["gn"] = int(_t.get("gn") or 0)
             snap["settled"] = int(_t.get("count") or 0)
+        _sd = _sd if isinstance(_sd, dict) else {}
+        _day0 = (int(time.time() + 7 * 3600) // 86400) * 86400 - 7 * 3600
+        _chain = round(sum(float(c.get("escrowFlop") or 0) for c in (_sd.get("channels") or [])
+                           if (float(c.get("atMs") or 0) / 1000.0) >= _day0), 2)
+        if _chain > 0:
+            snap["spent"] = _chain
     except Exception:
         pass
-    _budget = read_json(BUDGET, {})
-    snap["spent"] = _budget.get("spent", 0) if _budget.get("date") == time.strftime("%Y-%m-%d", time.gmtime()) else 0
+    if "spent" not in snap or snap.get("spent", 0) == 0:
+        _budget = read_json(BUDGET, {})
+        if _budget.get("date") == time.strftime("%Y-%m-%d", time.gmtime()):
+            snap["spent"] = _budget.get("spent", 0)
 
     today = time.strftime("%Y-%m-%d", time.gmtime())
     try:
         with open(claim_log(), "r", encoding="utf-8") as fh:
             lines = [ln for ln in fh.read().splitlines() if ln.strip()]
-        snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "GRANT ok" in ln)
+        snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "finalized" in ln)
         if lines:
             snap["last_claim"] = wib(lines[-1])
     except OSError:
@@ -358,18 +356,8 @@ def wake_all():
 def claim_log():
     """The newest *-claim.log: each box names it after its own wallet."""
     try:
-        # claim.mjs writes <keystore folder>/logs/<name>-claim.log: look there too when the
-        # keystore lives outside the state dir
-        dirs = [os.path.join(WORK, "logs")]
-        ks = keystore_path()
-        if ks:
-            dirs.append(os.path.join(os.path.dirname(ks), "logs"))
-        files = []
-        for d in dirs:
-            try:
-                files += [os.path.join(d, f) for f in os.listdir(d) if f.endswith("-claim.log")]
-            except OSError:
-                pass
+        files = [os.path.join(WORK, "logs", f) for f in os.listdir(os.path.join(WORK, "logs"))
+                 if f.endswith("-claim.log")]
         return max(files, key=os.path.getmtime) if files else ""
     except OSError:
         return ""
@@ -391,11 +379,7 @@ def script_env():
         ks = wallet.get("keystore", "")
         if ks:
             env["FLOP_KEYSTORE"] = os.path.join(DIR, ks)
-            pf = wallet.get("passfile", "")
-            if pf:
-                env["FLOP_PASSFILE"] = pf if os.path.isabs(pf) else os.path.join(DIR, pf)
-            else:
-                env["FLOP_PASSFILE"] = os.path.join(DIR, os.path.dirname(ks), "password.txt")
+            env["FLOP_PASSFILE"] = os.path.join(DIR, os.path.dirname(ks), "password.txt")
     except (OSError, ValueError):
         pass
     return env
@@ -605,6 +589,52 @@ def settled_cache_path():
     return os.path.join(WORK, ".settled-cache.json")
 
 
+_BAL_BG = {"busy": False, "lock": threading.Lock()}
+_SETTLED_BG = {"busy": False, "lock": threading.Lock()}
+
+
+def _bal_refresh_async():
+    """Kick a background balcached --fresh (single-flight); readers never block on it."""
+    with _BAL_BG["lock"]:
+        if _BAL_BG["busy"]:
+            return
+        _BAL_BG["busy"] = True
+
+    def work():
+        try:
+            env = script_env()
+            subprocess.run(["bash", os.path.join(DIR, "balcached.sh"), "--fresh",
+                            keystore_path() or env.get("FLOP_KEYSTORE", "")],
+                           cwd=DIR, env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=55)
+        except Exception:
+            pass
+        finally:
+            with _BAL_BG["lock"]:
+                _BAL_BG["busy"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _settled_refresh_async():
+    """Same idea for the explorer-heavy settled cache."""
+    with _SETTLED_BG["lock"]:
+        if _SETTLED_BG["busy"]:
+            return
+        _SETTLED_BG["busy"] = True
+
+    def work():
+        try:
+            settled_payload()
+        except Exception:
+            pass
+        finally:
+            with _SETTLED_BG["lock"]:
+                _SETTLED_BG["busy"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def settled_fresh(max_age=120):
     """settled_payload() from a fresh cache; refetch only when stale.
 
@@ -624,7 +654,12 @@ def settled_fresh(max_age=120):
 
     hit = _cached()
     if hit is not None:
-        return hit
+        return _supplement_logs(hit)
+    # stale-but-present: answer with it now and refresh in the background
+    stale = read_json(settled_cache_path(), None)
+    if isinstance(stale, dict) and stale.get("channels") is not None:
+        _settled_refresh_async()
+        return _supplement_logs(stale)
     with _SETTLED_LOCK:
         hit = _cached()
         if hit is not None:
@@ -644,6 +679,71 @@ def _channels_all(addr):
     return rows
 
 
+
+def _log_settles():
+    """Settlements confirmed by our own session_offer (ok:true JSON lines in snipe-*.log).
+    Used to keep totals live while the explorer is unreachable."""
+    import glob
+    out = []
+    logs = sorted(glob.glob(os.path.join("/data/workspace/flop/logs", "snipe-*.log")),
+                  key=lambda x: os.path.getmtime(x))[-120:]
+    for f in logs:
+        try:
+            with open(f, "r", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        mt = int(os.path.getmtime(f) * 1000)
+        for ln in lines:
+            ln = ln.strip()
+            if not ln.startswith('{"ok":true') or '"channelId"' not in ln or '"gn"' not in ln:
+                continue
+            try:
+                d = json.loads(ln)
+            except Exception:
+                continue
+            gn = int(d.get("gn") or 0)
+            cid = str(d.get("channelId") or "")
+            if gn <= 0 or not cid:
+                continue
+            esc = _flop(d.get("escrowFlop") or 0)
+            out.append({
+                "channelId": cid, "escrowFlop": esc,
+                "model": d.get("model") or "?", "modelHash": "",
+                "miner": d.get("miner") or "", "minerName": "",
+                "block": 0, "atMs": mt, "gn": gn,
+                "voucher": min(esc, gn * VOUCHER_PER_GN) if esc else gn * VOUCHER_PER_GN,
+                "turns": d.get("turns") or d.get("turnsVerified") or None,
+                "cooperative": bool((d.get("settlement") or {}).get("cooperative", True)),
+                "marketKind": "local", "local": True,
+            })
+    return out
+
+
+def _supplement_logs(payload):
+    """Add locally-confirmed settlements the explorer does not list yet (explorer down)."""
+    try:
+        ch = payload.get("channels") or []
+        have = set(str(c.get("channelId") or "").lower() for c in ch)
+        added = 0
+        for c in _log_settles():
+            if c["channelId"].lower() not in have:
+                ch.append(c); have.add(c["channelId"].lower()); added += 1
+        if added:
+            payload["channels"] = ch
+            t = dict(payload.get("totals") or {})
+            t["count"] = len(ch)
+            t["escrow"] = round(sum(float(x.get("escrowFlop") or 0) for x in ch), 4)
+            t["gn"] = sum(int(x.get("gn") or 0) for x in ch)
+            t["voucher"] = round(sum(float(x.get("voucher") or 0) for x in ch), 6)
+            t["turns"] = sum(int(x.get("turns") or 0) for x in ch if x.get("turns"))
+            payload["totals"] = t
+            payload["log_supplement"] = added
+    except Exception:
+        pass
+    return payload
+
+
 def settled_payload():
     """Every channel of this wallet, grouped: settled (voucher math), active, expired."""
     addr = wallet_address()
@@ -656,7 +756,7 @@ def settled_payload():
         cache = read_json(settled_cache_path(), None)
         if isinstance(cache, dict) and (cache.get("channels") or cache.get("active")):
             cache["stale"] = True
-            return cache
+            return _supplement_logs(cache)
         return {"error": "explorer unavailable: %s" % str(exc)[:60]}
     # offset pagination over a moving list can repeat a row across pages — count each channel once
     _seen, _uniq = set(), []
@@ -748,6 +848,7 @@ def settled_payload():
             payload["block"] = blk
         except Exception:
             pass
+    _supplement_logs(payload)
     try:
         tmp = settled_cache_path() + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

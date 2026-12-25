@@ -204,6 +204,7 @@ def main():
                                 "<b>✅ SETTLED · %s</b> · %s" % (LABEL, now_wib),
                                 "<b>%s</b> turn · %.1f min · %s" % (turns, mins, d.get("mode") or "?"),
                                 "G_n <b>%s</b> → voucher <b>%.4f</b> (min escrow, tariff)" % ("{:,}".format(gn), vou),
+                                "🤖 %s" % (d.get("model") or "?"),
                             ]
                             parts = []
                             if esc is not None:
