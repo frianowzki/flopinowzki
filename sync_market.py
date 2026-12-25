@@ -18,7 +18,7 @@ import urllib.request
 FLOP = '/data/workspace/flop'
 TRAFFIC = 'https://testnet.flopscan.io/api/settlement-traffic?window=30d'
 DOCTOR = 'https://flop-miner-doctor.vercel.app'
-WALLET = os.environ.get('FLOP_WALLET', 'YOUR_WALLET_ADDRESS_HERE')
+WALLET = '5Frio6PDWPTyazZSPXDiR7jCLvNBUwDK4zcxbpuL1RjFHSzW'
 UA = {'user-agent': 'flopsync/1.0'}
 
 
@@ -105,7 +105,19 @@ def doctor():
         print('doctor ok: net=%s agent=%s miners=0' % (bool(net), bool(agent)))
 
 
+def fx():
+    """USD→IDR reference rate (open.er-api.com), refreshed with the market sync."""
+    j = fetch('https://open.er-api.com/v6/latest/USD', check=lambda x: isinstance(x, dict) and (x.get('rates') or {}).get('IDR'))
+    if not j:
+        print('fx unavailable — cache kept')
+        return
+    idr = float(j['rates']['IDR'])
+    write_json('fx.json', {'idr': idr, 'at': int(time.time()), 'src': 'open.er-api.com'})
+    print('fx ok idr', round(idr, 2))
+
+
 def main():
+    fx()
     doctor()
     j = fetch(TRAFFIC, check=lambda x: float(x.get('workGn') or 0) > 0)
     if not j:
