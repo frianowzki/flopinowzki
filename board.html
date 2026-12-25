@@ -63,9 +63,9 @@
   .wopt .wd{width:6px;height:6px;border-radius:2px;flex:0 0 auto}
 
   .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;align-items:stretch}
-  .kslide{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;min-width:0;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .kslide{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;min-width:0;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,.26)}
   .kslide.s2{grid-template-columns:repeat(3,1fr)}
-  .kcell{padding:14px 15px 13px;min-width:0;position:relative;background:var(--panel);text-align:center}
+  .kcell{padding:15px 15px 14px;min-width:0;position:relative;background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0) 55%),var(--panel);text-align:center}
   .kcell .k{font-family:var(--f-label);font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim2);
     display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600}
   .kcell .k .kd{width:5px;height:5px;border-radius:1.5px;background:var(--kc,var(--dim2))}
@@ -77,8 +77,10 @@
   .kcell .s .dn{color:#f87171;background:rgba(248,113,113,.12)}
 
   .wallets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
-  .wcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 14px 10px;position:relative;
-    overflow:hidden;cursor:pointer;transition:border-color .15s}
+  .wcard{background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0) 50%),var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:14px 15px 11px;position:relative;overflow:hidden;cursor:pointer;
+    transition:border-color .15s,transform .15s,box-shadow .15s;box-shadow:0 8px 22px rgba(0,0,0,.22)}
+  .wcard:hover{border-color:rgba(132,195,65,.45);transform:translateY(-1px);box-shadow:0 12px 26px rgba(0,0,0,.3)}
   .wcard:hover{border-color:var(--line2)}
   .wcard.sel{border-color:var(--line2)}
   .wcard .weyebrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
@@ -97,7 +99,12 @@
   .stalechip{position:absolute;top:10px;right:10px;font-family:var(--f-label);font-size:8px;letter-spacing:.08em;
     text-transform:uppercase;color:var(--amber);border:1px solid rgba(251,191,36,.4);border-radius:4px;padding:1px 5px}
 
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;overflow:hidden}
+  .panel{position:relative;background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 46%),var(--panel);
+    border:1px solid var(--line);border-radius:16px;margin-bottom:12px;overflow:hidden;
+    box-shadow:0 12px 30px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.04)}
+  .panel:before{content:"";position:absolute;left:14px;right:14px;top:0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(132,195,65,.45),transparent);pointer-events:none}
+  .panel .ph{border-bottom:1px solid rgba(255,255,255,.05)}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;align-items:stretch}
   .grid2 .panel{margin-bottom:0;display:flex;flex-direction:column;min-width:0}
   .grid2 .panel.is-empty{align-self:start}
@@ -136,6 +143,10 @@
   #airdrop .dn-e{font-family:var(--f-num);font-size:11px;font-weight:600;color:var(--ink);white-space:nowrap}
   #airdrop .dn-row.total .dn-n{color:var(--ink)}
   #airdrop .dn-row.total .dn-e{color:var(--acc)}
+  #airdrop .dn-liq{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:2px;padding:10px 12px;border-radius:10px;
+    background:linear-gradient(90deg,rgba(132,195,65,.10),rgba(132,195,65,.02));border:1px solid rgba(132,195,65,.28);font-size:11px;color:var(--dim)}
+  #airdrop .dn-liq b{color:var(--ink);font-family:var(--f-num);font-weight:600}
+  #airdrop .dn-liq .liq-v{color:var(--acc);font-family:var(--f-num);font-weight:600}
   @media(max-width:720px){#airdrop{grid-template-columns:1fr}}
   .sp-row{display:flex;align-items:center;gap:8px;padding:3px 0}
   .sp-row .sp-n{width:62px;flex:0 0 auto;font-family:var(--f-label);font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -165,6 +176,23 @@
   .tab{border:0;background:transparent;color:var(--dim);padding:5px 11px;border-radius:6px;font-size:10px;
     letter-spacing:.07em;text-transform:uppercase;cursor:pointer;font-family:var(--f-label);font-weight:600}
   .tab.on{background:var(--line2);color:#fff}
+  .podium{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:12px 14px 4px}
+  .pod{position:relative;border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:12px 12px 11px;text-align:center;
+    background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.01));overflow:hidden}
+  .pod .pod-rk{font-family:var(--f-num);font-size:10px;font-weight:600;letter-spacing:.1em;opacity:.85}
+  .pod .pod-av{width:38px;height:38px;border-radius:50%;margin:8px auto 7px;display:grid;place-items:center;
+    font-family:var(--f-display);font-weight:700;font-size:14px;color:#0b0f0c}
+  .pod .pod-n{font-family:var(--f-num);font-size:10.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pod .pod-v{font-family:var(--f-display);font-weight:700;font-size:19px;letter-spacing:-.02em;margin-top:3px}
+  .pod .pod-s{font-family:var(--f-label);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2);margin-top:2px}
+  .pod.p1{border-color:rgba(251,191,36,.45);box-shadow:0 0 0 1px rgba(251,191,36,.12) inset,0 14px 30px rgba(251,191,36,.10)}
+  .pod.p1 .pod-rk{color:#ffd35c}
+  .pod.p2{border-color:rgba(203,213,225,.32)}
+  .pod.p2 .pod-rk{color:#c7d2dd}
+  .pod.p3{border-color:rgba(217,146,99,.35)}
+  .pod.p3 .pod-rk{color:#d99263}
+  .pod.ours{border-color:rgba(132,195,65,.55);box-shadow:0 0 0 1px rgba(132,195,65,.2) inset}
+  @media(max-width:720px){.podium{grid-template-columns:1fr}.pod{display:flex;align-items:center;gap:10px;text-align:left;padding:9px 11px}.pod .pod-av{margin:0;width:30px;height:30px;font-size:12px}.pod .pod-v{margin-top:0;font-size:16px;margin-left:auto}}
   .lbwrap{max-height:640px;overflow:auto}
   .lbwrap tbody tr{transition:background .15s,box-shadow .15s}
   .lbwrap tbody tr.top1{background:linear-gradient(90deg,rgba(251,191,36,.13),rgba(251,191,36,.02) 55%,transparent)}
@@ -376,6 +404,7 @@
     <div class="tabs"><button class="tab on" id="tab-agents" onclick="setTab('agents')">agents</button><button class="tab" id="tab-miners" onclick="setTab('miners')">miners</button></div>
   </div>
   <div id="scanbar"></div>
+  <div id="podium" class="podium"></div>
   <div class="lbwrap">
     <table>
       <thead><tr><th>#</th><th>wallet</th><th>G_n</th><th>vouchers</th><th>share</th></tr></thead>
@@ -384,11 +413,11 @@
   </div>
 </section>
 
-<details class="panel airdrop-panel" id="airdropPanel">
-  <summary class="ph"><h2>Airdrop estimate · 1.2B FLOP pool</h2><span class="aside" id="supnote">your voucher ÷ all agents' vouchers × 1.2B</span></summary>
-  <div id="airdrop" class="tiers"></div>
+<section class="panel" id="airdropPanel">
+  <div class="ph"><h2>Airdrop estimate · 1.2B FLOP pool</h2><span class="aside" id="supnote">your voucher ÷ all agents' vouchers × 1.2B</span></div>
+  <div id="airdrop"></div>
   <div class="aside" style="padding:0 15px 14px;line-height:1.5;font-family:var(--f-body);font-size:11px;color:var(--dim)">testnet → mainnet: 100% locked at start · spend <b>3 FLOP</b> on AI → unlock <b>1 FLOP</b> · max 25% free</div>
-</details>
+</section>
 
 </div> <!-- /wrap -->
 <div id="tip" class="tip"></div>
@@ -729,6 +758,12 @@ function drawAirdrop(){
       <div class="dn-row total"><span class="dn-dot" style="background:var(--acc)"></span><span class="dn-n">total</span>`+
       `<span class="dn-v">${fmt(tot,2)} v · ${(tot/supply*100).toFixed(3)}%</span>`+
       `<span class="dn-e">${fmt(est,0)} FLOP</span></div>
+      <div class="dn-liq">
+        <span>est. tokens <b>${fmt(est,0)}</b></span>
+        <span>25% liquid at claim <span class="liq-v">${fmt(est*0.25,0)}</span></span>
+        <span>unlock by spend <b>${fmt(est*0.75,0)}</b></span>
+        <span style="opacity:.75">spend 3 FLOP → unlock 1 FLOP</span>
+      </div>
     </div>`;
 }
 
@@ -763,9 +798,29 @@ function drawSplit(){
 
 function setTab(t){ TAB=t; const A=$('tab-agents'), M=$('tab-miners'); if(A) A.classList.toggle('on', t==='agents'); if(M) M.classList.toggle('on', t==='miners'); drawTop10(); renderBoard(); }
 
+function drawPodium(rows){
+  const el=$('podium'); if(!el) return;
+  const top=(rows||[]).slice(0,3);
+  if(top.length<3){ el.innerHTML=''; return; }
+  const cols=['#ffd35c','#c7d2dd','#d99263'];
+  const order=[1,0,2]; // 2nd · 1st · 3rd
+  el.innerHTML = order.map(k=>{ const r=top[k]; if(!r) return '';
+    const label = r.ours ? r.ours : short(r.addr);
+    const med = ['🥇','🥈','🥉'][k];
+    return `<div class="pod p${k+1}${r.ours?' ours':''}">
+      <div class="pod-rk">${med} #${k+1}</div>
+      <div class="pod-av" style="background:linear-gradient(135deg,${cols[k]},${shade(cols[k],-55)})">${k+1}</div>
+      <div class="pod-n">${label}${r.ours?' <span class="tag">you</span>':''}</div>
+      <div class="pod-v">${fmt(r.voucher, r.voucher>=100?0:2)}</div>
+      <div class="pod-s">vouchers</div>
+    </div>`;
+  }).join('');
+}
+
 function renderBoard(){
   const lb=DATA.leaderboard||{};
   const rows=(lb[TAB]||[]);
+  drawPodium(rows);
   const sb=$('scanbar');
   if (lb.progress !== undefined && lb.progress < 100){
     let info = `scan ${lb.progress}%`;
