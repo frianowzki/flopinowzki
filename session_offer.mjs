@@ -96,7 +96,22 @@ async function main() {
 
     const offersWithRetry = async () => {
       for (let i = 0; i < 14; i++) {
-        try { return await rt.offers(identity) } catch (e) {
+        try {
+          const base = await rt.offers(identity)
+          try {
+            const mh = u8aToHex(identity.modelHash)
+            const seen = new Set((base || []).map((c) => c && c.offer && String(c.offer.nonce)))
+            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com']) {
+              try {
+                const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
+                if (!r.ok) continue
+                const d = await r.json()
+                for (const x of (d.data || [])) if (x && x.offer && !seen.has(String(x.offer.nonce))) { base.push(x); seen.add(String(x.offer.nonce)) }
+              } catch {}
+            }
+          } catch {}
+          return base
+        } catch (e) {
           const msg = String(e?.message || e)
           if (i === 13 || !/503|502|504|fetch failed|timeout|TimeoutError/i.test(msg)) throw e
           log(`offers retry ${i + 2}/14: ${msg.slice(0, 90)}`)
@@ -289,7 +304,18 @@ async function main() {
           let nch = '?'
           try { nch = (await api.query.system.account(account.address)).nonce.toString() } catch (e2) {}
           log(`open retry ${at + 1}/6 after priority clash (nonce=${nch}): ${m.slice(0, 70)}`)
-          await new Promise((r) => setTimeout(r, waitForNonce[at]))
+          // Wait for the pending tx at this nonce to resolve (included or dropped) instead of hot-retrying.
+          const n0 = Number(nch)
+          for (let w = 0; w < 45; w++) {
+            await new Promise((r) => setTimeout(r, 4000))
+            try {
+              const n1 = (await api.query.system.account(account.address)).nonce.toNumber()
+              if (n1 > n0) break
+              const pend = await api.rpc.author.pendingExtrinsics()
+              const still = pend.some((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === n0)
+              if (!still) break
+            } catch {}
+          }
           continue
         }
         if (/OfferNonceUsed/.test(m) && at < 6) {
@@ -308,7 +334,7 @@ async function main() {
           if (r) { opened = r; break }
           // 4.3 settle outcome: wait until nonce advances, pending disappears, or ~60s
           let _included = false
-          for (let w = 0; w < 12; w++) {
+          for (let w = 0; w < 50; w++) {
             await new Promise((rr) => setTimeout(rr, 5000))
             let nnow = _baseNonce
             try { nnow = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
@@ -363,14 +389,15 @@ async function main() {
         const expect = turns * gnFull
         log(`snapshot-cap gate: snap=${snap} budgetGn=${budgetGn} gnFull=${gnFull} fitTurns=${fitTurns} wantTurns=${turns} maxDur=${maxDur} att=${ATT}`)
         if (budgetGn > 0) {
-          const MAXT = Math.max(12, Math.min(64, Math.floor(maxDur * 1.57 / 90)))
-          if (budgetGn >= MAXT * gnFull) {
+          const MAXT = Math.max(12, Math.min(96, Math.floor(maxDur * 1.57 / 90)))
+          const CAL = 1.32  // measured: real gN/turn is ~1.26x the meter estimate (32B test: 690978 vs 547588)
+          if (budgetGn >= MAXT * gnFull * CAL) {
             if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full, snap=${snap})`); turns = MAXT }
           } else {
             let lo = 2000, hi = prompt.length
             while (lo < hi) {
               const mid = Math.ceil((lo + hi) / 2)
-              if (MAXT * gnOfChars(mid) <= budgetGn) lo = mid; else hi = mid - 1
+              if (MAXT * gnOfChars(mid) * CAL <= budgetGn) lo = mid; else hi = mid - 1
             }
             const oldLen = prompt.length
             const newLen = Math.max(2000, lo)
@@ -385,10 +412,11 @@ async function main() {
     }
 
 
+    const FASTINFO = process.env.FLOP_INFO_FAST !== '0'
     let info = null
-    for (let attempt = 0; attempt < 14 && !info; attempt++) {
+    for (let attempt = 0; attempt < (FASTINFO ? 5 : 14) && !info; attempt++) {
       try {
-        const got = await rt.info(channelId, key)
+        const got = await rt.info(channelId, key, openedCh.enclaveKey)  // enclave key header (was 0x -> 421 wrong session route)
         const adv = got.modelIdentity
         const okIdent = adv && got.isReady && eqU8(adv.modelHash, identity.modelHash)
           && eqU8(adv.measuredRoot, identity.measuredRoot)
@@ -400,7 +428,7 @@ async function main() {
       }
       if (!info) await new Promise((r) => setTimeout(r, 3000))
     }
-    if (!info) throw new Error('miner /session/info failed after 14 attempts')
+    if (!info) throw new Error(`miner /session/info failed after ${FASTINFO ? 5 : 14} attempts`)
     const advertised = info.modelIdentity
     const transport = rt.transport(channelId, key, remainingBlocks)
     session = ChannelSession.fromOpenChannel({
@@ -470,7 +498,7 @@ async function main() {
       encodeChatTurnEnvelope(request)
       const t0 = Date.now()
       let receipt = null
-      for (let attempt = 0; attempt < 4 && !receipt; attempt++) {
+      for (let attempt = 0; attempt < 10 && !receipt; attempt++) {
         const turnsBefore = session.turnsVerified()
         try {
           receipt = await session.chatTurn(request, (turn) => {
@@ -486,7 +514,7 @@ async function main() {
           await sleepMs(6000)
         }
       }
-      if (!receipt) throw new Error(`turn ${i + 1} failed after 4 attempts`)
+      if (!receipt) throw new Error(`turn ${i + 1} failed after 10 attempts`)
       receipts.push(receipt)
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
       if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
@@ -551,4 +579,20 @@ async function main() {
   process.exit(process.exitCode || 0)
 }
 
-main().catch((e) => { console.error(e); process.exit(1) })
+let _tries = 0
+const _RPCS = ['wss://38-9-98-155.sslip.io', 'https://testnet.flop.network']
+const _go = () => main().catch(async (e) => {
+  console.error(e)
+  const msg = String((e && (e.message || e)) || '')
+  if (_tries < 6 && /UnknownBlock|4003/.test(msg)) {
+    _tries++
+    const i = args.indexOf('--rpc')
+    const url = _RPCS[_tries % 2]
+    if (i >= 0) args[i + 1] = url
+    log(`UnknownBlock — retry ${_tries}/6 on rpc ${url}`)
+    await new Promise((r) => setTimeout(r, 6000))
+    return _go()
+  }
+  process.exit(1)
+})
+_go()
