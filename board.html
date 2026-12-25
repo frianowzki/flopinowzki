@@ -442,19 +442,17 @@
 </section>
 
 <section class="panel" id="calcPanel">
-  <div class="ph"><h2>Airdrop value calculator</h2><span class="aside">25% unlocked × price (FDV ÷ 18.09B supply)</span></div>
+  <div class="ph"><h2>Airdrop value calculator</h2><span class="aside">25% unlocked × (FDV ÷ 18.09B supply)</span></div>
   <div class="calc">
     <div class="calc-ctl">
       <div><div class="calc-kv"><span>FDV</span><b id="cv-fdv">$400M</b></div>
         <input type="range" id="r-fdv" min="0" max="1000" step="1" aria-label="FDV"></div>
-      <div><div class="calc-kv"><span>Market cap</span><b id="cv-mc">$40M</b></div>
-        <input type="range" id="r-mc" min="0" max="1000" step="1" aria-label="Market cap"></div>
       <div class="calc-scen">
         <button type="button" data-scen="bear">🐻 Bearish</button>
         <button type="button" data-scen="base">⚖️ Optimistic</button>
         <button type="button" data-scen="bull">🚀 Bullish</button>
       </div>
-      <div class="calc-note" id="cv-float">—</div>
+      <div class="calc-note" id="cv-float">price = FDV ÷ 18.0866B total supply</div>
       <div class="calc-note">total supply 18.0866B FLOP · agent airdrop pool 1.2B · 25% liquid at genesis, rest unlocks by spending (3 FLOP spend → 1 FLOP)</div>
     </div>
     <div class="calc-out">
@@ -462,7 +460,6 @@
       <div class="co"><span>full airdrop value</span><b id="cv-full">—</b><small id="cv-tokens">—</small></div>
       <div class="co"><span>locked part (spend-to-unlock)</span><b id="cv-lock">—</b></div>
       <div class="co"><span>token price</span><b id="cv-price">—</b></div>
-      <div class="co"><span>implied circulating</span><b id="cv-circ">—</b></div>
     </div>
   </div>
 </section>
@@ -777,33 +774,29 @@ function drawVhist(){
 }
 
 const FLOP_SUPPLY=18.086624e9;
-const SCEN={bear:{fdv:150e6,mc:12e6}, base:{fdv:400e6,mc:40e6}, bull:{fdv:1500e6,mc:180e6}};
-const CALC={fdv:400e6, mc:40e6, est:0, scen:'base'};
-const FDV_MIN=20e6, FDV_MAX=5e9, MC_MIN=1e6, MC_MAX=1e9;
+const SCEN={bear:{fdv:150e6}, base:{fdv:400e6}, bull:{fdv:1500e6}};
+const CALC={fdv:400e6, est:0, scen:'base'};
+const FDV_MIN=20e6, FDV_MAX=5e9;
 const logTo=(min,max,t)=> min*Math.pow(max/min, Math.max(0,Math.min(1000,t))/1000);
 const toLog=(min,max,v)=> 1000*Math.log(Math.max(min,Math.min(max,v))/min)/Math.log(max/min);
 const fmtUsd=v=>{ v=Number(v||0); if(v>=1e9) return '$'+(v/1e9).toFixed(2)+'B'; if(v>=1e6) return '$'+(v/1e6).toFixed(v>=1e8?0:1)+'M';
   if(v>=1e3) return '$'+(v/1e3).toFixed(0)+'K'; return '$'+v.toFixed(v<1?4:2); };
 function calcRender(){
-  const est=CALC.est||0; const price=CALC.fdv/FLOP_SUPPLY; const ratio=CALC.fdv? CALC.mc/CALC.fdv : 0;
-  const circ=CALC.fdv? CALC.mc/price : 0;
-  $('cv-fdv').textContent=fmtUsd(CALC.fdv); $('cv-mc').textContent=fmtUsd(CALC.mc);
-  $('r-fdv').value=Math.round(toLog(FDV_MIN,FDV_MAX,CALC.fdv)); $('r-mc').value=Math.round(toLog(MC_MIN,MC_MAX,CALC.mc));
-  $('cv-float').textContent='MC/FDV '+(ratio*100).toFixed(1)+'% · circulating ≈ '+(circ/1e9).toFixed(2)+'B FLOP ('+(ratio*100).toFixed(1)+'% of supply)';
+  const est=CALC.est||0; const price=CALC.fdv/FLOP_SUPPLY;
+  $('cv-fdv').textContent=fmtUsd(CALC.fdv);
+  $('r-fdv').value=Math.round(toLog(FDV_MIN,FDV_MAX,CALC.fdv));
   $('cv-val').textContent=est? fmtUsd(est*0.25*price) : '—';
   $('cv-unl').textContent=est? fmt(est*0.25,0)+' FLOP unlocked (25%)' : '';
   $('cv-full').textContent=est? fmtUsd(est*price) : '—';
   $('cv-tokens').textContent=est? fmt(est,0)+' tokens total' : '';
   $('cv-lock').textContent=est? fmtUsd(est*0.75*price) : '—';
   $('cv-price').textContent='$'+price.toFixed(price<0.01?6:4);
-  $('cv-circ').textContent=(circ/1e9).toFixed(2)+'B FLOP';
   document.querySelectorAll('.calc-scen button').forEach(b=> b.classList.toggle('on', b.dataset.scen===CALC.scen));
 }
 function initCalc(){
-  const rf=$('r-fdv'); const rm=$('r-mc'); if(!rf||rf.dataset.w) return; rf.dataset.w='1';
+  const rf=$('r-fdv'); if(!rf||rf.dataset.w) return; rf.dataset.w='1';
   rf.addEventListener('input', ()=>{ CALC.fdv=logTo(FDV_MIN,FDV_MAX,+rf.value); CALC.scen=''; calcRender(); });
-  rm.addEventListener('input', ()=>{ CALC.mc=logTo(MC_MIN,MC_MAX,+rm.value); CALC.scen=''; calcRender(); });
-  document.querySelectorAll('.calc-scen button').forEach(b=>{ b.onclick=()=>{ const c=SCEN[b.dataset.scen]; CALC.fdv=c.fdv; CALC.mc=c.mc; CALC.scen=b.dataset.scen; calcRender(); }; });
+  document.querySelectorAll('.calc-scen button').forEach(b=>{ b.onclick=()=>{ const c=SCEN[b.dataset.scen]; CALC.fdv=c.fdv; CALC.scen=b.dataset.scen; calcRender(); }; });
   calcRender();
 }
 
