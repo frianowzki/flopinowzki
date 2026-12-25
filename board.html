@@ -838,7 +838,7 @@ function drawAirdrop(){
   if(sn) sn.textContent = (AIRMODE==='tge' ? '25% unlocked at genesis · ' : '') + "your voucher ÷ all agents' vouchers × 1.2B" + ((lb.progress!==undefined && lb.progress<100) ? ' · supply syncing '+lb.progress+'%' : '');
   const el=$('airdrop');
   if(!supply){ el.innerHTML='<div class="empty">…</div>'; return; }
-  const POOL=1.2e9; const ws=(DATA.wallets||[]).slice();
+  const POOL=1.2e9; const ws=selWs();  // follows the wallet selector (ALL or one wallet)
   const tot=ws.reduce((s,w)=>s+Number(w.vouchers||0),0);
   const estFull=POOL*tot/supply; CALC.est=estFull;
   const TF = AIRMODE==='tge' ? 0.25 : 1;
