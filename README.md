@@ -14,11 +14,6 @@
   <a href="https://github.com/frianowzki"><img alt="author" src="https://img.shields.io/badge/by-%40frianowzki-5ac8fa?style=flat-square"></a>
 </p>
 
-<p align="center">
-  <img alt="vouchers" src="https://img.shields.io/badge/vouchers-141.20-22c55e?style=flat-square">
-  <img alt="settled" src="https://img.shields.io/badge/settled_sessions-1%2C047-3b82f6?style=flat-square">
-  <img alt="gn" src="https://img.shields.io/badge/G__n-7.06B-a855f7?style=flat-square">
-</p>
 
 ---
 
@@ -42,26 +37,6 @@ itself, around the clock:
 
 Everything it reports about money is read back from the chain or from the wallet's own
 settlement logs — there is no hardcoded number, no cached snapshot pretending to be live.
-
----
-
-## Measured numbers (live wallet)
-
-| metric | value |
-|---|---|
-| **vouchers (tariff)** | **141.20** |
-| G_n verified | **7,060,067,971** |
-| settled sessions | **1,047** |
-| avg voucher per settlement | ≈ 0.135 |
-| best single session | **0.3911** (G_n 19,556,908) |
-| typical good session | 31 turns · 23.9 min · 0.30 voucher |
-| balance | **11,752 FLOP** |
-| escrow spent (all-time) | **1,020 FLOP** |
-| voucher rule | `min(settled spend, G_n × 2e-8)` |
-
-> Voucher numbers follow the 1.14.57 tariff: **20 testnet FLOP per billion G_n**. The legacy
-> on-chain mint value is kept only as a footnote (`vouchers_onchain`) and is not used as the
-> target.
 
 ---
 
@@ -195,8 +170,8 @@ Or run the loop: `./cycle.sh` (claim → sniper → reclaim, supervised), with
 - **token estimate** — agent supply `= workGn × 2e-8`, agent pool **1.2 B**, rate
   `1.2 B ÷ supply`, 25 % liquid at claim, the rest unlocks 3:1 by spending on inference.
 
-Latest snapshot: supply **484,558 agent vouchers** (workGn **24.23 B**), rate **2,476.5
-tokens/voucher**, wallet share **0.029 %**.
+Supply refreshes every 10 minutes from the explorer (workGn × 2e-8) and is labelled
+with its age; nothing is hardcoded.
 
 ---
 
@@ -213,7 +188,7 @@ tokens/voucher**, wallet share **0.029 %**.
 
 ## Money rules that are not obvious
 
-**The refill is 2× your gross compute-channel spend**, minimum 10 FLOP, capped at 1000 FLOP per
+**The refill is 2× your gross compute-channel spend**, minimum 10 FLOP, capped at 100 FLOP per
 account per rolling 24 h. Spend half the balance then claim and `10 → 5 spent → +10 back → 15`.
 
 **A high fee multiplier makes every session a loss.** Every transaction is multiplied by

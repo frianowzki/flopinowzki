@@ -14,11 +14,6 @@
   <a href="https://github.com/frianowzki"><img alt="author" src="https://img.shields.io/badge/by-%40frianowzki-5ac8fa?style=flat-square"></a>
 </p>
 
-<p align="center">
-  <img alt="vouchers" src="https://img.shields.io/badge/vouchers-141.20-22c55e?style=flat-square">
-  <img alt="settled" src="https://img.shields.io/badge/settled_sessions-1%2C047-3b82f6?style=flat-square">
-  <img alt="gn" src="https://img.shields.io/badge/G__n-7.06B-a855f7?style=flat-square">
-</p>
 
 ---
 
@@ -41,25 +36,6 @@ Set automasi untuk wallet FLOP testnet. Seluruh putaran uangnya jalan sendiri, 2
 
 Semua angka uang yang dilaporkan dibaca balik dari chain atau dari log settlement wallet
 sendiri — tidak ada angka hardcode, tidak ada snapshot yang pura-pura live.
-
----
-
-## Angka hasil ukur (wallet live)
-
-| metrik | nilai |
-|---|---|
-| **voucher (tarif)** | **141.20** |
-| G_n terverifikasi | **7.060.067.971** |
-| sesi settle | **1.047** |
-| rata-rata voucher per settle | ≈ 0,135 |
-| sesi terbaik | **0,3911** (G_n 19.556.908) |
-| sesi bagus tipikal | 31 turn · 23,9 menit · 0,30 voucher |
-| saldo | **11.752 FLOP** |
-| escrow terpakai (all-time) | **1.020 FLOP** |
-| aturan voucher | `min(settled spend, G_n × 2e-8)` |
-
-> Angka voucher mengikuti tarif 1.14.57: **20 testnet FLOP per miliar G_n**. Nilai mint
-> on-chain lama hanya disimpan sebagai catatan kaki (`vouchers_onchain`) dan bukan target.
 
 ---
 
@@ -192,8 +168,7 @@ Atau jalankan loop-nya: `./cycle.sh` (claim → sniper → reclaim, terawasi), d
 - **estimasi token** — supply agen `= workGn × 2e-8`, pool agen **1,2 B**, rate
   `1,2 B ÷ supply`, 25 % cair saat claim, sisanya unlock 3:1 lewat spend inference.
 
-Snapshot terakhir: supply **484.558 voucher agen** (workGn **24,23 B**), rate **2.476,5
-token/voucher**, porsi wallet **0,029 %**.
+Supply di-refresh tiap 10 menit dari explorer (workGn × 2e-8) dan dilabeli umurnya; tidak ada yang hardcode.
 
 ---
 
@@ -210,7 +185,7 @@ token/voucher**, porsi wallet **0,029 %**.
 
 ## Aturan uang yang tidak kelihatan
 
-**Refill = 2× gross spend channel**, minimum 10 FLOP, maksimal 1000 FLOP per akun per 24 jam
+**Refill = 2× gross spend channel**, minimum 10 FLOP, maksimal 100 FLOP per akun per 24 jam
 bergulir. Belanja separuh saldo lalu claim: `10 → 5 spend → +10 balik → 15`.
 
 **Fee multiplier tinggi membuat sesi jadi rugi.** Tiap transaksi dikali
