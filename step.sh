@@ -98,6 +98,40 @@ fs.renameSync(f + ".tmp", f)
 ' "$BUDGET" "$TODAY" "$spent" "$grants" 2>/dev/null || true
 }
 
+# spend whose voucher mint had not landed yet when the round read the voucher total:
+# a small ledger {date, v0, escrow} re-checked on every later step (was: lost forever)
+PEND=$FLOP_STATE/step-pending.json
+reconcile_pending() {
+  # $1 = current voucher total
+  node -e '
+const fs = require("fs")
+const [pf, today, cur] = process.argv.slice(1)
+let list = []
+try { list = JSON.parse(fs.readFileSync(pf, "utf8")) } catch {}
+const c = Number(cur)
+let add = 0; const keep = []
+for (const e of list || []) {
+  if (!e || e.date !== today) { keep.push(e); continue }
+  if (Number.isFinite(c) && c > Number(e.v0)) add += Number(e.escrow || 0)
+  else keep.push(e)
+}
+try { fs.writeFileSync(pf + ".tmp", JSON.stringify(keep)); fs.renameSync(pf + ".tmp", pf) } catch {}
+console.log(add.toFixed(2))
+' "$PEND" "$TODAY" "$1" 2>/dev/null || echo "0"
+}
+add_pending() {
+  # $1 = voucher total before the spend, $2 = escrow
+  node -e '
+const fs = require("fs")
+const [pf, today, v0, esc] = process.argv.slice(1)
+if (!Number.isFinite(Number(v0))) process.exit(0)
+let list = []
+try { list = JSON.parse(fs.readFileSync(pf, "utf8")) } catch {}
+list.push({ date: today, v0: Number(v0), escrow: Number(esc) })
+try { fs.writeFileSync(pf + ".tmp", JSON.stringify(list)); fs.renameSync(pf + ".tmp", pf) } catch {}
+' "$PEND" "$TODAY" "$1" "$2" 2>/dev/null || true
+}
+
 bal=$(fresh)
 case "$bal" in ''|*[!0-9.]*) echo "step: balance unavailable (RPC) - skipping this tick"; exit 0;; esac
 
@@ -107,6 +141,14 @@ if [ "$grants" -ge "$MAX_GRANTS" ]; then
   # the spend the next grant pays out on, so keep working and skip only the claim
   echo "step: $grants/$MAX_GRANTS grants used in this window - sessions only, no claim"
   CAN_CLAIM=0
+fi
+if [ -f "$PEND" ]; then
+  vcur=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
+  case "$vcur" in
+    ''|*[!0-9.]*) : ;;
+    *) p_add=$(reconcile_pending "$vcur")
+       case "$p_add" in ''|*[!0-9.]*) : ;; *) spent=$(awk -v s="$spent" -v e="$p_add" 'BEGIN{printf "%.2f", s+e}'); save_budget;; esac ;;
+  esac
 fi
 remaining=$(awk -v t="$TARGET_SPEND" -v s="$spent" 'BEGIN{r=t-s; if(r<0)r=0; printf "%.0f", r}')
 if [ "$remaining" -le 0 ]; then
@@ -133,6 +175,10 @@ if awk -v b="$bal" -v e="$escrow" 'BEGIN{exit !(b >= e + 2)}'; then
   if [ -n "$v0" ] && [ -n "$v1" ] && awk -v a="$v0" -v b="$v1" 'BEGIN{exit !(b > a)}'; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
     echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
+  else
+    # mint finalises late: remember this escrow and count it on a later step once vouchers rise
+    add_pending "$v0" "$escrow"
+    echo "  voucher $v0 -> $v1 - escrow $escrow parked until the mint lands"
   fi
   # write the budget every round: a round can settle after the voucher read above (the mint
   # finalises late), and an unwritten budget means the day's target is never tracked

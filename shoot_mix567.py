@@ -177,16 +177,35 @@ _QUAL = {'at': 0, 'blocked': set()}
 
 def _load_bad():
     try:
-        d = json.load(open(_BADF)); now = time.time()
+        with open(_BADF) as fh:
+            d = json.load(fh)
+        now = time.time()
         return {k: v for k, v in d.items() if v > now}
     except Exception:
         return {}
 
 
 def _mark_bad(m, hours=6):
+    # shooters share bad_miners.json: lock around the read-modify-write and replace atomically
     try:
-        d = _load_bad(); d[m] = time.time() + hours * 3600
-        json.dump(d, open(_BADF, 'w'))
+        import fcntl
+        lockf = _BADF + '.lock'
+        with open(lockf, 'a+') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                d = {}
+                try:
+                    with open(_BADF) as fh:
+                        d = json.load(fh)
+                except Exception:
+                    d = {}
+                d[m] = time.time() + hours * 3600
+                tmp = '%s.%d.tmp' % (_BADF, os.getpid())
+                with open(tmp, 'w') as fh:
+                    json.dump(d, fh)
+                os.replace(tmp, _BADF)
+            finally:
+                fcntl.flock(lk, fcntl.LOCK_UN)
     except Exception:
         pass
 

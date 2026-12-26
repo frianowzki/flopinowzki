@@ -783,7 +783,7 @@ def _log_settles():
     """Settlements confirmed by our own session_offer (ok:true JSON lines in snipe-*.log)."""
     import glob
     out = []
-    logs = sorted(glob.glob(os.path.join("/data/workspace/flop/logs", "snipe-*.log")),
+    logs = sorted(glob.glob(os.path.join(LOG_DIR, "snipe-*.log")),
                   key=lambda x: os.path.getmtime(x))[-120:]
     for f in logs:
         try:
@@ -826,8 +826,8 @@ def _chain_settles(addr):
         return out
     try:
         lines = []
-        for _f in ("/data/workspace/flop/logs/chain-settles.jsonl",
-                   "/data/workspace/flop/logs/chain-settles-ingest.jsonl"):
+        for _f in (os.path.join(LOG_DIR, "chain-settles.jsonl"),
+                   os.path.join(LOG_DIR, "chain-settles-ingest.jsonl")):
             try:
                 with open(_f, "r", errors="replace") as fh:
                     lines += fh.read().splitlines()[-4000:]
@@ -1331,7 +1331,7 @@ class Handler(BaseHTTPRequestHandler):
     def _chain_ingest(self):
         """POST /api/chain-ingest  (header X-Ingest-Token) — rows from the local chain tracker."""
         try:
-            tokf = "/data/workspace/flop/ingest.token"
+            tokf = os.path.join(WORK, "ingest.token")
             want = open(tokf).read().strip() if os.path.exists(tokf) else ""
             got = self.headers.get("X-Ingest-Token", "")
             if not want or not got or not hmac.compare_digest(got, want):
@@ -1348,7 +1348,7 @@ class Handler(BaseHTTPRequestHandler):
                 # maybe jsonl
                 j = [json.loads(l) for l in body.decode("utf-8", "replace").splitlines() if l.strip().startswith("{")]
             rows = j.get("rows") if isinstance(j, dict) and "rows" in j else (j if isinstance(j, list) else [j])
-            out = "/data/workspace/flop/logs/chain-settles-ingest.jsonl"
+            out = os.path.join(LOG_DIR, "chain-settles-ingest.jsonl")
             have = set()
             try:
                 with open(out, "r", errors="replace") as fh:

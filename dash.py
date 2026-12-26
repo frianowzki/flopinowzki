@@ -1044,6 +1044,18 @@ def _board_collect():
                 if p.get("addr"):
                     out["our"][p["addr"]] = name
             continue
+        if not sd or sd.get("error"):
+            # st answered but /api/settled did not: keep last good wallet snapshot instead of
+            # recomputing 24h series/tiers from an empty channel list (which would zero the sparkline)
+            prev = BOARD_LAST["wallets"].get(name)
+            if prev:
+                p = dict(prev)
+                p["stale"] = True
+                p["idx"] = bi
+                out["wallets"].append(p)
+                if p.get("addr"):
+                    out["our"][p["addr"]] = name
+            continue
         chs = list((sd or {}).get("channels") or [])
         _addr0 = (sd or {}).get("address") or ""
         _ing = ing.get(_addr0) or {}
