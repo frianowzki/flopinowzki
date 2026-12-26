@@ -57,7 +57,7 @@ env.setdefault('FLOP_STATE', os.environ.get('FLOP_STATE', '/data/workspace/flop'
 env['FLOP_RPC'] = 'https://testnet.flop.network'
 env['FLOP_RPC_TIMEOUT_MS'] = '90000'
 
-cnt = {5: 0, 6: 0, 7: 0}
+cnt = {5: 0, 6: 0, 7: 0, 15: 0}
 
 
 MAX_CONCURRENT = int(os.environ.get('FLOP_SHOOT_CONCURRENCY', '10'))
@@ -487,6 +487,11 @@ while shots < a.max_shots and time.time() < DEADLINE:
     else:
         turns = 7
     lst = L[turns] or live_offers()
+    if not lst:
+        print('no candidates for turns=%d; retrying' % turns, flush=True)
+        fails += 1
+        time.sleep(8)
+        continue
     c = lst[i % len(lst)]
     i += 1
     ok, tag = shoot(turns, c)

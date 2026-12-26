@@ -128,8 +128,10 @@ if (only) targets.push({ label: 'wallet', address: only })
 else if (cfgPath) {
   const cfg = loadConfig(cfgPath)
   for (const w of cfg.wallets || []) {
-    const json = JSON.parse(readFileSync(w.keystore, 'utf8'))
-    if (json.address) targets.push({ label: w.name || w.keystore, address: json.address })
+    try {
+      const json = JSON.parse(readFileSync(w.keystore, 'utf8'))
+      if (json.address) targets.push({ label: w.name || w.keystore, address: json.address })
+    } catch (e) { console.error(`skip ${w.keystore}: ${e?.message || e}`) }
   }
 }
 if (!targets.length) {

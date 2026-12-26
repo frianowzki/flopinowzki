@@ -25,7 +25,7 @@ const num = (k, d) => {
   const v = Number(process.env[k])
   return Number.isFinite(v) && v > 0 ? v : d
 }
-const MAX_FEE = num('FLOP_MAX_FEE_MULT', 60)      // above this, do not open anything (must stay above HIGH)
+const MAX_FEE = num('FLOP_MAX_FEE_MULT', 50)      // above this, do not open anything (must stay above HIGH; SDK refuses >50x)
 const HIGH = num('FLOP_HIGH_FEE', 45)
 const LOW = num('FLOP_LOW_FEE', 20)
 const FLOOR_HIGH = num('FLOP_FLOOR_HIGH', 3.3)    // miner break-even at ~60x

@@ -245,7 +245,7 @@ export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
     const pending = { out: '', err: '' }
     const eat = (d, isErr) => {
       const s = String(d)
-      if (out.length < MAX_BUFFER) out += s
+      if (!isErr && out.length < MAX_BUFFER) out += s
       if (!onLine) { (isErr ? process.stderr : process.stdout).write(s); return }
       const k = isErr ? 'err' : 'out'
       pending[k] += s

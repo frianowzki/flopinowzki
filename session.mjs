@@ -21,7 +21,7 @@
 //   node session.mjs --miner <ss58> --endpoint <url> --model <slug|0xhash> \
 //     --escrow 2 --max-tokens 32768 --fee-ceiling 100 --timeout 300 --json
 //   node session.mjs --reconcile <0xchannelId>
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
@@ -100,7 +100,8 @@ if (DEBUG) {
 // into stdout and from there into the spend log.
 const SECRET_KEYS = new Set(['sessionSeed', 'seed', 'privateKey', 'secret', 'mnemonic'])
 const redact = (o, depth = 0) => {
-  if (depth > 6 || o === null || typeof o !== 'object') return o
+  if (o === null || typeof o !== 'object') return o
+  if (depth > 6) return '[truncated]'
   if (Array.isArray(o)) return o.map((v) => redact(v, depth + 1))
   const c = {}
   for (const [k, v] of Object.entries(o)) {
@@ -193,8 +194,9 @@ async function main() {
                 // one file per account: two wallets running at once used to overwrite each
                 // other's recovery intent, and 0644 left the seed readable by every user
                 mkdirSync(STATE, { recursive: true })
-                writeFileSync(join(STATE, `sdk-intent-${account.address}.json`),
-                  JSON.stringify(intent, null, 2), { mode: 0o600 })
+                const _ip = join(STATE, `sdk-intent-${account.address}.json`)
+                writeFileSync(_ip + '.tmp', JSON.stringify(intent, null, 2), { mode: 0o600 })
+                renameSync(_ip + '.tmp', _ip)
               },
             }
           : {}),
