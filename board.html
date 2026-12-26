@@ -368,33 +368,6 @@
   }
 
 
-
-/* ---- KPI cards: aceternity cards-free feature card look ---- */
-.kpis{display:block;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible;margin-bottom:14px}
-.kslide{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible;min-width:0}
-.kslide.s2{grid-template-columns:repeat(3,1fr);border-top:0;margin-top:14px}
-.kcell{position:relative;overflow:hidden;border-radius:14px;border:1px solid rgba(255,255,255,.10);
-  background:rgba(40,40,40,.70);
-  box-shadow:2px 4px 16px 0 rgba(248,248,248,.06) inset;
-  padding:20px 20px 18px;text-align:left}
-.kcell:before{content:"";position:absolute;top:-30%;bottom:-30%;left:50%;width:1px;
-  background:linear-gradient(to bottom,transparent,rgba(132,195,65,.55),transparent);
-  animation:kmove 5s linear infinite;pointer-events:none;opacity:.75}
-.kcell:after{content:"";position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(60% 60% at 50% 0%,rgba(132,195,65,.10),transparent 70%)}
-@keyframes kmove{0%{transform:translateX(-140px)}100%{transform:translateX(140px)}}
-.kcell>*{position:relative;z-index:1}
-.kcell .k{justify-content:flex-start;color:#a3b0a6}
-.kcell .s{text-align:left}
-.kcell .v{font-size:30px}
-.kcell .kdot{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;opacity:0;z-index:0;
-  animation:kdot 5s linear infinite;pointer-events:none}
-@keyframes kdot{0%{opacity:0;transform:scale(.6)}35%{opacity:.5}55%{opacity:.35;transform:scale(1.2)}100%{opacity:0;transform:scale(0)}}
-@media (max-width:1080px){.kslide{grid-template-columns:repeat(2,1fr)}.kslide.s2{grid-template-columns:repeat(3,1fr)}}
-@media (max-width:720px){.kslide{grid-template-columns:repeat(2,1fr);gap:10px}.kslide.s2{grid-template-columns:repeat(2,1fr)}
-  .kcell{padding:14px 14px 12px}.kcell .v{font-size:20px}}
-@media (prefers-reduced-motion: reduce){.kcell:before,.kcell .kdot{animation:none}}
-
 </style>
 </head>
 <body>
@@ -597,10 +570,8 @@ function tickEl(el, val, dec, key){
   const K=100, C=60; let x=prev, v=0, last=performance.now();
   const span=Math.abs(val-prev);
   function step(t){
-    let dt=Math.min(0.25, Math.max(0.001,(t-last)/1000)); last=t;
-    // integrate in small substeps: the fast spring mode (~58/s) is unstable at 40 ms steps
-    const n=Math.max(1, Math.ceil(dt/0.002)), h=dt/n;
-    for(let i=0;i<n;i++){ v += (-K*(x-val) - C*v)*h; x += v*h; }
+    const dt=Math.min(0.04, Math.max(0.001,(t-last)/1000)); last=t;
+    v += (-K*(x-val) - C*v)*dt; x += v*dt;
     if(Math.abs(val-x) < Math.max(1e-7, span*1e-4) && Math.abs(v) < 1e-4){ el.textContent = fmt(val,dec); return; }
     el.textContent = fmt(x, dec);
     requestAnimationFrame(step);
@@ -1062,22 +1033,7 @@ function armResizeObserver(){
     drawHist(); drawGain(); drawGnHist(); drawCnt(); equalizeCardHeights(); }, 200); });
   document.querySelectorAll('.panel, .grid2').forEach(el=>ro.observe(el));
 }
-// aceternity-style sparkle dots inside each KPI card
-function kfx(){
-  document.querySelectorAll('.kcell').forEach(c=>{
-    if(c.querySelector('.kdot')) return;
-    for(let i=0;i<6;i++){
-      const d=document.createElement('span'); d.className='kdot';
-      d.style.left=(Math.random()*100).toFixed(1)+'%';
-      d.style.top=(Math.random()*100).toFixed(1)+'%';
-      d.style.animationDuration=(3+Math.random()*4).toFixed(1)+'s';
-      d.style.animationDelay=(-Math.random()*5).toFixed(1)+'s';
-      c.appendChild(d);
-    }
-  });
-}
 armResizeObserver();
-kfx();
 tick();
 </script>
 </body>
