@@ -1246,7 +1246,7 @@ function drawExplore(){
     {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)'},
     {key:'gn', t:'Work G_n', s:'+ voucher / session', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)'},
     {key:'cnt', t:'Settled channels', s:'+ split by wallet', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272'},
-    {key:'calc', t:'Airdrop value calc', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsd(uv25), mini:barMini(dS.slice(-10),'var(--mint)'), col:'var(--mint)', vc:'var(--amber)'},
+    {key:'calc', t:'Airdrop value calc', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsdFull(uv25), mini:barMini(dS.slice(-10),'var(--mint)'), col:'var(--mint)', vc:'var(--amber)'},
     {key:'supply', t:'Voucher supply', s:'agents · live', v:fmt0(lbSup), mini:donutMini([{v:1,c:'#22d3ee'}]), col:'#22d3ee'},
     {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)'},
   ];
