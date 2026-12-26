@@ -161,10 +161,10 @@
     box-shadow:0 0 0 4px rgba(132,195,65,.16),0 3px 10px rgba(0,0,0,.45)}
   .calc input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--acc);border:2px solid #0c120e;cursor:pointer}
   .calc-scen{display:flex;gap:6px;flex-wrap:wrap}
-  .calc-scen button{flex:1 1 auto;border:1px solid var(--line2);background:var(--panel2);color:var(--dim);cursor:pointer;
+  .calc-scen button{flex:1 1 auto;border:1px solid var(--line2);background:var(--panel2);color:#fff;cursor:pointer;
     font-family:var(--f-label);font-size:10px;font-weight:600;letter-spacing:.03em;padding:8px 9px;border-radius:9px;transition:all .15s}
-  .calc-scen button:hover{border-color:rgba(132,195,65,.5);color:var(--ink)}
-  .calc-scen button.on{background:var(--acc);border-color:var(--acc);color:#fff;box-shadow:0 6px 16px rgba(132,195,65,.25)}
+  .calc-scen button:hover{border-color:rgba(132,195,65,.5);color:#fff}
+  .calc-scen button.on{background:var(--acc);border-color:var(--acc);color:#0a0c0b;box-shadow:none}
   .calc-note{font-family:var(--f-num);font-size:10px;color:var(--dim2)}
   .calc-out{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-content:start}
   .co{border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.018);border-radius:12px;padding:9px 11px;min-width:0}
@@ -656,7 +656,7 @@ function lineChart(svgId, getVal, opts){
     const pts=arr.map((v,i)=>[xf(i), yf(v)]);
     const d=smoothPath(pts);
     const area = elt('path',{d: d+`L${xf(arr.length-1).toFixed(1)},${yf(0).toFixed(1)} L${xf(0).toFixed(1)},${yf(0).toFixed(1)} Z`,
-      fill:col,'fill-opacity': dim?0.08:(ws.length===1?0.30:0.20)});
+      fill:col,'fill-opacity': dim?0.10:(ws.length===1?0.46:0.36)});
     if (dim) area.setAttribute('opacity','.6');
     svg.appendChild(area);
     const ln = elt('path',{d, fill:'none', stroke:col,
