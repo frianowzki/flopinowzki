@@ -338,6 +338,7 @@
     .kslide.s2{grid-template-columns:repeat(2,1fr)}
   }
   @media(max-width:900px){.grid2{grid-template-columns:1fr}.wallets{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:900px){#supply .sup-row{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:8px}#supply .sup-n,#supply .sup-v{white-space:normal;word-break:break-word;min-width:0}}
 
   @media(max-width:720px){
     .wrap{padding:12px 12px 26px}
@@ -381,6 +382,18 @@
     .legend{padding:2px 12px 10px;gap:8px}
     .legend .li{font-size:9px}
     svg.chart{min-height:150px}
+    #supply{padding:6px 12px 12px;gap:5px}
+    #supply .sup-row{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:6px;padding:6px 8px;font-size:9.5px}
+    #supply .sup-row.head{padding:0 8px 2px}
+    #supply .sup-n{font-size:9.5px;white-space:normal;line-height:1.25;min-width:0}
+    #supply .sup-v{font-size:9.5px;white-space:normal;word-break:break-word;min-width:0}
+    #supply .sup-h{font-size:8px}
+    #supply .sup-note{font-size:9px;padding:1px 2px 0}
+    #supply .sup-you{grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}
+    #supply .sup-you .co{padding:7px 8px}
+    #supply .sup-you .co span{font-size:7.5px;letter-spacing:.05em;line-height:1.2}
+    #supply .sup-you .co b{font-size:11px;margin-top:2px}
+    #supply .sup-mile{gap:4px 10px;font-size:9px;flex-direction:column;align-items:flex-start}
   }
 
 
@@ -953,7 +966,7 @@ function drawSupply(){
     `<div class="sup-row head"><span></span><span class="sup-h">agents</span><span class="sup-h">miners</span></div>` +
     row('network G_n (all)', (aSup/2e-8/1e9).toFixed(2)+'B', (mSup/2e-8/1e9).toFixed(2)+'B') +
     row('voucher supply', f2(aSup), f2(mSup), 'acc') +
-    row('pool allocation', f0(POOL)+' FLOP', f0(POOL)+' FLOP') +
+    row('pool allocation', '1.2B FLOP', '1.2B FLOP') +
     row('rate · 1 voucher', f4(aRate)+' tokens', f4(mRate)+' tokens') +
     `<div class="sup-note">agent supply = network G_n × 2e-8 · miner supply = 85% of agent supply (15% validator fee) · MinerBlockReward has no tariff — not counted</div>` +
     `<div class="sup-you">` +
