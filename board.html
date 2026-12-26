@@ -397,6 +397,95 @@
   }
 
 
+
+  /* ==== polish: kpi (statistics-card-7 look) ==== */
+  .kcell{text-align:left;padding:14px 16px 13px}
+  .kcell .k{justify-content:flex-start;font-size:11px;letter-spacing:0;text-transform:none;color:var(--ink);font-weight:600;gap:6px}
+  .kcell .k .kd{width:5px;height:5px;border-radius:1.5px}
+  .kcell .v{font-size:27px;letter-spacing:-.03em;margin-top:5px}
+  .kcell .s{text-align:left;font-size:10.5px;color:var(--dim2);margin-top:3px}
+  .kcell .s .up,.kcell .s .dn{font-size:9.5px;padding:1px 6px}
+
+  /* ==== polish: wallet card (statistics-card-10 look) ==== */
+  .wcard{padding:15px 16px 13px;border-radius:16px}
+  .wcard:before{content:"";position:absolute;left:14px;right:14px;top:0;height:1px;
+    background:linear-gradient(90deg,transparent,var(--c,var(--acc)),transparent);opacity:.55;pointer-events:none}
+  .wcard .weyebrow{align-items:center}
+  .wcard .weyebrow .addr{font-size:9.5px;color:var(--dim2)}
+  .wcard .wname2{font-family:var(--f-display);font-size:13px;font-weight:600;color:var(--ink);letter-spacing:-.01em;display:flex;align-items:center;gap:7px;min-width:0}
+  .wcard .wname2 .wd2{width:7px;height:7px;border-radius:2px;background:var(--c,var(--acc));flex:0 0 auto}
+  .wcard .big{font-size:25px;margin-top:9px}
+  .wcard .big span{font-size:10px;color:var(--dim2);margin-left:5px}
+  .wcard .wtrend{margin-top:7px;font-size:6.5pt}
+  .wcard .wrows{display:grid;gap:6px;margin-top:11px}
+  .wcard .wrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;
+    background:rgba(255,255,255,.045);font-family:var(--f-body);font-size:10.5px;color:var(--dim)}
+  .wcard .wrow b{font-family:var(--f-num);font-size:11.5px;font-weight:600;color:var(--ink)}
+  .wcard svg{height:26px;margin-top:8px}
+
+  /* ==== polish: chart panels — bento hover ==== */
+  .panel{transition:border-color .2s,transform .2s,box-shadow .2s}
+  .panel:hover{border-color:rgba(132,195,65,.38);box-shadow:0 16px 38px rgba(0,0,0,.42),0 0 0 1px rgba(132,195,65,.08) inset,inset 0 1px 0 rgba(255,255,255,.05)}
+  .grid2{transition:gap .2s}
+
+  /* ==== explore cards ==== */
+  .explore{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
+  .xcard{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 14px 12px;border-radius:16px;
+    border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 55%),var(--panel);
+    box-shadow:0 10px 26px rgba(0,0,0,.26);cursor:pointer;text-align:left;overflow:hidden;
+    transition:transform .18s,border-color .18s,box-shadow .18s;font:inherit;color:inherit}
+  .xcard:hover{transform:translateY(-2px);border-color:rgba(132,195,65,.45);box-shadow:0 16px 34px rgba(0,0,0,.36)}
+  .xcard:active{transform:translateY(0)}
+  .xcard .xhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .xcard .xt{font-family:var(--f-label);font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--dim2);font-weight:600}
+  .xcard .xiv{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:rgba(132,195,65,.10);color:var(--acc);flex:0 0 auto}
+  .xcard .xiv svg{width:15px;height:15px;display:block}
+  .xcard .xv{font-family:var(--f-display);font-size:19px;font-weight:700;letter-spacing:-.02em;color:#f6f9fd}
+  .xcard .xs{font-family:var(--f-num);font-size:9.5px;color:var(--dim2)}
+  .xcard .xmini{height:34px;margin-top:2px}
+  .xcard .xmini svg{width:100%;height:100%;display:block}
+  .xcard .xmore{font-family:var(--f-label);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--acc);opacity:.85}
+  .xcard:hover .xmore{opacity:1}
+
+  /* ==== popup modal ==== */
+  .pmodal{position:fixed;inset:0;z-index:80;display:none}
+  .pmodal.on{display:block}
+  .pmodal-bg{position:absolute;inset:0;background:rgba(3,6,5,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .pmodal-dlg{position:relative;margin:4vh auto;max-width:900px;width:calc(100% - 28px);max-height:90vh;overflow:auto;
+    border-radius:18px;background:var(--panel);border:1px solid var(--line2);box-shadow:0 30px 80px rgba(0,0,0,.6);
+    animation:popin .18s ease both}
+  @keyframes popin{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+  .pmodal-x{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:9px;border:1px solid var(--line2);
+    background:var(--panel2);color:var(--dim);cursor:pointer;font-size:13px;line-height:1}
+  .pmodal-x:hover{color:var(--ink);border-color:var(--dim2)}
+  #pmodal-body .panel{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}
+  #pmodal-body .panel:hover{transform:none;box-shadow:none;border-color:transparent}
+
+  /* ==== leaderboard (trophyso-like, no avatar) ==== */
+  .podium .pod .pod-av{display:none}
+  .podium{gap:10px;padding:12px 14px 6px}
+  .pod{padding:14px 13px 13px;border-radius:16px}
+  .pod .pod-rk{font-size:10px}
+  .pod .pod-n{margin-top:8px;font-family:var(--f-display);font-size:12.5px;font-weight:600;color:var(--ink);letter-spacing:-.01em}
+  .pod .pod-v{font-size:21px;margin-top:4px}
+  .pod .pod-s{margin-top:1px}
+  .lbwrap table{background:transparent}
+  .lbwrap tbody td{padding-top:10px;padding-bottom:10px}
+  .lbwrap tbody tr:hover{background:rgba(132,195,65,.06)}
+  .lbwrap tbody tr:hover td:first-child{box-shadow:none}
+
+  @media(max-width:1080px){.explore{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:720px){
+    .explore{grid-template-columns:repeat(2,1fr);gap:8px}
+    .xcard{padding:10px 11px 10px;border-radius:14px}
+    .xcard .xv{font-size:16px}
+    .xcard .xt{font-size:8.5px;letter-spacing:.07em}
+    .xcard .xmini{height:26px}
+    .pmodal-dlg{margin:3vh auto;max-height:92vh;border-radius:16px}
+    .kcell{padding:11px 12px 10px}
+    .kcell .k{font-size:9.5px}
+    .kcell .v{font-size:20px}
+  }
 </style>
 </head>
 <body>
@@ -433,44 +522,46 @@
 
 <section class="wallets" id="wallets"></section>
 
+<section class="explore" id="explore"></section>
+
 
 <div class="grid2">
-  <div class="panel gain-panel">
+  <div class="panel gain-panel" id="pGain">
     <div class="ph"><h2>Voucher gain per hour · last 24h</h2><span class="aside">Δ / hour</span></div>
     <div class="hscroll"><svg id="gain" class="chart" viewBox="0 0 1000 170"></svg></div>
     <div class="legend" id="gain-legend"></div>
   </div>
-  <div class="panel">
+  <div class="panel" id="pTiers">
     <div class="ph"><h2>Settled sessions by tier</h2><span class="aside">turns · count · voucher</span></div>
     <div id="tiers" class="tiers"></div>
   </div>
 </div>
 
-<div class="panel">
+<div class="panel" id="pHist">
   <div class="ph"><h2>Voucher accumulation · last 24h</h2><span class="aside" id="hist-note">all wallets</span></div>
   <svg id="hist" class="chart" viewBox="0 0 1000 320"></svg>
   <div class="legend" id="legend"></div>
 </div>
 
 <div class="grid2">
-  <div class="panel">
+  <div class="panel" id="pGn">
     <div class="ph"><h2>Work G_n accumulation · last 24h</h2><span class="aside">cumulative G_n</span></div>
     <svg id="gnhist" class="chart" viewBox="0 0 1000 230"></svg>
     <div class="legend" id="gn-legend"></div>
   </div>
-  <div class="panel">
+  <div class="panel" id="pVhist">
     <div class="ph"><h2>Voucher per session · distribution</h2><span class="aside">settled channels</span></div>
     <div id="vhist" class="tiers"></div>
   </div>
 </div>
 
 <div class="grid2">
-  <div class="panel">
+  <div class="panel" id="pCnt">
     <div class="ph"><h2>Settled channels · cumulative 24h</h2><span class="aside" id="cnt-note">count</span></div>
     <svg id="cnt" class="chart" viewBox="0 0 1000 230"></svg>
     <div class="legend" id="cnt-legend"></div>
   </div>
-  <div class="panel">
+  <div class="panel" id="pSplit">
     <div class="ph"><h2>Split by wallet</h2><span class="aside">voucher share</span></div>
     <div id="split" class="tiers"></div>
   </div>
@@ -506,7 +597,7 @@
   </div>
 </section>
 
-<section class="panel">
+<section class="panel" id="lbPanel">
   <div class="ph">
     <h2>Leaderboard · top 1000</h2>
     <div class="tabs"><button class="tab on" id="tab-agents" onclick="setTab('agents')">agents</button><button class="tab" id="tab-miners" onclick="setTab('miners')">miners</button></div>
@@ -539,6 +630,13 @@
 
 </div> <!-- /wrap -->
 <div id="tip" class="tip"></div>
+<div id="pmodal" class="pmodal" aria-hidden="true">
+  <div class="pmodal-bg" onclick="closePop()"></div>
+  <div class="pmodal-dlg" role="dialog" aria-modal="true">
+    <button class="pmodal-x" onclick="closePop()" aria-label="close">✕</button>
+    <div id="pmodal-body"></div>
+  </div>
+</div>
 
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t') || '';
@@ -650,14 +748,14 @@ function wallets(){
     d.onclick = ()=>{ SEL = (SEL===w.name) ? 'ALL' : w.name; buildSel(); renderAll(); };
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
-    d.innerHTML = `<div class="weyebrow"><span class="addr">${short(w.addr)}</span></div>
+    d.innerHTML = `<div class="weyebrow"><span class="wname2"><span class="wd2"></span>${esc(w.name)}</span><span class="addr">${esc(short(w.addr))}</span></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
-      <div class="wgrid">
-        <div><em>G_n</em><b>${fmtShort(w.gn)}</b></div>
-        <div><em>settled</em><b><i class="tn" data-tk="${w.settled}" data-dec="0" data-f="set">0</i></b></div>
-        <div><em>balance</em><b><i class="tn" data-tk="${w.balance}" data-dec="0" data-f="bal">0</i></b></div>
-        <div><em>est. FLOP</em><b><i class="tn" data-tk="${est}" data-dec="0" data-f="est">0</i></b></div>
+      <div class="wrows">
+        <div class="wrow"><span>G_n work</span><b>${fmtShort(w.gn)}</b></div>
+        <div class="wrow"><span>Settled channels</span><b><i class="tn" data-tk="${w.settled}" data-dec="0" data-f="set">0</i></b></div>
+        <div class="wrow"><span>Balance</span><b><i class="tn" data-tk="${w.balance}" data-dec="0" data-f="bal">0</i> FLOP</b></div>
+        <div class="wrow"><span>Est. airdrop</span><b><i class="tn" data-tk="${est}" data-dec="0" data-f="est">0</i> FLOP</b></div>
       </div>
       <svg viewBox="0 0 200 30" preserveAspectRatio="none" data-spark="${w.name}"></svg>`;
     d.querySelectorAll('[data-tk]').forEach(e=> tickEl(e, Number(e.dataset.tk)||0, Number(e.dataset.dec)||0, w.name+'|'+e.dataset.f));
@@ -984,6 +1082,68 @@ function drawSupply(){
     `</div>`;
 }
 
+let POP_PH=null, POP_NODE=null;
+function openPop(id){
+  const node=document.getElementById(id); if(!node) return;
+  const body=$('pmodal-body'); if(!body) return;
+  if(POP_NODE) closePop();
+  POP_PH=document.createComment('pop'); node.parentNode.insertBefore(POP_PH,node);
+  body.appendChild(node); POP_NODE=node;
+  $('pmodal').classList.add('on'); $('pmodal').setAttribute('aria-hidden','false');
+  document.body.style.overflow='hidden';
+  const svgs=body.querySelectorAll('svg.chart'); svgs.forEach(s=>{ try{ s.style.width='100%'; }catch(e){} });
+}
+function closePop(){
+  if(!POP_NODE||!POP_PH) return;
+  POP_PH.parentNode.insertBefore(POP_NODE, POP_PH); POP_PH.remove();
+  POP_NODE=null; POP_PH=null;
+  $('pmodal').classList.remove('on'); $('pmodal').setAttribute('aria-hidden','true');
+  document.body.style.overflow='';
+}
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closePop(); });
+
+function drawExplore(){
+  const el=$('explore'); if(!el) return;
+  const ws=selWs(); if(!ws.length) return;
+  const sum=(k)=>{ const n=Math.max(...ws.map(w=>(w[k]||[]).length),0); const a=new Array(n).fill(0);
+    ws.forEach(w=> (w[k]||[]).forEach((v,i)=> a[i]=(a[i]||0)+Number(v||0))); return a; };
+  const spark=sum('spark'), gsp=sum('gspark'), csp=sum('cspark');
+  const diffs=(a)=> a.slice(1).map((v,i)=>Math.max(0, v-a[i]));
+  const vou=ws.reduce((s,w)=>s+Number(w.vouchers||0),0);
+  const gn=ws.reduce((s,w)=>s+Number(w.gn||0),0);
+  const st=ws.reduce((s,w)=>s+Number(w.settled||0),0);
+  const gainHr=(()=>{ const d=diffs(spark); if(!d.length) return 0; return d.slice(-1)[0]; })();
+  const lineMini=(arr,col)=>{ if(arr.length<2) return '';
+    const mn=Math.min(...arr), mx=Math.max(...arr), sp=(mx-mn)||1;
+    const pts=arr.map((y,i)=> `${(i/(arr.length-1)*100).toFixed(1)},${(30-(y-mn)/sp*26).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 100 34" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>`; };
+  const barMini=(arr,col)=>{ if(!arr.length) return '';
+    const mx=Math.max(...arr)||1; const n=arr.length; const w=100/n;
+    const bars=arr.map((v,i)=>`<rect x="${(i*w+0.6).toFixed(1)}" y="${(30-v/mx*26).toFixed(1)}" width="${Math.max(1,w-1.2).toFixed(1)}" height="${Math.max(0.8,v/mx*26).toFixed(1)}" rx="0.8" fill="${col}"/>`).join('');
+    return `<svg viewBox="0 0 100 34" preserveAspectRatio="none">${bars}</svg>`; };
+  const donutMini=(parts)=>{ const tot=parts.reduce((s,p)=>s+p.v,0)||1; const C=2*Math.PI*15; let off=0;
+    const segs=parts.map(p=>{ const len=p.v/tot*C; const sg=`<circle cx="20" cy="20" r="15" fill="none" stroke="${p.c}" stroke-width="6" stroke-dasharray="${Math.max(0,len-1.2).toFixed(2)} ${(C-Math.max(0,len-1.2)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 20 20)"/>`; off+=len; return sg; }).join('');
+    return `<svg viewBox="0 0 40 34"><circle cx="20" cy="20" r="15" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/>${segs}</svg>`; };
+
+  const items=[
+    {id:'pGain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(diffs(spark).slice(-14),'var(--acc)'), col:'var(--acc)', ic:'<path d="M4 20V10M10 20V4M16 20v-7M22 20v-11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {id:'airdropPanel', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt((DATA.totals||{}).vouchers||vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)', ic:'<circle cx="13" cy="13" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 4v9l7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {id:'pHist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)', ic:'<path d="M3 21l6-7 5 4 8-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'},
+    {id:'pGn', t:'Work G_n', s:'cumulative 24h', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)', ic:'<path d="M3 20c4-10 8 2 12-5s6-4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {id:'pTiers', t:'Sessions by tier', s:'turns · voucher', v:fmt0(st)+' settled', mini:barMini(diffs(csp).slice(-14),'var(--mint)'), col:'var(--mint)', ic:'<path d="M3 22h6v-8H3zM10 22h6V6h-6zM17 22h6v-12h-6z" fill="currentColor"/>'},
+    {id:'pVhist', t:'Voucher / session', s:'distribution', v:fmt0(st), mini:barMini(diffs(spark).slice(-10),'var(--amber)'), col:'var(--amber)', ic:'<path d="M3 21h4v-6H3zM9 21h4V8H9zM15 21h4v-11h-4zM21 21h4v-4h-4z" fill="currentColor"/>'},
+    {id:'pCnt', t:'Settled channels', s:'cumulative 24h', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272', ic:'<path d="M3 22l6-4 5 3 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {id:'pSplit', t:'Split by wallet', s:'voucher share', v:ws.length+' wallets', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--acc)', ic:'<circle cx="13" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 5a8 8 0 018 8h-8z" fill="currentColor"/>'},
+  ];
+  el.innerHTML=items.map(it=>`<button type="button" class="xcard" onclick="openPop('${it.id}')">
+    <div class="xhead"><span class="xt">${it.t}</span><span class="xiv" style="color:${it.col}"><svg viewBox="0 0 26 26" fill="none">${it.ic}</svg></span></div>
+    <div class="xv">${it.v}</div>
+    <div class="xs">${it.s}</div>
+    <div class="xmini">${it.mini}</div>
+    <div class="xmore">tap to open ↗</div>
+  </button>`).join('');
+}
+
 function drawTop10(){
   const lb=DATA.leaderboard||{}; const rows=(lb[TAB]||[]).slice(0,10);
   const el=$('top10'); if(!el) return;
@@ -1026,8 +1186,7 @@ function drawPodium(rows){
     const med = ['🥇','🥈','🥉'][k];
     return `<div class="pod p${k+1}${r.ours?' ours':''}">
       <div class="pod-rk">${med} #${k+1}</div>
-      <div class="pod-av" style="background:linear-gradient(135deg,${cols[k]},${shade(cols[k],-55)})">${k+1}</div>
-      <div class="pod-n">${label}${r.ours?' <span class="tag">you</span>':''}</div>
+      <div class="pod-n">${esc(label)}${r.ours?' <span class="tag">you</span>':''}</div>
       <div class="pod-v">${fmt(r.voucher, r.voucher>=100?0:2)}</div>
       <div class="pod-s">vouchers</div>
     </div>`;
@@ -1074,7 +1233,7 @@ function equalizeCardHeights(){
 }
 
 function renderAll(){
-  kpi(); wallets(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); drawSupply(); initAirTabs(); initCalc(); calcRender(); renderBoard();
+  kpi(); wallets(); drawExplore(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); drawSupply(); initAirTabs(); initCalc(); calcRender(); renderBoard();
   fitCarousels(); equalizeCardHeights();
 }
 
