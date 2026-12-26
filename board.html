@@ -560,19 +560,20 @@ function legendMarquee(id, html){
   el.innerHTML = `<div class="mq lg-mq"><div class="mq-t">${html}</div><div class="mq-t" aria-hidden="true">${html}</div></div>`;
   el.querySelectorAll('[data-tg]').forEach(x=> x.onclick = e=>{ e.stopPropagation(); const n = x.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); });
 }
-// spring number ticker (magicui style): damping 60 / stiffness 100, counts from the last shown value
+// quick spring number ticker — counts from the last shown value, settles in ~0.25 s
 const _tickPrev = {};
 function tickEl(el, val, dec, key){
   if(!el) return;
   const prev = (key && key in _tickPrev) ? _tickPrev[key] : 0;
   if(key) _tickPrev[key] = val;
   if(Math.abs(val-prev)<1e-9){ el.textContent = fmt(val,dec); return; }
-  const K=100, C=60; let x=prev, v=0, last=performance.now();
+  const K=420, C=40; let x=prev, v=0, last=performance.now();   // critically damped, omega ~20/s
   const span=Math.abs(val-prev);
   function step(t){
-    const dt=Math.min(0.04, Math.max(0.001,(t-last)/1000)); last=t;
-    v += (-K*(x-val) - C*v)*dt; x += v*dt;
-    if(Math.abs(val-x) < Math.max(1e-7, span*1e-4) && Math.abs(v) < 1e-4){ el.textContent = fmt(val,dec); return; }
+    let dt=Math.min(0.2, Math.max(0.001,(t-last)/1000)); last=t;
+    const n=Math.max(1, Math.ceil(dt/0.002)), h=dt/n;           // substeps: fast spring mode is stiff
+    for(let i=0;i<n;i++){ v += (-K*(x-val) - C*v)*h; x += v*h; }
+    if(Math.abs(val-x) < Math.max(1e-7, span*1e-4) && Math.abs(v) < 1e-3){ el.textContent = fmt(val,dec); return; }
     el.textContent = fmt(x, dec);
     requestAnimationFrame(step);
   }
