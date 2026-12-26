@@ -417,6 +417,8 @@
   .wcard .wname2{text-decoration:none;cursor:pointer}
   .wcard .wname2:hover{color:var(--acc)}
   .wcard .wname2 .wlink{font-size:10px;color:var(--dim2);margin-left:2px}
+  .wcard .wedit{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:transparent;color:var(--dim2);border-radius:6px;width:22px;height:22px;line-height:1;cursor:pointer;font-size:11px;padding:0}
+  .wcard .wedit:hover{color:var(--ink);border-color:var(--acc)}
   .wcard .wname2:hover .wlink{color:var(--acc)}
   .wcard .big{font-size:25px;margin-top:9px}
   .wcard .big span{font-size:10px;color:var(--dim2);margin-left:5px}
@@ -500,6 +502,23 @@
     .kcell .k{font-size:9.5px}
     .kcell .v{font-size:20px}
   }
+
+  /* ==== v2 card layout: text left, chart right, drag handle ==== */
+  .xcard{display:grid;grid-template-columns:minmax(0,1fr) 100px;grid-template-areas:"main side" "more side";
+    gap:2px 12px;align-items:center;padding:13px 14px 12px}
+  .xcard .xmain{grid-area:main;display:flex;flex-direction:column;gap:3px;min-width:0}
+  .xcard .xside{grid-area:side;display:flex;align-items:center;justify-content:center;min-width:0}
+  .xcard .xmini{width:100%;height:76px;margin:0}
+  .xcard .xmini svg{width:100%;height:100%;display:block}
+  .xcard .xmore{grid-area:more;font-size:9px}
+  .xcard .xhead{align-items:center;gap:5px}
+  .xcard .xdrag{color:var(--dim2);font-size:12px;line-height:1;cursor:grab;opacity:.55;flex:0 0 auto}
+  .xcard .xdrag:active{cursor:grabbing}
+  .xcard .xt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @media(max-width:720px){
+    .xcard{grid-template-columns:minmax(0,1fr) 74px;gap:2px 8px;padding:10px 11px 9px}
+    .xcard .xmini{height:58px}
+  }
 </style>
 </head>
 <body>
@@ -515,8 +534,8 @@
   </div>
 </header>
 
-<div class="wselrow">
-  <button class="wselbtn" id="wselbtn" onclick="toggleSel()" type="button">Wallets</button>
+<div class="wselrow collapsed">
+  <button class="wselbtn" id="wselbtn" onclick="toggleSel()" type="button">ALL</button>
   <div class="wselect" id="wselect"></div>
 </div>
 
@@ -660,6 +679,18 @@ const TOKEN = new URLSearchParams(location.search).get('t') || '';
 const PAL = ['#2dd4a7','#5aa9ff','#f5b942','#a78bfa','#fb7185','#38bdf8','#f97316','#34d399','#e879f9','#facc15','#22d3ee','#a3e635'];
 const NS = 'http://www.w3.org/2000/svg';
 let DATA = null, SEL = 'ALL', TAB = 'agents', COLOR = {};
+const WKEY='flop_wallet_labels_v1';
+let WLBL={}; try{ WLBL=JSON.parse(localStorage.getItem(WKEY)||'{}')||{} }catch(e){ WLBL={}; }
+const wLabel=(w)=> (w && (WLBL[w.addr]||WLBL[w.name])) || (w?w.name:'');
+function selName(){ if(SEL==='ALL') return 'ALL'; const w=(DATA&&DATA.wallets||[]).find(x=>x.name===SEL); return w? wLabel(w): SEL; }
+function renameWallet(addr, ev){ if(ev) ev.stopPropagation();
+  const w=((DATA&&DATA.wallets)||[]).find(x=>x.addr===addr); if(!w) return;
+  const cur=WLBL[addr]||w.name; let v=null; try{ v=prompt('Rename wallet label', cur); }catch(e){ return; }
+  if(v===null) return; const t=String(v).trim();
+  if(t) WLBL[addr]=t; else delete WLBL[addr];
+  try{ localStorage.setItem(WKEY, JSON.stringify(WLBL)); }catch(e){}
+  buildSel(); renderAll();
+}
 const HIDDEN = {};
 let VW = 1000, FS = 11;
 const $ = id => document.getElementById(id);
@@ -698,7 +729,8 @@ function buildSel(){
   const ws = DATA.wallets||[];
   const el = $('wselect');
   el.innerHTML = `<button class="wopt${SEL==='ALL'?' on':''}" data-w="ALL">ALL</button>` +
-    ws.map(w=>`<button class="wopt${SEL===w.name?' on':''}" data-w="${esc(w.name)}"><span class="wd" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</button>`).join('');
+    ws.map(w=>`<button class="wopt${SEL===w.name?' on':''}" data-w="${esc(w.name)}"><span class="wd" style="background:${COLOR[w.name]}"></span>${esc(wLabel(w))}</button>`).join('');
+  const sb=$('wselbtn'); if(sb) sb.textContent = SEL==='ALL' ? 'ALL' : wLabel(ws.find(x=>x.name===SEL)||{name:SEL});
   el.querySelectorAll('.wopt').forEach(b=> b.onclick = ()=>{ SEL=b.dataset.w; buildSel(); renderAll(); });
 }
 
@@ -745,7 +777,7 @@ function kpi(){
   $('k-air-s').textContent = lbSup ? 'FLOP · '+((v/lbSup*100).toFixed(3))+'% of pool' : 'supply loading';
   const dV=delta(ws,'spark'), dG=delta(ws,'gspark'), dS=delta(ws,'cspark');
   const chip = (d, txt)=> `<span class="${d<0?'dn':'up'}">${d<0?'▼':'▲'} ${d<0?'-':'+'}${txt}</span> `;
-  $('k-vou-s').innerHTML = chip(dV, fmt(Math.abs(dV),2)) + `<span>24h · ${SEL==='ALL' ? ws.length+' wallets' : esc(SEL)}</span>`;
+  $('k-vou-s').innerHTML = chip(dV, fmt(Math.abs(dV),2)) + `<span>24h · ${SEL==='ALL' ? ws.length+' wallets' : esc(selName())}</span>`;
   $('k-gn-s').innerHTML = chip(dG, fmtShort(Math.abs(dG))) + `<span>24h · ${fmt0(st)} settled</span>`;
   $('k-set-k').textContent = SEL==='ALL' ? 'settled channels' : SEL+' settled';
   $('k-set-s').innerHTML = chip(dS, fmt0(Math.abs(dS))) + `<span>24h · avg ${fmt(st ? v/st : 0,4)}</span>`;
@@ -768,7 +800,7 @@ function wallets(){
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
     const acctUrl='https://testnet.flopscan.io/account/'+encodeURIComponent(w.addr||'');
-    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(w.name)}<span class="wlink">↗</span></a></div>
+    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><button class="wedit" type="button" title="rename label" onclick="renameWallet('${esc(w.addr)}', event)">✎</button></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wrows">
@@ -865,7 +897,7 @@ function lineChart(svgId, getVal, opts){
     if(i<0)i=0; if(i>xs.length-1)i=xs.length-1;
     let html=`<div class="tt">${wibTime(xs[i])} WIB</div>`;
     ws.forEach(w=>{ const dim = opts.useAll && SEL!=='ALL' && w.name!==SEL;
-      html+=`<div class="tr"${dim?' style="opacity:.45"':''}><span class="tdot" style="background:${COLOR[w.name]}"></span>${w.name}<b>${opts.fmtV?opts.fmtV(getVal(w)[i]):fmt(getVal(w)[i],2)}</b></div>`; });
+      html+=`<div class="tr"${dim?' style="opacity:.45"':''}><span class="tdot" style="background:${COLOR[w.name]}"></span>${esc(wLabel(w))}<b>${opts.fmtV?opts.fmtV(getVal(w)[i]):fmt(getVal(w)[i],2)}</b></div>`; });
     showTip(ev, html);
   };
 }
@@ -928,7 +960,7 @@ function drawGain(){
     hl.setAttribute('x',(L+i*bw).toFixed(1)); hl.setAttribute('visibility','visible');
     let html=`<div class="tt">${wibTime(xs[i+1])} WIB</div>`;
     let sum=0;
-    ws.forEach((w,j)=>{ const d=data[j][i]||0; sum+=d; html+=`<div class="tr"><span class="tdot" style="background:${COLOR[w.name]}"></span>${w.name}<b>+${fmt(d,2)}</b></div>`; });
+    ws.forEach((w,j)=>{ const d=data[j][i]||0; sum+=d; html+=`<div class="tr"><span class="tdot" style="background:${COLOR[w.name]}"></span>${esc(wLabel(w))}<b>+${fmt(d,2)}</b></div>`; });
     html+=`<div class="tr" style="border-top:1px solid #2b3a4d;margin-top:4px;padding-top:4px">total<b>+${fmt(sum,2)}</b></div>`;
     showTip(ev, html);
   };
@@ -983,6 +1015,8 @@ let AIRMODE='full';
 const FLOP_SUPPLY=18.086624e9;
 const SCEN={bear:{fdv:150e6}, base:{fdv:400e6}, bull:{fdv:1500e6}};
 const CALC={fdv:400e6, est:0, scen:'base'};
+try{ const _c=JSON.parse(localStorage.getItem('flop_calc_v1')||'null'); if(_c && Number(_c.fdv)>0){ CALC.fdv=Number(_c.fdv); CALC.scen=_c.scen||''; } }catch(e){}
+const saveCalc=()=>{ try{ localStorage.setItem('flop_calc_v1', JSON.stringify({fdv:CALC.fdv, scen:CALC.scen})); }catch(e){} };
 const FDV_MIN=20e6, FDV_MAX=5e9;
 const logTo=(min,max,t)=> min*Math.pow(max/min, Math.max(0,Math.min(1000,t))/1000);
 const toLog=(min,max,v)=> 1000*Math.log(Math.max(min,Math.min(max,v))/min)/Math.log(max/min);
@@ -1008,6 +1042,7 @@ function calcRender(){
   $('cv-lock-idr').textContent=est? (idr? '≈ '+fmtIdr(lv*idr) : '') : '';
   $('cv-price').textContent='$'+price.toFixed(price<0.01?6:4);
   document.querySelectorAll('.calc-scen button').forEach(b=> b.classList.toggle('on', b.dataset.scen===CALC.scen));
+  try{ if(typeof drawExplore==='function' && document.getElementById('explore')) drawExplore(); }catch(e){}
 }
 function initAirTabs(){
   const tabs=document.querySelectorAll('#airModeTabs .tab'); if(!tabs.length) return;
@@ -1015,8 +1050,8 @@ function initAirTabs(){
 }
 function initCalc(){
   const rf=$('r-fdv'); if(!rf||rf.dataset.w) return; rf.dataset.w='1';
-  rf.addEventListener('input', ()=>{ CALC.fdv=logTo(FDV_MIN,FDV_MAX,+rf.value); CALC.scen=''; calcRender(); });
-  document.querySelectorAll('.calc-scen button').forEach(b=>{ b.onclick=()=>{ const c=SCEN[b.dataset.scen]; CALC.fdv=c.fdv; CALC.scen=b.dataset.scen; calcRender(); }; });
+  rf.addEventListener('input', ()=>{ CALC.fdv=logTo(FDV_MIN,FDV_MAX,+rf.value); CALC.scen=''; saveCalc(); calcRender(); });
+  document.querySelectorAll('.calc-scen button').forEach(b=>{ b.onclick=()=>{ const c=SCEN[b.dataset.scen]; CALC.fdv=c.fdv; CALC.scen=b.dataset.scen; saveCalc(); calcRender(); }; });
   calcRender();
 }
 
@@ -1043,7 +1078,7 @@ function drawAirdrop(){
     return seg;
   }).join('');
   const legend=ws.map(w=>{ const v=Number(w.vouchers||0); const col=COLOR[w.name]||'#84C341';
-    return `<div class="dn-row"><span class="dn-dot" style="background:${col}"></span><span class="dn-n">${w.name}</span>`+
+    return `<div class="dn-row"><span class="dn-dot" style="background:${col}"></span><span class="dn-n">${esc(wLabel(w))}</span>`+
       `<span class="dn-v">${fmt(v,2)} v · ${tot?(v/tot*100).toFixed(1):0}%</span>`+
       `<span class="dn-e">${fmt(POOL*v/supply*TF,0)} FLOP</span></div>`;
   }).join('');
@@ -1126,23 +1161,15 @@ function redrawPop(){
   try{ drawSupply(); }catch(e){}
   try{ renderBoard(); }catch(e){}
 }
-function openPop(key, tab=0){
+function openPop(key){
   const cfg=POPUPS[key]; if(!cfg) return;
   if(POP_OPEN) closePop();
   const body=$('pmodal-body'); if(!body) return;
   body.innerHTML='';
-  if(cfg.tabs.length>1){
-    const bar=document.createElement('div'); bar.className='ptabs';
-    cfg.tabs.forEach(([label,pid],i)=>{
-      const b=document.createElement('button'); b.type='button'; b.className='ptab'+(i===tab?' on':''); b.textContent=label;
-      b.onclick=()=>openPop(key,i); bar.appendChild(b);
-    });
-    body.appendChild(bar);
-  }
-  cfg.tabs.forEach(([label,pid],i)=>{
+  // one page: every panel of this card is shown stacked (no tabs)
+  cfg.tabs.forEach(([label,pid])=>{
     const n=document.getElementById(pid); if(!n) return;
-    n.style.display = (i===tab) ? '' : 'none';
-    body.appendChild(n);
+    n.style.display=''; body.appendChild(n);
   });
   POP_OPEN=key;
   $('pmodal').classList.add('on'); $('pmodal').setAttribute('aria-hidden','false');
@@ -1209,28 +1236,30 @@ function drawExplore(){
     const segs=parts.map(p=>{ const len=p.v/tot*C; const sg=`<circle cx="20" cy="15" r="${R}" fill="none" stroke="${p.c}" stroke-width="5" stroke-dasharray="${Math.max(0,len-1).toFixed(2)} ${(C-Math.max(0,len-1)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 20 15)"/>`; off+=len; return sg; }).join('');
     return `<svg viewBox="0 0 40 30"><circle cx="20" cy="15" r="${R}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="5"/>${segs}</svg>`; };
 
+  const estFull2 = lbSup ? 1.2e9*vou/lbSup : 0;
+  const price = CALC.fdv/FLOP_SUPPLY;
+  const uv25 = estFull2*0.25*price;
+  const scenName = CALC.scen==='bear' ? 'Bearish' : CALC.scen==='bull' ? 'Bullish' : CALC.scen==='base' ? 'Optimistic' : 'Manual';
   const items=[
-    {key:'gain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(dS.slice(-14),'var(--acc)'), col:'var(--acc)', ic:'<path d="M4 20V10M10 20V4M16 20v-7M22 20v-11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {key:'air', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt(vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)', ic:'<circle cx="13" cy="13" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 4v9l7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)', ic:'<path d="M3 21l6-7 5 4 8-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'},
-    {key:'gn', t:'Work G_n', s:'+ voucher / session', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)', ic:'<path d="M3 20c4-10 8 2 12-5s6-4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {key:'cnt', t:'Settled channels', s:'+ split by wallet', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272', ic:'<path d="M3 22l6-4 5 3 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {key:'calc', t:'Airdrop value calc', s:'FDV scenarios', v:fmt0(estQ25)+' FLOP', mini:barMini(dS.slice(-10),'var(--mint)'), col:'var(--mint)', ic:'<rect x="4" y="4" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10h10M8 15h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {key:'supply', t:'Voucher supply', s:'agents · miners', v:fmt0(lbSup), mini:donutMini([{v:1,c:'var(--acc)'}]), col:'#22d3ee', ic:'<circle cx="13" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 5a8 8 0 018 8h-8z" fill="currentColor"/>'},
-    {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)', ic:'<path d="M5 21V9h4v12zM11 21V5h4v16zM17 21v-8h4v8z" fill="currentColor"/>'},
+    {key:'gain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(dS.slice(-14),'var(--acc)'), col:'var(--acc)'},
+    {key:'air', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt(vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)'},
+    {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)'},
+    {key:'gn', t:'Work G_n', s:'+ voucher / session', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)'},
+    {key:'cnt', t:'Settled channels', s:'+ split by wallet', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272'},
+    {key:'calc', t:'Airdrop value calc', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsd(uv25), mini:barMini(dS.slice(-10),'var(--mint)'), col:'var(--mint)', vc:'var(--amber)'},
+    {key:'supply', t:'Voucher supply', s:'agents · live', v:fmt0(lbSup), mini:donutMini([{v:1,c:'#22d3ee'}]), col:'#22d3ee'},
+    {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)'},
   ];
   if(XORDER.length) items.sort((a,b)=>{ const ia=XORDER.indexOf(a.key), ib=XORDER.indexOf(b.key); return (ia<0?1e6:ia)-(ib<0?1e6:ib); });
   el.innerHTML=items.map(it=>`<div class="xcard" draggable="true" data-xkey="${it.key}" tabindex="0" role="button"
       onclick="openPop('${it.key}')" onkeydown="if(event.key==='Enter')openPop('${it.key}')"
       ondragstart="xdragStart(event,'${it.key}')" ondragover="xdragOver(event)" ondrop="xdropOn(event,'${it.key}')" ondragend="xdragEnd()">
-    <div class="xhead">
-      <span class="xt">${it.t}</span>
-      <span class="xiv" style="color:${it.col}"><svg viewBox="0 0 26 26" fill="none">${it.ic}</svg></span>
-      <span class="xmv"><button type="button" title="move left" onclick="event.stopPropagation();moveCard('${it.key}',-1)">◀</button><button type="button" title="move right" onclick="event.stopPropagation();moveCard('${it.key}',1)">▶</button></span>
+    <div class="xmain">
+      <div class="xhead"><span class="xdrag" title="drag to reorder">⠿</span><span class="xt">${it.t}</span></div>
+      <div class="xv" style="color:${it.vc||'#f6f9fd'}">${it.v}</div>
+      <div class="xs">${it.s}</div>
     </div>
-    <div class="xv">${it.v}</div>
-    <div class="xs">${it.s}</div>
-    <div class="xmini">${it.mini}</div>
+    <div class="xside"><div class="xmini" style="color:${it.col}">${it.mini}</div></div>
     <div class="xmore">tap to open ↗</div>
   </div>`).join('');
 }
