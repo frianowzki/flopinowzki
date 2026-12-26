@@ -801,7 +801,7 @@ def _log_settles():
             cid = str(d.get("channelId") or "")
             if gn <= 0 or not cid:
                 continue
-            esc = _flop(d.get("escrowFlop") or 0)
+            esc = float(d.get("escrowFlop") or 0)
             out.append({
                 "channelId": cid, "escrowFlop": esc,
                 "model": d.get("model") or "?", "modelHash": "",
@@ -992,7 +992,7 @@ def settled_payload():
             pass
     _supplement_logs(payload)
     try:
-        tmp = settled_cache_path() + ".tmp"
+        tmp = settled_cache_path() + ".%d.%d.tmp" % (os.getpid(), threading.get_ident())
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp, settled_cache_path())
@@ -1398,7 +1398,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE_ALL.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
             return
         if path == "/api/box":
-            if VIEW_TOKEN:
+            if GATE_STATUS or VIEW_TOKEN:
                 got = self.headers.get("X-Farm-Token", "")
                 q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
                 for pair in q0.split("&"):
@@ -1413,7 +1413,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/view":
             # read-only, but it exposes balances and ?action=expired runs a reclaim of up to 170 s:
             # gate it on the shared view token when one is configured
-            if VIEW_TOKEN:
+            if GATE_STATUS or VIEW_TOKEN:
                 got = self.headers.get("X-Farm-Token", "")
                 q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
                 for pair in q0.split("&"):
@@ -1432,7 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"box": box_label(), "action": action, "text": view(action)})
             return
         if path == "/api/settled":
-            if VIEW_TOKEN:
+            if GATE_STATUS or VIEW_TOKEN:
                 got = self.headers.get("X-Farm-Token", "")
                 q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
                 for pair in q0.split("&"):
@@ -1459,7 +1459,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/wake":
             try:
-                boot = json.dumps(status_snapshot())
+                if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                    boot = "null"
+                else:
+                    boot = json.dumps(status_snapshot()).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
             except Exception:
                 boot = "null"
             page = PAGE.replace("__BOT_URL__", BOT_URL).replace("__BOOT__", boot)

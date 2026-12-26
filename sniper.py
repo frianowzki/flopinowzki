@@ -150,7 +150,10 @@ def fire(h, o, dur, ep, esc='1.1'):
            '--escrow', str(esc),
            '--prompt-file', pf]
     log('fire %s dur=%d t=%d%s' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else ''))
-    return subprocess.Popen(cmd, env=env, stdout=open(lg, 'w'), stderr=subprocess.STDOUT, start_new_session=True), lg
+    fh = open(lg, 'w')
+    p = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+    fh.close()   # child keeps its duplicated fd
+    return p, lg
 
 def main():
     log('sniper v2 start')
@@ -181,10 +184,6 @@ def main():
                         BL[mm] = time.time() + 1800
                         log('blacklist %s 30m (session/info failed)' % mm[:8])
                     log('session ended rc=%s' % pp.returncode)
-                    if time.time() - last_fire < 90:
-                        GAP = 10.0
-                    else:
-                        GAP = 10.0
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
             if len(procs) >= MAXC or (procs and time.time() - last_fire < GAP):

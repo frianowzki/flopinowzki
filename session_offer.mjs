@@ -16,6 +16,7 @@ import { u8aToHex, hexToU8a } from '@polkadot/util'
 import { connectFlopApi, getFlopNetworkProfile, computeChannel } from '@flop-labs/sdk'
 import { createDirectSessionRuntime } from './node_modules/@flop-labs/sdk/dist/compute-channel/direct-session-chain.js'
 import { requestSessionInfoProof } from './node_modules/@flop-labs/sdk/dist/compute-channel/peer-info.js'
+import { offerFromRow } from './node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js'
 
 const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, signOfferAcceptance } = computeChannel
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -90,6 +91,7 @@ async function main() {
   let session = null
   let channelId = null
   let salvageSettle = null
+  let openLockDir = null
   try {
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
     let prompt = readFileSync(flag('prompt-file'), 'utf8')
@@ -151,12 +153,12 @@ async function main() {
           try {
             const mh = u8aToHex(identity.modelHash)
             const seen = new Set((base || []).map((c) => c && c.offer && String(c.offer.nonce)))
-            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com']) {
+            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app']) {
               try {
                 const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
                 if (!r.ok) continue
                 const d = await r.json()
-                for (const x of (d.data || [])) if (x && x.offer && !seen.has(String(x.offer.nonce))) { base.push(x); seen.add(String(x.offer.nonce)) }
+                for (const x of (d.data || [])) if (x && x.offer && !seen.has(String(x.offer.nonce))) { try { base.push(offerFromRow(x)); seen.add(String(x.offer.nonce)) } catch {} }
               } catch {}
             }
             // ask the miner itself for a fresh signed offer (direct quote; indexers may lag/be stale)
@@ -164,14 +166,14 @@ async function main() {
               const dr = await fetch(`${endpoint}/session/offer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) })
               if (dr.ok) {
                 const dj = await dr.json()
-                if (dj && dj.offer && dj.minerSignature && !seen.has(String(dj.offer.nonce))) { base.push(dj); seen.add(String(dj.offer.nonce)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) }
+                if (dj && dj.offer && dj.minerSignature && !seen.has(String(dj.offer.nonce))) { try { base.push(offerFromRow(dj)); seen.add(String(dj.offer.nonce)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) } catch {} }
               }
             } catch {}
           } catch {}
           return base
         } catch (e) {
           const msg = String(e?.message || e)
-          if (i === 13 || !/503|502|504|fetch failed|timeout|TimeoutError/i.test(msg)) throw e
+          if (i === 13 || !/503|502|504|discovery HTTP|fetch failed|timeout|TimeoutError/i.test(msg)) throw e
           log(`offers retry ${i + 2}/14: ${msg.slice(0, 90)}`)
           await new Promise((r) => setTimeout(r, Math.min(12000, 1500 + i * 1000) + Math.random() * 900))
         }
@@ -210,7 +212,8 @@ async function main() {
     const waitCap = flag('wait-capacity', '0') === '1'
     if (waitCap) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-      for (let i = 0; ; i++) {
+      let capOk = false
+      for (let i = 0; Date.now() - started < timeoutMs - 60000; i++) {
         const at = await api.at(await api.rpc.chain.getFinalizedHead())
         const block = (await api.rpc.chain.getHeader()).number.toNumber()
         const cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON().capGflopsPerSec)
@@ -220,11 +223,13 @@ async function main() {
         const sum = live.reduce((a, x) => a + Number(x.rateGnPerSec), 0)
         if (cap - sum >= rate) {
           log(`capacity free: block=${block} cap=${cap} sum=${sum} free=${cap - sum} rate=${rate} n=${live.length}`)
+          capOk = true
           break
         }
         if (i % 10 === 0) log(`waiting capacity: block=${block} free=${cap - sum} rate=${rate} n=${live.length}`)
         await sleep(2500)
       }
+      if (!capOk) throw new Error('wait-capacity timed out before an open')
       const repicked = await pickOffer()
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
@@ -266,12 +271,12 @@ async function main() {
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
-    const openLockDir = `/tmp/flop-openlock-${account.address}`
+    openLockDir = `/tmp/flop-openlock-${account.address}`
     let openLockHeld = false
     for (let li = 0; li < 240 && !openLockHeld; li++) {
       try { mkdirSync(openLockDir); openLockHeld = true; break } catch (e) {
         // stale lock (owner killed / crashed): take it over after 180s
-        try { if (Date.now() - statSync(openLockDir).mtimeMs > 180000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}
+        try { if (Date.now() - statSync(openLockDir).mtimeMs > 900000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}
         await new Promise((r) => setTimeout(r, 1000))
       }
     }
@@ -353,7 +358,8 @@ async function main() {
     let opened
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
-      const _pt = await poolTipFor()
+      let _pt = null
+      { const _keep = process.env.FLOP_TIP_OPEN; delete process.env.FLOP_TIP_OPEN; try { _pt = await poolTipFor() } finally { if (_keep !== undefined) process.env.FLOP_TIP_OPEN = _keep } }
       if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString()
       let _baseNonce = 0
       try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
@@ -400,6 +406,7 @@ async function main() {
           let _included = false
           for (let w = 0; w < 50; w++) {
             await new Promise((rr) => setTimeout(rr, 5000))
+            try { writeFileSync(join(openLockDir, 'alive'), String(Date.now())) } catch {}
             let nnow = _baseNonce
             try { nnow = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
             if (nnow > _baseNonce) { _included = true; log(`open tx landed at nonce ${_baseNonce} but no ChannelOpened (failed on-chain, fee paid)`); break }
@@ -464,7 +471,7 @@ async function main() {
           const capT = Math.max(1, Math.min(1024, offerMaxT > 0 ? Math.min(maxByDur, offerMaxT) : maxByDur))
           // prefer a full prompt: use only as many turns as the budget needs (faster cycle, bigger gN/turn)
           const fitT = Math.floor(budgetGn / (gnFull * CAL))
-          const MAXT = Math.max(4, Math.min(capT, fitT > 0 ? fitT : capT))
+          const MAXT = Math.max(1, Math.min(capT, fitT > 0 ? fitT : capT))
           if (budgetGn >= MAXT * gnFull * CAL) {
             if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
           } else {
@@ -477,7 +484,7 @@ async function main() {
             const newLen = Math.max(2000, lo)
             prompt = prompt.slice(0, newLen)
             log(`prompt trimmed ${oldLen} -> ${newLen} chars gN/turn~${gnOfChars(newLen)} for ${MAXT} turns; snap=${snap} budgetGn=${budgetGn}`)
-            turns = MAXT
+            turns = (MAXT * gnOfChars(newLen) * CAL > budgetGn) ? Math.max(1, Math.floor(budgetGn / (gnOfChars(newLen) * CAL))) : MAXT
           }
         }
       }
@@ -551,6 +558,7 @@ async function main() {
         if (needBlocks > 0 && elapsed >= needBlocks + 5) { scanFrom = block; log(`allowance ok block=${block} elapsed=${elapsed} need=${needBlocks} gn=${gnValue}`); break }
         await rt.pause()
       }
+      let closeTries = 0
       for (;;) {
         try {
           return await session.closeCooperative(async (claim) => {
@@ -565,6 +573,7 @@ async function main() {
             if (/WebSocket|not connected|disconnected|Failed WS/i.test(m)) {
               try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
             }
+            if (++closeTries >= 12) throw e
             await sleepMs(5000); continue
           }
           throw e
@@ -617,7 +626,7 @@ async function main() {
           // fill whatever is left of the window (was: stop as soon as the PLANNED turns would not fit).
           const perTurn = avgBlk + (snapRate > 0 ? avgGn / snapRate : 0)
           const affordable = Math.floor((left - 40) / perTurn)
-          if (i === 0) log(`adaptive calc: left=${left} avgBlk=${avgBlk.toFixed(1)} perTurn=${perTurn.toFixed(1)} affordable=${affordable} turns=${turns}`)
+          if (i + 1 === 40) log(`adaptive calc: left=${left} avgBlk=${avgBlk.toFixed(1)} perTurn=${perTurn.toFixed(1)} affordable=${affordable} turns=${turns}`)
           if (Date.now() - started > timeoutMs - 90000) {
             log(`adaptive stop at turn ${i + 1}/${turns}: timeout guard elapsed=${Math.round((Date.now() - started) / 1000)}s`)
             turns = i + 1
@@ -687,6 +696,7 @@ async function main() {
     // the WS provider can hang on close after a dropped peer: never let a finished session
     // linger and hold the shooter's concurrency slot
     try { await Promise.race([api.disconnect(), new Promise((r) => setTimeout(r, 3000))]) } catch {}
+    if (openLockDir) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
   }
   process.exit(process.exitCode || 0)
 }

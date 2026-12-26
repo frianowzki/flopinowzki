@@ -336,7 +336,7 @@ def journal():
     gn += sum(int(r.get("gn") or 0) for r in late)
     paid += sum(float(r.get("paidFlop") or 0) for r in late)
     return {"attempts": len(rows), "settled": len(ok) + len(late), "late": len(late),
-            "failed": len(rows) - len(ok),
+            "failed": max(0, len(rows) - len(ok) - len(late)),
             "gn": gn, "paidFlop": round(paid, 6), "spentFlop": round(spent, 4),
             "feeFlop": round(fees_paid, 4),
             "last": rows[-12:][::-1]}
@@ -705,7 +705,7 @@ function stats(s){
     const v = voucherFor(s, c.id);
     return `<div class="row"><span class="mono">${esc(c.id.slice(0,12))}… <span class="dim">${esc(c.status)}/${esc(c.payment)}</span></span>
       <span class="mono">${fmt(c.escrowFlop)} FLOP ${c.gn? '· '+fmt(c.gn,0)+' G_n':''}${v && v.voucher!=null? ' · <span class="ok">v '+fmt(v.voucher)+'</span>':''}
-      ${can? `<button class="tiny good" onclick="fin(${JSON.stringify(c.id)})">reclaim</button>`
+      ${can? `<button class="tiny good" onclick="fin('${esc(c.id)}')">reclaim</button>`
             : (c.status==='open'? '<span class="tag warn">locked · refund at timeout</span>' : '')}</span></div>`;
   }).join('') : '<div class="row"><span class="dim">no channels found</span></div>';
 
@@ -744,7 +744,7 @@ function recent(s){
     const canReclaim = !x.ok && cid;
     return `<div class="row"><span>${new Date(x.at*1000).toISOString().slice(11,16)} · ${esc(x.engine||'cli')} ·
       ${esc((x.model||'').slice(0,18))} <span class="dim">${fmt(x.escrow)}F/${x.max_tokens}t</span></span>
-      <span class="mono ${x.ok?'ok':'bad'}">${esc(tag)}${canReclaim?` <button class="tiny" onclick="fin(${JSON.stringify(cid)})">reclaim</button>`:''}</span></div>`;
+      <span class="mono ${x.ok?'ok':'bad'}">${esc(tag)}${canReclaim?` <button class="tiny" onclick="fin('${esc(cid)}')">reclaim</button>`:''}</span></div>`;
   }).join('') : '<div class="row"><span class="dim">nothing yet</span></div>';
 }
 
@@ -856,7 +856,7 @@ def pool_state():
                      "body": (last.get("body") or "")[:90]}}
         except Exception as exc:
             return {"up": False, "error": str(exc)[:80]}
-    return cached("pool", 120, go)
+    return cached("poolhealth", 120, go)
 
 
 def snapshot():
@@ -935,7 +935,7 @@ def settles_map():
 def slim_miners():
     pool = capacity_map(offer_counts(miner_pool()))
     sm = settles_map()
-    return [{"miner": m["miner"], "name": m.get("name"), "model": m["slug"],
+    out = [{"miner": m["miner"], "name": m.get("name"), "model": m["slug"],
              "escrow": round(m["min_escrow"], 4), "offers": m.get("offers"),
              "free_slots": m.get("capacity_free_slots"), "latency_ms": m.get("latencyMs"),
              "endpoint": m["endpoint"], "max_turns": m.get("maxTurns"),
@@ -1250,12 +1250,12 @@ def _traffic_leaderboard(our):
                 row = next((r for r in out if r["addr"] == addr), None)
                 if row is None:
                     row = {"rank": 0, "addr": addr, "gn": int(v / 2e-8), "voucher": v, "sessions": 0,
-                           "share": (v / tot) * 100}
+                           "share": (int(v / 2e-8) / tot) * 100 if tot else 0}
                     out.append(row)
                 else:
                     row["voucher"] = v
                     row["gn"] = int(v / 2e-8)
-                    row["share"] = (v / tot) * 100
+                    row["share"] = (int(v / 2e-8) / tot) * 100 if tot else 0
                 row["ours"] = name
             out.sort(key=lambda r: -float(r.get("gn") or 0))
             for i, r in enumerate(out, 1):
@@ -1367,7 +1367,12 @@ def _board_leaderboard(our):
     lb["progress"] = int(lb.get("progress", 100))
     try:
         if True:
-            st = json.load(urllib.request.urlopen("http://127.0.0.1:3000/api/status", timeout=8))
+            _tk = ""
+            try:
+                _tk = json.load(open(BOXES_FILE))[0].get("token", "") or ""
+            except Exception:
+                pass
+            st = json.load(urllib.request.urlopen("http://127.0.0.1:3000/api/status" + ("?t=" + urllib.parse.quote(_tk) if _tk else ""), timeout=8))
             lv = float(st.get("vouchers") or 0)
             if lv > 0:
                 for r in lb.get("agents") or []:
