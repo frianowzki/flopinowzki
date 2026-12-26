@@ -86,6 +86,12 @@
   .wcard .weyebrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .wcard .weyebrow .wname{display:none}
 
+
+  /* legend marquee strip */
+  .legend{flex-wrap:nowrap;padding:2px 0 12px;gap:0}
+  .legend .lg-mq{width:100%;flex:1 1 100%;padding:0 15px}
+  .legend .lg-mq .mq-t{gap:22px;animation-duration:28s}
+  .legend .lg-mq .li{flex:0 0 auto;white-space:nowrap}
   /* marquee wallet label + inline ticker number */
   .tn{font-style:normal}
   .mq{overflow:hidden;white-space:nowrap;max-width:100%;
@@ -547,6 +553,13 @@ function buildSel(){
 }
 
 const _anim = {};
+
+// legends: infinite marquee strip (two identical tracks, second hidden from AT)
+function legendMarquee(id, html){
+  const el = $(id); if(!el) return;
+  el.innerHTML = `<div class="mq lg-mq"><div class="mq-t">${html}</div><div class="mq-t" aria-hidden="true">${html}</div></div>`;
+  el.querySelectorAll('[data-tg]').forEach(x=> x.onclick = e=>{ e.stopPropagation(); const n = x.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); });
+}
 // spring number ticker (magicui style): damping 60 / stiffness 100, counts from the last shown value
 const _tickPrev = {};
 function tickEl(el, val, dec, key){
@@ -601,7 +614,7 @@ function wallets(){
     d.onclick = ()=>{ SEL = (SEL===w.name) ? 'ALL' : w.name; buildSel(); renderAll(); };
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
-    d.innerHTML = `<div class="weyebrow"><div class="mq addr" title="${w.addr}"><div class="mq-t"><span>${w.addr}</span><span aria-hidden="true">${w.addr}</span></div></div></div>
+    d.innerHTML = `<div class="weyebrow"><span class="addr">${short(w.addr)}</span></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wgrid">
@@ -706,18 +719,17 @@ function lineChart(svgId, getVal, opts){
 function drawHist(){
   lineChart('hist', w=>w.spark, {H:310, Hm:330, useAll:true, dec:1});
   const ws=DATA.wallets||[];
-  $('legend').innerHTML = (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join('');
-  $('legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); });
+  legendMarquee('legend', (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join(''));
 }
 function drawGnHist(){ lineChart('gnhist', w=>w.gspark, {H:230, Hm:250, fmtY:fmtShort, fmtV:v=>fmt0(v)});
-  $('gn-legend').innerHTML = selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join('');
+  legendMarquee('gn-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
   $('gn-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 function drawCnt(){ lineChart('cnt', w=>w.cspark, {H:230, Hm:250, dec:0});
   const ws=selWs();
   const tot=ws.reduce((a,w)=>a+Number((w.cspark||[]).slice(-1)[0]||0),0);
   const d24=delta(ws,'cspark');
   $('cnt-note').textContent = fmt0(tot)+' settled · 24h +'+fmt0(Math.max(d24,0));
-  $('cnt-legend').innerHTML = selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join('');
+  legendMarquee('cnt-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
   $('cnt-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 
 function drawGain(){
