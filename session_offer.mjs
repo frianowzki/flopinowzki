@@ -278,7 +278,7 @@ async function main() {
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
     openLockDir = `/tmp/flop-openlock-${account.address}`
     let openLockHeld = false
-    for (let li = 0; li < 240 && !openLockHeld; li++) {
+    for (let li = 0; li < 600 && !openLockHeld; li++) {
       try { mkdirSync(openLockDir); openLockHeld = true; break } catch (e) {
         // stale lock (owner killed / crashed): take it over after 180s
         try { if (Date.now() - statSync(openLockDir).mtimeMs > 900000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}

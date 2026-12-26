@@ -273,7 +273,7 @@ def status_snapshot():
     snap["vouchers_onchain"] = read_json(SEEN, {}).get("voucher")
     snap["vouchers"] = snap["vouchers_onchain"]
     try:
-        _sd = settled_fresh(120)
+        _sd = settled_fresh(20)
         _t = (_sd.get("totals") or {}) if isinstance(_sd, dict) and not _sd.get("error") else {}
         if _t:
             _chs = _sd.get("channels") or []
@@ -1445,7 +1445,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not got or not hmac.compare_digest(got, VIEW_TOKEN):
                     self._json(403, {"error": "forbidden"})
                     return
-            self._json(200, settled_fresh(30))
+            self._json(200, settled_fresh(12))
             return
         if path == "/api/status":
             if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):

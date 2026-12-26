@@ -103,6 +103,56 @@ const BOXES = (() => {
   return [{ name: 'main', url: 'http://127.0.0.1:3000' }]
 })()
 
+// last-known data per box so a sandbox in free-plan cooldown keeps its numbers in every view
+const CACHE_FILE = join(STATE, 'tg', 'boxcache.json')
+let CACHE = {}
+try { CACHE = JSON.parse(readFileSync(CACHE_FILE, 'utf8')) || {} } catch {}
+let _cacheTimer = null
+function saveCache () {
+  if (_cacheTimer) return
+  _cacheTimer = setTimeout(() => { _cacheTimer = null; try { writeFileSync(CACHE_FILE, JSON.stringify(CACHE)) } catch {} }, 1200)
+}
+function cachePut (k, j) { CACHE[k] = { at: Date.now(), j }; saveCache() }
+function staleNote (at) { return `⏸ cooldown · last known ${wibMs(at)}` }
+// live per-wallet numbers from the main dashboard (chain-derived) — used when a sandbox is in cooldown
+let _bw = { at: 0, m: null }
+async function boardWallets () {
+  if (_bw.m && Date.now() - _bw.at < 20000) return _bw.m
+  try {
+    const json = await boardApi()
+    const m = {}
+    for (const w of (json.wallets || [])) m[String(w.name)] = w
+    _bw = { at: Date.now(), m }
+    return m
+  } catch { return _bw.m || {} }
+}
+async function fromBoard (box, path) {
+  const w = (await boardWallets())[box.name]
+  if (!w) return null
+  if (path === '/api/status') {
+    return { vouchers: Number(w.vouchers || 0), gn: Number(w.gn || 0), settled: Number(w.settled || 0), balance: Number(w.balance || 0), active: Number(w.active || 0), __staleAt: Date.now(), __board: true }
+  }
+  if (path === '/api/settled') {
+    return { totals: { count: Number(w.settled || 0), gn: Number(w.gn || 0), voucher: Number(w.vouchers || 0), escrow: Number(w.act_escrow || 0) }, channels: [], expired: [], active: [], __staleAt: Date.now(), __board: true }
+  }
+  return null
+}
+async function boxFetch (box, path, ms = 20000, tries = 2) {
+  const base = String(box.url).replace(/\/$/, '')
+  const q = box.token ? `${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(box.token)}` : ''
+  const k = `${box.name}|${path}`
+  for (let a = 0; a < tries; a++) {
+    try {
+      const r = await fetch(`${base}${path}${q}`, { signal: AbortSignal.timeout(ms) })
+      const j = await r.json()
+      if (j && !j.error) { cachePut(k, j); return j }
+    } catch {}
+  }
+  const c = CACHE[k]
+  if (c) return { ...c.j, __staleAt: c.at }
+  return fromBoard(box, path)
+}
+
 const shortName = (name) => String(name).replace(/\(.*\)/, '').trim().slice(0, 12)
 const ALL_IDX = BOXES.length   // pseudo-box: every wallet summed into one card
 
@@ -181,6 +231,16 @@ async function leaderboard() {
       .map((r) => ({ addr: r.address, voucher: Number(r.workGn || 0) * 2e-8, share: (Number(r.workGn || 0) / tot) * 100 }))
     agents = conv(t30.agent && t30.agent.leaders)
     miners = conv(t30.miner && t30.miner.leaders)
+    if (lb && Array.isArray(lb.agents) && lb.agents.length) {
+      const have = new Set(agents.map((a) => a.addr))
+      for (const r of lb.agents) {
+        if (r && r.addr && !have.has(r.addr)) {
+          agents.push({ addr: r.addr, voucher: Number(r.voucher || 0), share: Number(r.share || 0), ours: r.ours })
+          have.add(r.addr)
+        }
+      }
+      agents.sort((a, b2) => Number(b2.voucher || 0) - Number(a.voucher || 0))
+    }
     supply = tSupply
     count = `${Number(((t30.agent || {}).count) || 0).toLocaleString('en-US')} agents · ${Number(((t30.miner || {}).count) || 0).toLocaleString('en-US')} miners`
     src = 'explorer traffic 30d'
@@ -208,7 +268,7 @@ async function leaderboard() {
       agents.sort((a, b2) => Number(b2.voucher || 0) - Number(a.voucher || 0))
       agents = agents.slice(0, 10)
     } catch {}
-    try { const _t = (()=>{try{return JSON.parse(readFileSync(join(STATE,'boxes.json'),'utf8'))[0].token||''}catch{return ''}})(); const _n0 = (()=>{try{return JSON.parse(readFileSync(join(STATE,'boxes.json'),'utf8'))[0].name||'main'}catch{return 'main'}})(); const st = await (await fetch('http://127.0.0.1:3000/api/status' + (_t ? '?t=' + encodeURIComponent(_t) : ''), { signal: AbortSignal.timeout(8000) })).json(); extra = `\n<i>${_n0} live: ${Number(st.vouchers || 0).toFixed(2)} vouchers (explorer traffic down, scan partial)</i>` } catch {}
+    try { const _r0 = JSON.parse(readFileSync(join(STATE, 'boxes.json'), 'utf8'))[0] || {}; const _u0 = String(_r0.url || 'http://127.0.0.1:3000').replace(/\/$/, ''); const st = await (await fetch(_u0 + '/api/status' + (_r0.token ? '?t=' + encodeURIComponent(_r0.token) : ''), { signal: AbortSignal.timeout(8000) })).json(); extra = `\n<i>${_r0.name || 'main'} live: ${Number(st.vouchers || 0).toFixed(2)} vouchers (explorer traffic down, scan partial)</i>` } catch {}
   } else {
     return leaderboardTraffic()
   }
@@ -216,7 +276,7 @@ async function leaderboard() {
   const sh = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`
   const head = ' # ' + 'wallet'.padEnd(12) + ' ' + 'vouchers'.padStart(8) + ' ' + 'share'.padStart(6)
   const block = (label, rows) => {
-    const list = [...(rows || [])].slice(0, 10)
+    const list = [...(rows || [])].slice(0, 25)
     if (!list.length) return ''
     const body = list.map((t, i) => {
       const you = t.ours || OUR_ADDR[t.addr] || ''
@@ -226,10 +286,9 @@ async function leaderboard() {
     }).join('\n')
     return `<b>${label}</b>\n<pre>${head}\n${body}</pre>`
   }
-  return `<b>🏆 Leaderboard</b> <i>· on-chain mint</i>\n` +
-    `supply <b>${f2(supply)}</b> vouchers · ${count}\n\n` +
-    block('Agents · top 10', agents) + '\n\n' +
-    block('Miners · top 10', miners) + '\n\n' +
+  return `<b>🏆 Leaderboard · agents</b> <i>· on-chain voucher</i>\n` +
+    `supply <b>${f2(supply)}</b> vouchers\n\n` +
+    block('Agents · top 25', agents) + '\n' +
     `<i>${src} · voucher = G_n × 2e-8</i>${extra}`
 }
 
@@ -242,7 +301,7 @@ async function leaderboardTraffic() {
   const totalGn = Number(j.workGn || 0)
   const supply = totalGn * 2e-8
   const sec = (label, rows) => {
-    const list = [...(rows || [])].sort((a, b) => Number(b.workGn) - Number(a.workGn)).slice(0, 10)
+    const list = [...(rows || [])].sort((a, b) => Number(b.workGn) - Number(a.workGn)).slice(0, 25)
     if (!list.length) return `<b>${label}</b>\n<i>no data</i>`
     return `<b>${label}</b>\n` + list.map((t, i) => {
       const gn = Number(t.workGn || 0)
@@ -253,21 +312,14 @@ async function leaderboardTraffic() {
   // our boxes' own G_n-model numbers from their settled channels
   const ourLines = []
   await Promise.all(BOXES.map(async (b) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const base = String(b.url).replace(/\/$/, '')
-        const q = b.token ? `?t=${encodeURIComponent(b.token)}` : ''
-        const s = await fetch(`${base}/api/status${q}`, { signal: AbortSignal.timeout(30000) }).then((r) => r.json())
-        ourLines.push(`   ${esc(String(b.name).match(/\(([^)]+)\)/)?.[1] || shortName(b.name))}: <b>${fmt(s?.vouchers)}</b> vouchers · ${fmt(s?.gn)} G_n`)
-        break
-      } catch {}
-    }
+    const s = await boxFetch(b, '/api/status', 30000, 2)
+    if (!s) return
+    ourLines.push(`   ${esc(String(b.name).match(/\(([^)]+)\)/)?.[1] || shortName(b.name))}: <b>${fmt(s.vouchers)}</b> vouchers · ${fmt(s.gn)} G_n${s.__staleAt ? ' ⏸' : ''}`)
   }))
   return `<b>🏆 Top voucher holders — on-chain mint</b>\n` +
     `💰 supply <b>${fmt(supply)}</b> vouchers (Σ G_n ${fmt(totalGn)} × 2e-8)\n` +
     `📦 block ${j.head?.number ?? '?'} · 🕒 ${wibMs(j.head?.timestamp ?? Date.now())}\n\n` +
-    sec('🧑‍💼 Agents — top 10 by work G_n', j.agent.leaders) + `\n\n` +
-    sec('⛏ Miners — top 10 by work G_n', (j.miner || {}).leaders) +
+    sec('🧑‍💼 Agents — top 25 by work G_n', j.agent.leaders) +
     (ourLines.length ? `\n\n<b>our wallets</b>\n${ourLines.join('\n')}` : '') +
     `\n\n<i>All voucher numbers = work G_n × 2e-8 (current G_n rule). Not the legacy on-chain balance (113.5M).</i>`
 }
@@ -284,14 +336,25 @@ async function remoteView(idx, action, page = 0) {
   const token = box.token ? `&t=${encodeURIComponent(box.token)}` : ''
   const act = ['settled', 'active', 'expired'].includes(action) ? `${action}:${page}` : action
   const url = `${base}/api/view?action=${encodeURIComponent(act)}${token}`
+  const ck = `${box.name}|view|${act}`
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(60000) })
       const j = await r.json()
-      if (j && typeof j.text === 'string' && j.text.trim()) return j.text
+      if (j && typeof j.text === 'string' && j.text.trim()) { cachePut(ck, j.text); return j.text }
     } catch {}
   }
-  return idx === 0 ? view(action) : `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
+  if (idx === 0) return view(action)
+  const c = CACHE[ck]
+  if (c) return `${c.j}\n\n<i>⏸ box in cooldown — last known ${wibMs(c.at)}</i>`
+  const bst = await fromBoard(box, '/api/status')
+  if (bst) {
+    return `<b>${esc(box.name)}</b> · ⏸ box in cooldown\n\n` +
+      `🎟 vouchers: <b>${_f2(bst.vouchers)}</b>\n💰 balance: ${_f2(bst.balance)} FLOP\n` +
+      `✅ settled: ${_n(bst.settled)} · G_n ${(_n(bst.gn) / 1e9).toFixed(2)}B\n` +
+      `<i>numbers are live from chain (dashboard) — the box is asleep, its logs are not reachable</i>`
+  }
+  return `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
 }
 
 const fx = (n) => Number(n || 0).toFixed(2)
@@ -344,6 +407,7 @@ async function dashboard() {
 💰 Balance   : <b>${ok(st.balance)}</b> FLOP
 🎟 Vouchers  : <b>${ok(st.vouchers)}</b> <i>(tariff)</i>${st.vouchers_onchain != null ? `\n💠 On-chain : <b>${ok(st.vouchers_onchain)}</b> <i>(legacy mint, pra-rule)</i>` : ''}
 ⚡ G_n       : <b>${st.gn != null ? Number(st.gn).toLocaleString('en-US') : '?'}</b> · ${st.settled ?? '?'} settled
+🤖 Model     : ${esc(st.model || '—')}
 📊 Today     : ${fx(st.spent)}/500 FLOP spent · ${st.grants ?? 0} grants (max 3/24h)
 ⏳ Orders    : ${pending} pending · ${cool} miners cooling
 🚰 Faucet    : ${esc(st.faucet_status ?? '?')} · ${esc(st.faucet_queue ?? '?')} waiting
@@ -354,27 +418,22 @@ async function dashboard() {
 // box had to resume first - which is worth showing rather than hiding.
 async function boxesView() {
   const rows = await Promise.all(BOXES.map(async (box) => {
-    const base = String(box.url).replace(/\/$/, '')
-    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
-    const started = Date.now()
     const name = shortName(box.name)
-    try {
-      const [st, box2] = await Promise.all([
-        fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()),
-        fetch(`${base}/api/box${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
-      ])
-      const ms = Date.now() - started
-      const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
-      const watch = box2?.services?.['flop-watch'] || '—'
-      const dot = ms < 3000 ? '🟢' : '🟡'
-      const how = ms < 3000 ? 'live' : `woke ${(ms / 1000).toFixed(1)}s`
-      return `${dot} <b>${esc(name)}</b> · ${how} · up ${esc(up)} · data ${esc(st?.age_s ?? '?')}s · watch ${esc(watch)}`
-    } catch {
-      return `🔴 <b>${esc(name)}</b> · asleep`
-    }
+    const started = Date.now()
+    const st = await boxFetch(box, '/api/status', 12000, 1)
+    const box2 = await boxFetch(box, '/api/box', 12000, 1)
+    const ms = Date.now() - started
+    if (!st) return `🔴 <b>${esc(name)}</b> · asleep`
+    if (st.__staleAt) return `🔴 <b>${esc(name)}</b> · ⏸ cooldown\n     last known ${wibMs(st.__staleAt)} · ${_f2(st.vouchers)} vouchers · ${Math.round(_n(st.gn) / 1e9 * 100) / 100}B G_n`
+    const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
+    const watch = box2?.services?.['flop-watch'] || '—'
+    const dot = ms < 3000 ? '🟢' : '🟡'
+    const how = ms < 3000 ? 'live' : `woke ${(ms / 1000).toFixed(1)}s`
+    return `${dot} <b>${esc(name)}</b> · ${how} · up ${esc(up)} · data ${esc(st?.age_s ?? '?')}s · watch ${esc(watch)}`
   }))
   const live = rows.filter((r) => !r.startsWith('🔴')).length
-  return `<b>🖥 Boxes</b> · ${live}/${BOXES.length} live\n\n${rows.join('\n')}`
+  const asleep = rows.filter((r) => r.startsWith('🔴')).length
+  return `<b>🖥 Boxes</b> · ${live}/${BOXES.length} live${asleep ? ` · ${asleep} cooldown/asleep` : ''}\n\n${rows.join('\n')}`
 }
 
 // Tokens = your vouchers / every voucher in existence x 1.2 billion. The denominator is the G_n
@@ -398,14 +457,9 @@ async function gnSupply() {
 
 async function calculator() {
   const parts = await Promise.all(BOXES.map(async (box) => {
-    const base = String(box.url).replace(/\/$/, '')
-    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
-    try {
-      const st = await fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(45000) }).then((r) => r.json())
-      return { name: shortName(box.name), vouchers: Number(st?.vouchers || 0) }
-    } catch {
-      return { name: shortName(box.name), vouchers: 0, down: true }
-    }
+    const st = await boxFetch(box, '/api/status', 45000, 2)
+    if (!st) return { name: shortName(box.name), vouchers: 0, down: true }
+    return { name: shortName(box.name), vouchers: Number(st.vouchers || 0), stale: !!st.__staleAt }
   }))
   const mine = parts.reduce((a, p2) => a + p2.vouchers, 0)
 
@@ -458,18 +512,10 @@ const _n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
 const _f2 = (x) => Number(x || 0).toFixed(2)
 
 async function boxJson(box, path) {
-  const base = String(box.url).replace(/\/$/, '')
-  const q = box.token ? `${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(box.token)}` : ''
   // the explorer pagination behind /api/settled can take ~30 s on a busy wallet: give it room
   // and one retry, otherwise the box drops out of the sum and the ALL-wallet totals bounce.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await fetch(`${base}${path}${q}`, { signal: AbortSignal.timeout(60000) })
-      const j = await r.json()
-      if (j && !j.error) return j
-    } catch {}
-  }
-  return null
+  // when the box is in cooldown the cached last-known payload is used instead (marked __staleAt)
+  return boxFetch(box, path, 60000, 2)
 }
 
 async function allBoxes() {
@@ -482,7 +528,8 @@ async function allBoxes() {
 
 async function allView(action, page = 0) {
   const parts = await allBoxes()
-  const online = parts.filter((p) => p.st)
+  const online = parts.filter((p) => p.st && !p.st.__staleAt)
+  const staleNames = parts.filter((p) => p.st && p.st.__staleAt).map((p) => p.name)
   const sumField = (k) => parts.reduce((a, p) => a + (p.st ? _n(p.st[k]) : 0), 0)
   const sds = parts.map((p) => (p.sd && !p.sd.error ? p.sd : { totals: {}, channels: [] }))
   const t = { count: 0, escrow: 0, gn: 0, voucher: 0 }
@@ -586,7 +633,7 @@ async function allView(action, page = 0) {
   const per = parts.map((p) => {
     const st = p.st || {}
     const sdm = p.sd && !p.sd.error ? p.sd.totals : null
-    const nm = String(p.name).slice(0, 8).padEnd(8)
+    const nm = String(p.name).slice(0, 7).padEnd(7) + (p.st && p.st.__staleAt ? '*' : ' ')
     const bl = (p.st ? _f2(st.balance) : '—').padStart(9)
     const vo = (p.st ? _n(st.vouchers).toFixed(2) : '—').padStart(8)
     const se = (sdm ? String(_n(sdm.count)) : '—').padStart(9)
@@ -607,7 +654,8 @@ async function allView(action, page = 0) {
     (estTok !== null ? `🧮 est. free tokens ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)}` : '') +
     `</pre>\n\n` +
     `<b>By wallet</b>\n<pre>${bwHead}\n${per.join('\n')}</pre>\n\n` +
-    `<i>voucher = min(escrow, G_n × 2e-8)</i>`
+    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') +
+    `\n<i>voucher = min(escrow, G_n × 2e-8)</i>`
 }
 
 async function view(action) {

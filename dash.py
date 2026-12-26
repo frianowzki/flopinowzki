@@ -132,7 +132,7 @@ def balance():
             return round(int(m.group(1)) / 1e18, 6) if m else None
         except Exception:
             return None
-    return cached("balance", 180, go)
+    return cached("balance", 60, go)
 
 
 def fees():
@@ -177,7 +177,7 @@ def fees():
                 "samples": samples,
                 "openFeeFlop": None if mult is None else round(base * mult, 4),
                 "settleFeeFlop": None if mult is None else round(base * mult * 0.6, 4)}
-    return cached("fees", 180, go)
+    return cached("fees", 60, go)
 
 
 def faucet():
@@ -197,7 +197,7 @@ def faucet():
                 "claimPath": (ch.get("agentClaims") or {}).get("path"),
                 "pools": {k: v for k, v in pools.items() if isinstance(v, dict)},
                 "asOf": lim.get("asOf")}
-    return cached("faucet", 180, go)
+    return cached("faucet", 60, go)
 
 
 def channels():
@@ -223,7 +223,7 @@ def channels():
                 "settled": len([c for c in out if c["status"] == "settled" and c["payment"] == "PAID"]),
                 "lockedFlop": round(sum(c["escrowFlop"] or 0 for c in locked), 6),
                 "expired": len([c for c in out if c["expired"]])}
-    return cached("channels", 300, go)
+    return cached("channels", 45, go)
 
 
 def vouchers():
@@ -266,7 +266,7 @@ def vouchers():
         return {"total": round(total, 6) if priced else None,
                 "rows": rows, "samples": len(rows), "priced": len(priced),
                 "note": None if priced else "pricePerGn is cleared once a channel settles"}
-    return cached("vouchers", 300, go)
+    return cached("vouchers", 45, go)
 
 
 def spenders():
@@ -294,7 +294,7 @@ def spenders():
                 continue
         out.sort(key=lambda r: r["at"] or 0, reverse=True)
         return {"rows": out[:40], "at": int(time.time())}
-    return cached("spenders", 180, go)
+    return cached("spenders", 60, go)
 
 
 # ---------------------------------------------------------------- local state
@@ -859,7 +859,7 @@ def pool_state():
                      "body": (last.get("body") or "")[:90]}}
         except Exception as exc:
             return {"up": False, "error": str(exc)[:80]}
-    return cached("poolhealth", 120, go)
+    return cached("poolhealth", 60, go)
 
 
 def snapshot():
@@ -876,7 +876,7 @@ def miner_pool():
             return miners_mod.candidates(999)
         except Exception:
             return []
-    return cached("pool", 120, go)
+    return cached("pool", 60, go)
 
 
 def offer_counts(pool, limit=80):
@@ -932,7 +932,7 @@ def settles_map():
             return miners_mod.recent_settles()
         except Exception:
             return {}
-    return cached("settles", 120, go)
+    return cached("settles", 45, go)
 
 
 def slim_miners():
