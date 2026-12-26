@@ -64,7 +64,7 @@
 
   .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;align-items:stretch}
   .kslide{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;min-width:0;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,.26)}
-  .kslide.s2{grid-template-columns:repeat(3,1fr)}
+  .kslide.s2{grid-template-columns:repeat(4,1fr)}
   .kcell{padding:15px 15px 14px;min-width:0;position:relative;background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0) 55%),var(--panel);text-align:center}
   .kcell .k{font-family:var(--f-label);font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim2);
     display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600}
@@ -152,7 +152,7 @@
   #airdrop .dn-svg circle.seg:hover{stroke-width:26;opacity:.92}
   #airdrop .dn-ctr{font-family:var(--f-display);font-weight:700;fill:#f6f9fd}
   #airdrop .dn-sub{font-family:var(--f-label);font-size:8.5px;letter-spacing:.12em;text-transform:uppercase;fill:var(--dim2);font-weight:600}
-  #airdrop .dn-ct{font-family:var(--f-num);font-weight:600;fill:var(--acc)}
+  #airdrop .dn-ct{font-family:var(--f-num);font-weight:600;fill:#22d3ee}
   #airdrop .dn-lg{display:flex;flex-direction:column;gap:6px;min-width:0}
   #airdrop .dn-row{display:grid;grid-template-columns:9px minmax(48px,1fr) auto auto;gap:9px;align-items:center;font-size:11px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.04)}
   #airdrop .dn-row:hover{background:rgba(132,195,65,.07)}
@@ -414,6 +414,10 @@
   .wcard .weyebrow .addr{font-size:9.5px;color:var(--dim2)}
   .wcard .wname2{font-family:var(--f-display);font-size:13px;font-weight:600;color:var(--ink);letter-spacing:-.01em;display:flex;align-items:center;gap:7px;min-width:0}
   .wcard .wname2 .wd2{width:7px;height:7px;border-radius:2px;background:var(--c,var(--acc));flex:0 0 auto}
+  .wcard .wname2{text-decoration:none;cursor:pointer}
+  .wcard .wname2:hover{color:var(--acc)}
+  .wcard .wname2 .wlink{font-size:10px;color:var(--dim2);margin-left:2px}
+  .wcard .wname2:hover .wlink{color:var(--acc)}
   .wcard .big{font-size:25px;margin-top:9px}
   .wcard .big span{font-size:10px;color:var(--dim2);margin-left:5px}
   .wcard .wtrend{margin-top:7px;font-size:6.5pt}
@@ -430,7 +434,7 @@
 
   /* ==== explore cards ==== */
   .explore{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
-  .xcard{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 14px 12px;border-radius:16px;
+  .xcard{user-select:none;position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 14px 12px;border-radius:16px;
     border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 55%),var(--panel);
     box-shadow:0 10px 26px rgba(0,0,0,.26);cursor:pointer;text-align:left;overflow:hidden;
     transition:transform .18s,border-color .18s,box-shadow .18s;font:inherit;color:inherit}
@@ -453,12 +457,22 @@
   .pmodal-bg{position:absolute;inset:0;background:rgba(3,6,5,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
   .pmodal-dlg{position:relative;margin:4vh auto;max-width:900px;width:calc(100% - 28px);max-height:90vh;overflow:auto;
     border-radius:18px;background:var(--panel);border:1px solid var(--line2);box-shadow:0 30px 80px rgba(0,0,0,.6);
-    animation:popin .18s ease both}
+    padding-top:46px;animation:popin .18s ease both}
   @keyframes popin{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
   .pmodal-x{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:9px;border:1px solid var(--line2);
     background:var(--panel2);color:var(--dim);cursor:pointer;font-size:13px;line-height:1}
   .pmodal-x:hover{color:var(--ink);border-color:var(--dim2)}
   #pmodal-body .panel{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}
+  .ptabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 10px}
+  .ptab{border:1px solid var(--line);background:var(--bg2);color:var(--dim);padding:7px 12px;border-radius:9px;
+    font-family:var(--f-label);font-size:10px;font-weight:600;letter-spacing:.04em;cursor:pointer;text-transform:none}
+  .ptab:hover{color:var(--ink);border-color:var(--line2)}
+  .ptab.on{background:rgba(132,195,65,.14);border-color:rgba(132,195,65,.5);color:var(--acc)}
+  .xcard .xmv{display:inline-flex;gap:3px;margin-left:6px}
+  .xcard .xmv button{width:20px;height:20px;border-radius:6px;border:1px solid var(--line);background:var(--bg2);
+    color:var(--dim2);font-size:9px;line-height:1;cursor:pointer;padding:0}
+  .xcard .xmv button:hover{color:var(--ink);border-color:var(--acc)}
+  .xcard.dragging{opacity:.4}
   #pmodal-body .panel:hover{transform:none;box-shadow:none;border-color:transparent}
 
   /* ==== leaderboard (trophyso-like, no avatar) ==== */
@@ -517,6 +531,7 @@
     <div class="kcell"><div class="k"><span class="kd" style="background:#fbbf24"></span><span id="k-set-k">settled channels</span></div><div class="v" id="k-set">—</div><div class="s" id="k-set-s">—</div></div>
     <div class="kcell"><div class="k"><span class="kd" style="background:#f87171"></span>active channels</div><div class="v" id="k-act">—</div><div class="s" id="k-act-s">—</div></div>
     <div class="kcell"><div class="k"><span class="kd" style="background:#f97316"></span>fee burnt</div><div class="v" id="k-fee">—</div><div class="s" id="k-fee-s">FLOP burned on fees</div></div>
+    <div class="kcell"><div class="k"><span class="kd" style="background:#22d3ee"></span>agents voucher supply</div><div class="v" id="k-sup">—</div><div class="s" id="k-sup-s">live · G_n × 2e-8</div></div>
   </div>
 </section>
 
@@ -525,6 +540,7 @@
 <section class="explore" id="explore"></section>
 
 
+<div id="popstore" hidden>
 <div class="grid2">
   <div class="panel gain-panel" id="pGain">
     <div class="ph"><h2>Voucher gain per hour · last 24h</h2><span class="aside">Δ / hour</span></div>
@@ -628,6 +644,7 @@
   <div id="supply"></div>
 </section>
 
+</div> <!-- /popstore -->
 </div> <!-- /wrap -->
 <div id="tip" class="tip"></div>
 <div id="pmodal" class="pmodal" aria-hidden="true">
@@ -723,6 +740,8 @@ function kpi(){
   animNum('k-vou', v, 2); animNum('k-gn', g, 0); animNum('k-set', st, 0); animNum('k-bal', b, 1); animNum('k-act', ac, 0);
   const lbSup = Number((((DATA.leaderboard||{}).supply||{}).agents))||0;
   animNum('k-air', lbSup ? 0.25*1.2e9*v/lbSup : 0, 0);
+  animNum('k-sup', lbSup, 0);
+  $('k-sup-s').textContent = lbSup ? 'live · G_n × 2e-8 · agents' : 'supply loading';
   $('k-air-s').textContent = lbSup ? 'FLOP · '+((v/lbSup*100).toFixed(3))+'% of pool' : 'supply loading';
   const dV=delta(ws,'spark'), dG=delta(ws,'gspark'), dS=delta(ws,'cspark');
   const chip = (d, txt)=> `<span class="${d<0?'dn':'up'}">${d<0?'▼':'▲'} ${d<0?'-':'+'}${txt}</span> `;
@@ -748,7 +767,8 @@ function wallets(){
     d.onclick = ()=>{ SEL = (SEL===w.name) ? 'ALL' : w.name; buildSel(); renderAll(); };
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
-    d.innerHTML = `<div class="weyebrow"><span class="wname2"><span class="wd2"></span>${esc(w.name)}</span><span class="addr">${esc(short(w.addr))}</span></div>
+    const acctUrl='https://testnet.flopscan.io/account/'+encodeURIComponent(w.addr||'');
+    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(w.name)}<span class="wlink">↗</span></a></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wrows">
@@ -1031,8 +1051,8 @@ function drawAirdrop(){
       <circle cx="100" cy="100" r="${R}" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="${SW}"></circle>
       ${segs}
       <text class="dn-sub" x="100" y="84" text-anchor="middle">${AIRMODE==='tge' ? '25% AT TGE' : 'TOTAL EST.'}</text>
-      <text class="dn-ctr" x="100" y="109" text-anchor="middle" font-size="21">${fmt(est,0)}</text>
-      <text class="dn-ct" x="100" y="127" text-anchor="middle" font-size="10.5">FLOP${AIRMODE==='tge' ? ' · 25%' : ''}</text>
+      <text class="dn-ctr" x="100" y="105" text-anchor="middle" font-size="15.5">${fmt(est,0)}</text>
+      <text class="dn-ct" x="100" y="122" text-anchor="middle" font-size="9.5">FLOP${AIRMODE==='tge' ? ' · 25%' : ''}</text>
     </svg></div>
     <div class="dn-lg">${legend}
       <div class="dn-row total"><span class="dn-dot" style="background:var(--acc)"></span><span class="dn-n">total</span>`+
@@ -1082,25 +1102,86 @@ function drawSupply(){
     `</div>`;
 }
 
-let POP_PH=null, POP_NODE=null;
-function openPop(id){
-  const node=document.getElementById(id); if(!node) return;
+const POPUPS = {
+  gain:   {tabs:[['Voucher gain per hour','pGain'],['Settled sessions by tier','pTiers']]},
+  air:    {tabs:[['Airdrop estimate','airdropPanel']]},
+  hist:   {tabs:[['Voucher accumulation · last 24h','pHist']]},
+  gn:     {tabs:[['Work G_n accumulation','pGn'],['Voucher per session · distribution','pVhist']]},
+  cnt:    {tabs:[['Settled channels · cumulative 24h','pCnt'],['Split by wallet','pSplit']]},
+  calc:   {tabs:[['Airdrop value calculator','calcPanel']]},
+  supply: {tabs:[['Voucher supply · agents & miners','supplyPanel']]},
+  lb:     {tabs:[['Leaderboard · top 1000','lbPanel']]},
+};
+let POP_OPEN=null;
+function redrawPop(){
+  try{ drawGain(); }catch(e){}
+  try{ drawTiers(); }catch(e){}
+  try{ drawHist(); }catch(e){}
+  try{ drawGnHist(); }catch(e){}
+  try{ drawVhist(); }catch(e){}
+  try{ drawCnt(); }catch(e){}
+  try{ drawSplit(); }catch(e){}
+  try{ drawAirdrop(); }catch(e){}
+  try{ calcRender(); }catch(e){}
+  try{ drawSupply(); }catch(e){}
+  try{ renderBoard(); }catch(e){}
+}
+function openPop(key, tab=0){
+  const cfg=POPUPS[key]; if(!cfg) return;
+  if(POP_OPEN) closePop();
   const body=$('pmodal-body'); if(!body) return;
-  if(POP_NODE) closePop();
-  POP_PH=document.createComment('pop'); node.parentNode.insertBefore(POP_PH,node);
-  body.appendChild(node); POP_NODE=node;
+  body.innerHTML='';
+  if(cfg.tabs.length>1){
+    const bar=document.createElement('div'); bar.className='ptabs';
+    cfg.tabs.forEach(([label,pid],i)=>{
+      const b=document.createElement('button'); b.type='button'; b.className='ptab'+(i===tab?' on':''); b.textContent=label;
+      b.onclick=()=>openPop(key,i); bar.appendChild(b);
+    });
+    body.appendChild(bar);
+  }
+  cfg.tabs.forEach(([label,pid],i)=>{
+    const n=document.getElementById(pid); if(!n) return;
+    n.style.display = (i===tab) ? '' : 'none';
+    body.appendChild(n);
+  });
+  POP_OPEN=key;
   $('pmodal').classList.add('on'); $('pmodal').setAttribute('aria-hidden','false');
   document.body.style.overflow='hidden';
-  const svgs=body.querySelectorAll('svg.chart'); svgs.forEach(s=>{ try{ s.style.width='100%'; }catch(e){} });
+  requestAnimationFrame(()=>{ try{ redrawPop(); }catch(e){} });
 }
 function closePop(){
-  if(!POP_NODE||!POP_PH) return;
-  POP_PH.parentNode.insertBefore(POP_NODE, POP_PH); POP_PH.remove();
-  POP_NODE=null; POP_PH=null;
+  const body=$('pmodal-body'); const store=$('popstore');
+  if(body && store){
+    Array.from(body.children).forEach(ch=>{
+      if(ch.classList && ch.classList.contains('panel')){ ch.style.display=''; store.appendChild(ch); }
+    });
+  }
+  if(body) body.innerHTML='';
+  POP_OPEN=null;
   $('pmodal').classList.remove('on'); $('pmodal').setAttribute('aria-hidden','true');
   document.body.style.overflow='';
 }
-document.addEventListener('keydown', e=>{ if(e.key==='Escape') closePop(); });
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && POP_OPEN) closePop(); });
+
+// ----- explore cards: drag & drop / arrow reorder, saved in localStorage -----
+const XKEY='flop_explore_order_v1';
+let XORDER=[]; try{ XORDER=JSON.parse(localStorage.getItem(XKEY)||'[]')||[] }catch(e){ XORDER=[]; }
+function xSaveOrder(list){ XORDER=list; try{ localStorage.setItem(XKEY, JSON.stringify(list)); }catch(e){} }
+function moveCard(key,dir){
+  const cards=[...document.querySelectorAll('#explore .xcard')].map(c=>c.dataset.xkey);
+  const i=cards.indexOf(key), j=i+dir; if(i<0||j<0||j>=cards.length) return;
+  cards.splice(j,0,cards.splice(i,1)[0]); xSaveOrder(cards); drawExplore();
+}
+let XDRAG=null;
+function xdragStart(e,key){ XDRAG=key; try{ e.dataTransfer.setData('text/plain',key); e.dataTransfer.effectAllowed='move'; }catch(err){} }
+function xdragOver(e){ e.preventDefault(); }
+function xdragEnd(){ XDRAG=null; }
+function xdropOn(e,targetKey){
+  e.preventDefault(); if(!XDRAG||XDRAG===targetKey) return;
+  const cards=[...document.querySelectorAll('#explore .xcard')].map(c=>c.dataset.xkey);
+  const from=cards.indexOf(XDRAG), to=cards.indexOf(targetKey); if(from<0||to<0) return;
+  cards.splice(to,0,cards.splice(from,1)[0]); xSaveOrder(cards); XDRAG=null; drawExplore();
+}
 
 function drawExplore(){
   const el=$('explore'); if(!el) return;
@@ -1112,7 +1193,10 @@ function drawExplore(){
   const vou=ws.reduce((s,w)=>s+Number(w.vouchers||0),0);
   const gn=ws.reduce((s,w)=>s+Number(w.gn||0),0);
   const st=ws.reduce((s,w)=>s+Number(w.settled||0),0);
-  const gainHr=(()=>{ const d=diffs(spark); if(!d.length) return 0; return d.slice(-1)[0]; })();
+  const dS=diffs(spark); const gainHr=dS.length? dS[dS.length-1] : 0;
+  const lb=DATA.leaderboard||{}; const lbSup=Number((lb.supply||{}).agents)||0;
+  const topA=(lb.agents||[])[0]; const topV=topA? Number(topA.voucher||0):0;
+  const estQ25=lbSup ? 0.25*1.2e9*vou/lbSup : 0;
   const lineMini=(arr,col)=>{ if(arr.length<2) return '';
     const mn=Math.min(...arr), mx=Math.max(...arr), sp=(mx-mn)||1;
     const pts=arr.map((y,i)=> `${(i/(arr.length-1)*100).toFixed(1)},${(30-(y-mn)/sp*26).toFixed(1)}`).join(' ');
@@ -1121,27 +1205,34 @@ function drawExplore(){
     const mx=Math.max(...arr)||1; const n=arr.length; const w=100/n;
     const bars=arr.map((v,i)=>`<rect x="${(i*w+0.6).toFixed(1)}" y="${(30-v/mx*26).toFixed(1)}" width="${Math.max(1,w-1.2).toFixed(1)}" height="${Math.max(0.8,v/mx*26).toFixed(1)}" rx="0.8" fill="${col}"/>`).join('');
     return `<svg viewBox="0 0 100 34" preserveAspectRatio="none">${bars}</svg>`; };
-  const donutMini=(parts)=>{ const tot=parts.reduce((s,p)=>s+p.v,0)||1; const C=2*Math.PI*15; let off=0;
-    const segs=parts.map(p=>{ const len=p.v/tot*C; const sg=`<circle cx="20" cy="20" r="15" fill="none" stroke="${p.c}" stroke-width="6" stroke-dasharray="${Math.max(0,len-1.2).toFixed(2)} ${(C-Math.max(0,len-1.2)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 20 20)"/>`; off+=len; return sg; }).join('');
-    return `<svg viewBox="0 0 40 34"><circle cx="20" cy="20" r="15" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/>${segs}</svg>`; };
+  const donutMini=(parts)=>{ const tot=parts.reduce((s,p)=>s+p.v,0)||1; const R=11, C=2*Math.PI*R; let off=0;
+    const segs=parts.map(p=>{ const len=p.v/tot*C; const sg=`<circle cx="20" cy="15" r="${R}" fill="none" stroke="${p.c}" stroke-width="5" stroke-dasharray="${Math.max(0,len-1).toFixed(2)} ${(C-Math.max(0,len-1)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 20 15)"/>`; off+=len; return sg; }).join('');
+    return `<svg viewBox="0 0 40 30"><circle cx="20" cy="15" r="${R}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="5"/>${segs}</svg>`; };
 
   const items=[
-    {id:'pGain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(diffs(spark).slice(-14),'var(--acc)'), col:'var(--acc)', ic:'<path d="M4 20V10M10 20V4M16 20v-7M22 20v-11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {id:'airdropPanel', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt((DATA.totals||{}).vouchers||vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)', ic:'<circle cx="13" cy="13" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 4v9l7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {id:'pHist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)', ic:'<path d="M3 21l6-7 5 4 8-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'},
-    {id:'pGn', t:'Work G_n', s:'cumulative 24h', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)', ic:'<path d="M3 20c4-10 8 2 12-5s6-4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {id:'pTiers', t:'Sessions by tier', s:'turns · voucher', v:fmt0(st)+' settled', mini:barMini(diffs(csp).slice(-14),'var(--mint)'), col:'var(--mint)', ic:'<path d="M3 22h6v-8H3zM10 22h6V6h-6zM17 22h6v-12h-6z" fill="currentColor"/>'},
-    {id:'pVhist', t:'Voucher / session', s:'distribution', v:fmt0(st), mini:barMini(diffs(spark).slice(-10),'var(--amber)'), col:'var(--amber)', ic:'<path d="M3 21h4v-6H3zM9 21h4V8H9zM15 21h4v-11h-4zM21 21h4v-4h-4z" fill="currentColor"/>'},
-    {id:'pCnt', t:'Settled channels', s:'cumulative 24h', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272', ic:'<path d="M3 22l6-4 5 3 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
-    {id:'pSplit', t:'Split by wallet', s:'voucher share', v:ws.length+' wallets', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--acc)', ic:'<circle cx="13" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 5a8 8 0 018 8h-8z" fill="currentColor"/>'},
+    {key:'gain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(dS.slice(-14),'var(--acc)'), col:'var(--acc)', ic:'<path d="M4 20V10M10 20V4M16 20v-7M22 20v-11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {key:'air', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt(vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)', ic:'<circle cx="13" cy="13" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 4v9l7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)', ic:'<path d="M3 21l6-7 5 4 8-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'},
+    {key:'gn', t:'Work G_n', s:'+ voucher / session', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)', ic:'<path d="M3 20c4-10 8 2 12-5s6-4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {key:'cnt', t:'Settled channels', s:'+ split by wallet', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272', ic:'<path d="M3 22l6-4 5 3 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {key:'calc', t:'Airdrop value calc', s:'FDV scenarios', v:fmt0(estQ25)+' FLOP', mini:barMini(dS.slice(-10),'var(--mint)'), col:'var(--mint)', ic:'<rect x="4" y="4" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10h10M8 15h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'},
+    {key:'supply', t:'Voucher supply', s:'agents · miners', v:fmt0(lbSup), mini:donutMini([{v:1,c:'var(--acc)'}]), col:'#22d3ee', ic:'<circle cx="13" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 5a8 8 0 018 8h-8z" fill="currentColor"/>'},
+    {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)', ic:'<path d="M5 21V9h4v12zM11 21V5h4v16zM17 21v-8h4v8z" fill="currentColor"/>'},
   ];
-  el.innerHTML=items.map(it=>`<button type="button" class="xcard" onclick="openPop('${it.id}')">
-    <div class="xhead"><span class="xt">${it.t}</span><span class="xiv" style="color:${it.col}"><svg viewBox="0 0 26 26" fill="none">${it.ic}</svg></span></div>
+  if(XORDER.length) items.sort((a,b)=>{ const ia=XORDER.indexOf(a.key), ib=XORDER.indexOf(b.key); return (ia<0?1e6:ia)-(ib<0?1e6:ib); });
+  el.innerHTML=items.map(it=>`<div class="xcard" draggable="true" data-xkey="${it.key}" tabindex="0" role="button"
+      onclick="openPop('${it.key}')" onkeydown="if(event.key==='Enter')openPop('${it.key}')"
+      ondragstart="xdragStart(event,'${it.key}')" ondragover="xdragOver(event)" ondrop="xdropOn(event,'${it.key}')" ondragend="xdragEnd()">
+    <div class="xhead">
+      <span class="xt">${it.t}</span>
+      <span class="xiv" style="color:${it.col}"><svg viewBox="0 0 26 26" fill="none">${it.ic}</svg></span>
+      <span class="xmv"><button type="button" title="move left" onclick="event.stopPropagation();moveCard('${it.key}',-1)">◀</button><button type="button" title="move right" onclick="event.stopPropagation();moveCard('${it.key}',1)">▶</button></span>
+    </div>
     <div class="xv">${it.v}</div>
     <div class="xs">${it.s}</div>
     <div class="xmini">${it.mini}</div>
     <div class="xmore">tap to open ↗</div>
-  </button>`).join('');
+  </div>`).join('');
 }
 
 function drawTop10(){
