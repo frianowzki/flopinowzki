@@ -83,7 +83,7 @@ async function balance() {
 }
 
 const activeSession = () => new Promise((resolve) => {
-  execFile('bash', ['-c', 'pgrep -f "session.mjs|spend.mjs" >/dev/null && echo 1 || echo 0'],
+  execFile('bash', ['-c', 'pgrep -f "[s]ession.mjs|[s]pend.mjs" >/dev/null && echo 1 || echo 0'],
     { timeout: 5000 }, (e, out) => resolve(String(out).trim() === '1'))
 })
 

@@ -35,18 +35,6 @@ const save = (o) => {
   renameSync(tmp, FILE)
 }
 
-const args = process.argv.slice(2)
-if (args[0] === '--failed' && args[1]) {
-  const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
-  // a miner that timed out has to lose standing, or a single lucky session keeps it at the top
-  const s0 = loadStats()
-  const cur = s0[args[1]] || {}
-  s0[args[1]] = { ...cur, ok: cur.ok || 0, fail: (cur.fail || 0) + 1 }
-  const tmp = `${STATS}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(s0, null, 1))
-  renameSync(tmp, STATS)
-  console.log(`parked ${args[1].slice(0, 12)}... for 30 min`); process.exit(0)
-}
 const loadStats = () => {
   if (!existsSync(STATS)) return {}
   try { const o = JSON.parse(readFileSync(STATS, 'utf8')); return o && typeof o === 'object' ? o : {} }
@@ -59,6 +47,18 @@ const saveStats = (o) => {
   renameSync(tmp, STATS)
 }
 
+const args = process.argv.slice(2)
+if (args[0] === '--failed' && args[1]) {
+  const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
+  // a miner that timed out has to lose standing, or a single lucky session keeps it at the top
+  const s0 = loadStats()
+  const cur = s0[args[1]] || {}
+  s0[args[1]] = { ...cur, ok: cur.ok || 0, fail: (cur.fail || 0) + 1 }
+  const tmp = `${STATS}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(s0, null, 1))
+  renameSync(tmp, STATS)
+  console.log(`parked ${args[1].slice(0, 12)}... for 30 min`); process.exit(0)
+}
 if (args[0] === '--ok' && args[1]) {
   const o = load(); if (o[args[1]]) { delete o[args[1]]; save(o) }
   // a miner that settles is worth remembering: the same machines tend to keep settling, while a

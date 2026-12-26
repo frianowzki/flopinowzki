@@ -25,7 +25,7 @@ const num = (k, d) => {
   const v = Number(process.env[k])
   return Number.isFinite(v) && v > 0 ? v : d
 }
-const MAX_FEE = num('FLOP_MAX_FEE_MULT', 30)      // above this, do not open anything
+const MAX_FEE = num('FLOP_MAX_FEE_MULT', 60)      // above this, do not open anything (must stay above HIGH)
 const HIGH = num('FLOP_HIGH_FEE', 45)
 const LOW = num('FLOP_LOW_FEE', 20)
 const FLOOR_HIGH = num('FLOP_FLOOR_HIGH', 3.3)    // miner break-even at ~60x
@@ -59,6 +59,10 @@ const out = { multiplier: mult, mode, floorFlop: floor, reserveFrac, maxFeeMult:
 if (process.argv.includes('--json')) {
   console.log(JSON.stringify(out))
 } else if (process.argv.includes('--gate')) {
+  if (mode === 'unknown') {
+    console.error('fee gate: multiplier unreadable — no new session')
+    process.exit(3)
+  }
   if (mode === 'wait') {
     console.error(`fee gate: multiplier ${mult.toFixed(2)}x > ${MAX_FEE}x — no new session`)
     process.exit(3)

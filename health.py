@@ -105,7 +105,7 @@ PAGE = """<!doctype html>
 </div>
 <script>
 window.__BOOT=__BOOT__;
-async function resumeAll(){const b=event.target;b.disabled=true;b.textContent="Resuming...";try{const j=await (await fetch("/api/resume-all",{cache:"no-store"})).json();const ok=j.boxes.filter(x=>x.ok).length;b.textContent="Resumed "+ok+"/"+j.boxes.length;setTimeout(()=>{b.textContent="Resume all";b.disabled=false},4000)}catch(e){b.textContent="Resume all";b.disabled=false}}
+async function resumeAll(){const b=event.target;b.disabled=true;b.textContent="Resuming...";try{const j=await (await fetch("/api/resume-all"+location.search,{cache:"no-store"})).json();const ok=j.boxes.filter(x=>x.ok).length;b.textContent="Resumed "+ok+"/"+j.boxes.length;setTimeout(()=>{b.textContent="Resume all";b.disabled=false},4000)}catch(e){b.textContent="Resume all";b.disabled=false}}
 const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v};
 async function load(){
   let j=null;
@@ -1388,6 +1388,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"boxes": wake_all(), "at": wib_clock()})
             return
         if path == "/api/resume-all":
+            # resumes every box with the server-side API key: same gate as /api/wake-all
+            if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                self._json(403, {"error": "forbidden"})
+                return
             self._json(200, {"boxes": resume_all(), "at": wib_clock()})
             return
         if path == "/wake-all":
