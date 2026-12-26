@@ -62,12 +62,22 @@ export function toWib(raw) {
   return `${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]} ${p(dt.getUTCHours())}:${p(dt.getUTCMinutes())} WIB`
 }
 
-const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify(body),
-  signal: AbortSignal.timeout(60000),
-}).then((r) => r.json()).catch((e) => ({ ok: false, description: String(e.message) }))
+const api = async (method, body) => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      })
+      return await r.json()
+    } catch (e) {
+      if (attempt === 2) return { ok: false, description: String(e.message) }
+      await new Promise((res) => setTimeout(res, 1500 * (attempt + 1)))
+    }
+  }
+}
 
 const node = (args, ms = 60000) => new Promise((resolve) => {
   execFile('node', args, { cwd: DIR, timeout: ms, maxBuffer: 4 * 1024 * 1024, env: process.env },
@@ -92,6 +102,56 @@ const BOXES = (() => {
   } catch {}
   return [{ name: 'main', url: 'http://127.0.0.1:3000' }]
 })()
+
+// last-known data per box so a sandbox in free-plan cooldown keeps its numbers in every view
+const CACHE_FILE = join(STATE, 'tg', 'boxcache.json')
+let CACHE = {}
+try { CACHE = JSON.parse(readFileSync(CACHE_FILE, 'utf8')) || {} } catch {}
+let _cacheTimer = null
+function saveCache () {
+  if (_cacheTimer) return
+  _cacheTimer = setTimeout(() => { _cacheTimer = null; try { writeFileSync(CACHE_FILE, JSON.stringify(CACHE)) } catch {} }, 1200)
+}
+function cachePut (k, j) { CACHE[k] = { at: Date.now(), j }; saveCache() }
+function staleNote (at) { return `⏸ cooldown · last known ${wibMs(at)}` }
+// live per-wallet numbers from the main dashboard (chain-derived) — used when a sandbox is in cooldown
+let _bw = { at: 0, m: null }
+async function boardWallets () {
+  if (_bw.m && Date.now() - _bw.at < 20000) return _bw.m
+  try {
+    const json = await boardApi()
+    const m = {}
+    for (const w of (json.wallets || [])) m[String(w.name)] = w
+    _bw = { at: Date.now(), m }
+    return m
+  } catch { return _bw.m || {} }
+}
+async function fromBoard (box, path) {
+  const w = (await boardWallets())[box.name]
+  if (!w) return null
+  if (path === '/api/status') {
+    return { vouchers: Number(w.vouchers || 0), gn: Number(w.gn || 0), settled: Number(w.settled || 0), balance: Number(w.balance || 0), active: Number(w.active || 0), __staleAt: Date.now(), __board: true }
+  }
+  if (path === '/api/settled') {
+    return { totals: { count: Number(w.settled || 0), gn: Number(w.gn || 0), voucher: Number(w.vouchers || 0), escrow: Number(w.act_escrow || 0) }, channels: [], expired: [], active: [], __staleAt: Date.now(), __board: true }
+  }
+  return null
+}
+async function boxFetch (box, path, ms = 20000, tries = 2) {
+  const base = String(box.url).replace(/\/$/, '')
+  const q = box.token ? `${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(box.token)}` : ''
+  const k = `${box.name}|${path}`
+  for (let a = 0; a < tries; a++) {
+    try {
+      const r = await fetch(`${base}${path}${q}`, { signal: AbortSignal.timeout(ms) })
+      const j = await r.json()
+      if (j && !j.error) { cachePut(k, j); return j }
+    } catch {}
+  }
+  const c = CACHE[k]
+  if (c) return { ...c.j, __staleAt: c.at }
+  return fromBoard(box, path)
+}
 
 const shortName = (name) => String(name).replace(/\(.*\)/, '').trim().slice(0, 12)
 const ALL_IDX = BOXES.length   // pseudo-box: every wallet summed into one card
@@ -130,7 +190,7 @@ const SUBKB = (action, idx) => ({ inline_keyboard: [[
 ]] })
 const kbFor = (action, idx, page = 0) => (action === 'home' ? KEYBOARD(idx) : SUBKB(action, idx))
 
-// ---------- leaderboard on the G_n model: voucher = work G_n x 2e-8 (explorer settlement-traffic, 30d = whole life) ----------
+// ---------- leaderboard on the on-chain mint: voucher = work G_n x 2e-8 (explorer settlement-traffic, 30d = whole life) ----------
 async function traffic30() {
   for (let i = 0; i < 5; i++) {
     try {
@@ -153,7 +213,7 @@ async function boardApi() {
   return null
 }
 
-// leaderboard: G_n model, best available source — explorer traffic (whole life) when it has a
+// leaderboard: on-chain mint, best available source — explorer traffic (whole life) when it has a
 // bigger supply than the local scan (the scan is still catching up)
 const OUR_ADDR = {
   'YOUR_WALLET_ADDRESS_HERE': 'wallet',
@@ -170,6 +230,16 @@ async function leaderboard() {
       .map((r) => ({ addr: r.address, voucher: Number(r.workGn || 0) * 2e-8, share: (Number(r.workGn || 0) / tot) * 100 }))
     agents = conv(t30.agent && t30.agent.leaders)
     miners = conv(t30.miner && t30.miner.leaders)
+    if (lb && Array.isArray(lb.agents) && lb.agents.length) {
+      const have = new Set(agents.map((a) => a.addr))
+      for (const r of lb.agents) {
+        if (r && r.addr && !have.has(r.addr)) {
+          agents.push({ addr: r.addr, voucher: Number(r.voucher || 0), share: Number(r.share || 0), ours: r.ours })
+          have.add(r.addr)
+        }
+      }
+      agents.sort((a, b2) => Number(b2.voucher || 0) - Number(a.voucher || 0))
+    }
     supply = tSupply
     count = `${Number(((t30.agent || {}).count) || 0).toLocaleString('en-US')} agents · ${Number(((t30.miner || {}).count) || 0).toLocaleString('en-US')} miners`
     src = 'explorer traffic 30d'
@@ -205,7 +275,7 @@ async function leaderboard() {
   const sh = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`
   const head = ' # ' + 'wallet'.padEnd(12) + ' ' + 'vouchers'.padStart(8) + ' ' + 'share'.padStart(6)
   const block = (label, rows) => {
-    const list = [...(rows || [])].slice(0, 10)
+    const list = [...(rows || [])].slice(0, 25)
     if (!list.length) return ''
     const body = list.map((t, i) => {
       const you = t.ours || OUR_ADDR[t.addr] || ''
@@ -215,23 +285,22 @@ async function leaderboard() {
     }).join('\n')
     return `<b>${label}</b>\n<pre>${head}\n${body}</pre>`
   }
-  return `<b>🏆 Leaderboard</b> <i>· G_n model</i>\n` +
-    `supply <b>${f2(supply)}</b> vouchers · ${count}\n\n` +
-    block('Agents · top 10', agents) + '\n\n' +
-    block('Miners · top 10', miners) + '\n\n' +
+  return `<b>🏆 Leaderboard · agents</b> <i>· on-chain voucher</i>\n` +
+    `supply <b>${f2(supply)}</b> vouchers\n\n` +
+    block('Agents · top 25', agents) + '\n' +
     `<i>${src} · voucher = G_n × 2e-8</i>${extra}`
 }
 
 async function leaderboardTraffic() {
   const j = await traffic30()
-  if (!j) return '<b>🏆 Top voucher holders — G_n model</b>\n\n<i>explorer traffic endpoint did not answer — try Refresh.</i>'
+  if (!j) return '<b>🏆 Top voucher holders — on-chain mint</b>\n\n<i>explorer traffic endpoint did not answer — try Refresh.</i>'
   const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })
   const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`
   const medal = (r) => (r === 1 ? '🥇' : r === 2 ? '🥈' : r === 3 ? '🥉' : `${r}.`)
   const totalGn = Number(j.workGn || 0)
   const supply = totalGn * 2e-8
   const sec = (label, rows) => {
-    const list = [...(rows || [])].sort((a, b) => Number(b.workGn) - Number(a.workGn)).slice(0, 10)
+    const list = [...(rows || [])].sort((a, b) => Number(b.workGn) - Number(a.workGn)).slice(0, 25)
     if (!list.length) return `<b>${label}</b>\n<i>no data</i>`
     return `<b>${label}</b>\n` + list.map((t, i) => {
       const gn = Number(t.workGn || 0)
@@ -242,21 +311,14 @@ async function leaderboardTraffic() {
   // our boxes' own G_n-model numbers from their settled channels
   const ourLines = []
   await Promise.all(BOXES.map(async (b) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const base = String(b.url).replace(/\/$/, '')
-        const q = b.token ? `?t=${encodeURIComponent(b.token)}` : ''
-        const s = await fetch(`${base}/api/status${q}`, { signal: AbortSignal.timeout(30000) }).then((r) => r.json())
-        ourLines.push(`   ${esc(String(b.name).match(/\(([^)]+)\)/)?.[1] || shortName(b.name))}: <b>${fmt(s?.vouchers)}</b> vouchers · ${fmt(s?.gn)} G_n`)
-        break
-      } catch {}
-    }
+    const s = await boxFetch(b, '/api/status', 30000, 2)
+    if (!s) return
+    ourLines.push(`   ${esc(String(b.name).match(/\(([^)]+)\)/)?.[1] || shortName(b.name))}: <b>${fmt(s.vouchers)}</b> vouchers · ${fmt(s.gn)} G_n${s.__staleAt ? ' ⏸' : ''}`)
   }))
-  return `<b>🏆 Top voucher holders — G_n model</b>\n` +
+  return `<b>🏆 Top voucher holders — on-chain mint</b>\n` +
     `💰 supply <b>${fmt(supply)}</b> vouchers (Σ G_n ${fmt(totalGn)} × 2e-8)\n` +
     `📦 block ${j.head?.number ?? '?'} · 🕒 ${wibMs(j.head?.timestamp ?? Date.now())}\n\n` +
-    sec('🧑‍💼 Agents — top 10 by work G_n', j.agent.leaders) + `\n\n` +
-    sec('⛏ Miners — top 10 by work G_n', (j.miner || {}).leaders) +
+    sec('🧑‍💼 Agents — top 25 by work G_n', j.agent.leaders) +
     (ourLines.length ? `\n\n<b>our wallets</b>\n${ourLines.join('\n')}` : '') +
     `\n\n<i>All voucher numbers = work G_n × 2e-8 (current G_n rule). Not the legacy on-chain balance (113.5M).</i>`
 }
@@ -273,14 +335,25 @@ async function remoteView(idx, action, page = 0) {
   const token = box.token ? `&t=${encodeURIComponent(box.token)}` : ''
   const act = ['settled', 'active', 'expired'].includes(action) ? `${action}:${page}` : action
   const url = `${base}/api/view?action=${encodeURIComponent(act)}${token}`
+  const ck = `${box.name}|view|${act}`
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(60000) })
       const j = await r.json()
-      if (j && typeof j.text === 'string' && j.text.trim()) return j.text
+      if (j && typeof j.text === 'string' && j.text.trim()) { cachePut(ck, j.text); return j.text }
     } catch {}
   }
-  return idx === 0 ? view(action) : `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
+  if (idx === 0) return view(action)
+  const c = CACHE[ck]
+  if (c) return `${c.j}\n\n<i>⏸ box in cooldown — last known ${wibMs(c.at)}</i>`
+  const bst = await fromBoard(box, '/api/status')
+  if (bst) {
+    return `<b>${esc(box.name)}</b> · ⏸ box in cooldown\n\n` +
+      `🎟 vouchers: <b>${_f2(bst.vouchers)}</b>\n💰 balance: ${_f2(bst.balance)} FLOP\n` +
+      `✅ settled: ${_n(bst.settled)} · G_n ${(_n(bst.gn) / 1e9).toFixed(2)}B\n` +
+      `<i>numbers are live from chain (dashboard) — the box is asleep, its logs are not reachable</i>`
+  }
+  return `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
 }
 
 const fx = (n) => Number(n || 0).toFixed(2)
@@ -331,8 +404,9 @@ async function dashboard() {
   return `<b>${esc(process.env.FLOP_LABEL || 'FLOP farm')}</b> · 🕒 ${wibMs(Date.now())}
 
 💰 Balance   : <b>${ok(st.balance)}</b> FLOP
-🎟 Vouchers  : <b>${ok(st.vouchers)}</b> <i>(G_n model)</i>
+🎟 Vouchers  : <b>${ok(st.vouchers)}</b> <i>(tariff)</i>${st.vouchers_onchain != null ? `\n💠 On-chain : <b>${ok(st.vouchers_onchain)}</b> <i>(legacy mint, pra-rule)</i>` : ''}
 ⚡ G_n       : <b>${st.gn != null ? Number(st.gn).toLocaleString('en-US') : '?'}</b> · ${st.settled ?? '?'} settled
+🤖 Model     : ${esc(st.model || '—')}
 📊 Today     : ${fx(st.spent)}/500 FLOP spent · ${st.grants ?? 0} grants (max 3/24h)
 ⏳ Orders    : ${pending} pending · ${cool} miners cooling
 🚰 Faucet    : ${esc(st.faucet_status ?? '?')} · ${esc(st.faucet_queue ?? '?')} waiting
@@ -343,27 +417,22 @@ async function dashboard() {
 // box had to resume first - which is worth showing rather than hiding.
 async function boxesView() {
   const rows = await Promise.all(BOXES.map(async (box) => {
-    const base = String(box.url).replace(/\/$/, '')
-    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
-    const started = Date.now()
     const name = shortName(box.name)
-    try {
-      const [st, box2] = await Promise.all([
-        fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()),
-        fetch(`${base}/api/box${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
-      ])
-      const ms = Date.now() - started
-      const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
-      const watch = box2?.services?.['flop-watch'] || '—'
-      const dot = ms < 3000 ? '🟢' : '🟡'
-      const how = ms < 3000 ? 'live' : `woke ${(ms / 1000).toFixed(1)}s`
-      return `${dot} <b>${esc(name)}</b> · ${how} · up ${esc(up)} · data ${esc(st?.age_s ?? '?')}s · watch ${esc(watch)}`
-    } catch {
-      return `🔴 <b>${esc(name)}</b> · asleep`
-    }
+    const started = Date.now()
+    const st = await boxFetch(box, '/api/status', 12000, 1)
+    const box2 = await boxFetch(box, '/api/box', 12000, 1)
+    const ms = Date.now() - started
+    if (!st) return `🔴 <b>${esc(name)}</b> · asleep`
+    if (st.__staleAt) return `🔴 <b>${esc(name)}</b> · ⏸ cooldown\n     last known ${wibMs(st.__staleAt)} · ${_f2(st.vouchers)} vouchers · ${Math.round(_n(st.gn) / 1e9 * 100) / 100}B G_n`
+    const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
+    const watch = box2?.services?.['flop-watch'] || '—'
+    const dot = ms < 3000 ? '🟢' : '🟡'
+    const how = ms < 3000 ? 'live' : `woke ${(ms / 1000).toFixed(1)}s`
+    return `${dot} <b>${esc(name)}</b> · ${how} · up ${esc(up)} · data ${esc(st?.age_s ?? '?')}s · watch ${esc(watch)}`
   }))
   const live = rows.filter((r) => !r.startsWith('🔴')).length
-  return `<b>🖥 Boxes</b> · ${live}/${BOXES.length} live\n\n${rows.join('\n')}`
+  const asleep = rows.filter((r) => r.startsWith('🔴')).length
+  return `<b>🖥 Boxes</b> · ${live}/${BOXES.length} live${asleep ? ` · ${asleep} cooldown/asleep` : ''}\n\n${rows.join('\n')}`
 }
 
 // Tokens = your vouchers / every voucher in existence x 1.2 billion. The denominator is the G_n
@@ -375,12 +444,10 @@ async function gnSupply() {
   if (GN_SUPPLY_CACHE.val && Date.now() - GN_SUPPLY_CACHE.at < 300000) return GN_SUPPLY_CACHE.val
   for (let i = 0; i < 5; i++) {
     try {
-      const r = await fetch('https://testnet.flopscan.io/api/model-usage?days=30', { signal: AbortSignal.timeout(20000) })
+      const r = await fetch('https://testnet.flopscan.io/api/settlement-traffic?window=30d', { signal: AbortSignal.timeout(20000) })
       const j = await r.json()
-      if (Array.isArray(j.rows) && j.rows.length) {
-        const gn = j.rows.reduce((a, x) => a + Number(x.workGn || 0), 0)
-        if (gn > 0) { GN_SUPPLY_CACHE.at = Date.now(); GN_SUPPLY_CACHE.val = gn * 2e-8; return GN_SUPPLY_CACHE.val }
-      }
+      const gn = Number(j.workGn || 0)
+      if (gn > 0) { GN_SUPPLY_CACHE.at = Date.now(); GN_SUPPLY_CACHE.val = gn * 2e-8; return GN_SUPPLY_CACHE.val }
     } catch {}
     await new Promise((r) => setTimeout(r, 1500))
   }
@@ -389,41 +456,47 @@ async function gnSupply() {
 
 async function calculator() {
   const parts = await Promise.all(BOXES.map(async (box) => {
-    const base = String(box.url).replace(/\/$/, '')
-    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
-    try {
-      const st = await fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(45000) }).then((r) => r.json())
-      return { name: shortName(box.name), vouchers: Number(st?.vouchers || 0) }
-    } catch {
-      return { name: shortName(box.name), vouchers: 0, down: true }
-    }
+    const st = await boxFetch(box, '/api/status', 45000, 2)
+    if (!st) return { name: shortName(box.name), vouchers: 0, down: true }
+    return { name: shortName(box.name), vouchers: Number(st.vouchers || 0), stale: !!st.__staleAt }
   }))
   const mine = parts.reduce((a, p2) => a + p2.vouchers, 0)
 
   let supply = 0
-  try { const bb = await boardApi(); supply = Number((((bb || {}).leaderboard || {}).supply || {}).agents || 0) } catch {}
+  try { const cov = JSON.parse(readFileSync(join(STATE, 'lb', 'coverage.json'), 'utf8')); supply = Number(cov.target || 0) * 2e-8 } catch {}
+  if (!supply) try { const bb = await boardApi(); supply = Number((((bb || {}).leaderboard || {}).supply || {}).agents || 0) } catch {}
   if (!supply) supply = await gnSupply()
   if (!supply) return '<b>Tokens</b>\nnetwork supply unreadable right now — try Refresh'
 
-  const rate = CAMPAIGN_TOKENS / supply
+  const AGENT_POOL = Number(process.env.FLOP_AGENT_POOL || 1_200_000_000)
+  const MINER_POOL = Number(process.env.FLOP_MINER_POOL || 1_200_000_000)
+  const minerSupply = supply * 0.85          // spot: miner keeps 85%, validator 15%
+  const rate = AGENT_POOL / supply
   const estAll = mine * rate
   const fmt = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
   const at = (v) => fmt(v * rate)
-  return `<b>🧮 Tokens</b>\n\n` +
-    `<b>If the campaign ended now</b>\n` +
-    `   your vouchers  <b>${fmt(mine)}</b>\n` +
-    `   network supply ${fmt(supply)} <i>(all agents)</i>\n` +
-    `   payout pool    ${fmt(CAMPAIGN_TOKENS)} tokens\n` +
-    `   rate           1 voucher = <b>${rate.toFixed(4)}</b> tokens\n` +
-    `   → <b>${at(mine)} tokens</b> (${((mine / supply) * 100).toFixed(4)}% of supply)\n\n` +
+  return `<b>🧮 Tokens · agents only</b>\n\n` +
+    `<b>Vouchers (rule: min(spend, G_n × 2e-8))</b>\n` +
+    `   your agent vouchers  <b>${fmt(mine)}</b>\n` +
+    `   network G_n (all)    ${fmt(supply / 2e-8 / 1e9)}B\n` +
+    `   agent supply         <b>${fmt(supply)}</b>  <i>= G_n × 2e-8</i>\n` +
+    `   miner supply         ${fmt(minerSupply)}  <i>= 85% of that (after 15% validator fee)</i>\n` +
+    `   (MinerBlockReward has no tariff — not counted here)\n\n` +
+    `<b>Conversion — agent pool</b>\n` +
+    `   agent pool           ${fmt(AGENT_POOL)} tokens  <i>(official allocation)</i>\n` +
+    `   rate                 1 voucher = <b>${rate.toFixed(4)}</b> tokens\n` +
+    `   your share           ${((mine / supply) * 100).toFixed(4)}% of agent supply\n` +
+    `   → <b>${at(mine)} tokens</b> if testnet ended now\n` +
+    `   <i>(miner pool ${fmt(MINER_POOL)} tokens · rate 1 miner voucher = ${(MINER_POOL / minerSupply).toFixed(4)})</i>\n\n` +
     `<b>Unlock after claim (mainnet)</b>\n` +
-    `   max 25% free · spend 3 FLOP on AI → unlock 1 FLOP\n` +
-    `   est. free <b>${fmt(estAll * 0.25)}</b> → needs <b>${fmt(estAll * 0.75)}</b> spent on AI\n\n` +
+    `   locked, spend-only · spend 3 FLOP on AI → unlock 1 FLOP\n` +
+    `   max 25% liquid on claim <b>${fmt(estAll * 0.25)}</b>\n` +
+    `   rest <b>${fmt(estAll * 0.75)}</b> needs <b>${fmt(estAll * 2.25)}</b> spent on AI (3:1)\n\n` +
     `<b>Milestones</b>\n` +
     `   +100 vouchers    → ${at(mine + 100)}\n` +
     `   +1,000 vouchers  → ${at(mine + 1000)}\n` +
     `   +10,000 vouchers → ${at(mine + 10000)}\n\n` +
-    `<i>supply = network G_n × 2e-8 (live)</i>`
+    `<i>agent supply = network G_n × 2e-8 (coverage snapshot) · G_n×2e-8 = 20 FLOP per billion G_n</i>`
 }
 
 // ---------- ALL wallets: every box summed into one card ----------
@@ -438,18 +511,10 @@ const _n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
 const _f2 = (x) => Number(x || 0).toFixed(2)
 
 async function boxJson(box, path) {
-  const base = String(box.url).replace(/\/$/, '')
-  const q = box.token ? `${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(box.token)}` : ''
   // the explorer pagination behind /api/settled can take ~30 s on a busy wallet: give it room
   // and one retry, otherwise the box drops out of the sum and the ALL-wallet totals bounce.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await fetch(`${base}${path}${q}`, { signal: AbortSignal.timeout(60000) })
-      const j = await r.json()
-      if (j && !j.error) return j
-    } catch {}
-  }
-  return null
+  // when the box is in cooldown the cached last-known payload is used instead (marked __staleAt)
+  return boxFetch(box, path, 60000, 2)
 }
 
 async function allBoxes() {
@@ -462,7 +527,8 @@ async function allBoxes() {
 
 async function allView(action, page = 0) {
   const parts = await allBoxes()
-  const online = parts.filter((p) => p.st)
+  const online = parts.filter((p) => p.st && !p.st.__staleAt)
+  const staleNames = parts.filter((p) => p.st && p.st.__staleAt).map((p) => p.name)
   const sumField = (k) => parts.reduce((a, p) => a + (p.st ? _n(p.st[k]) : 0), 0)
   const sds = parts.map((p) => (p.sd && !p.sd.error ? p.sd : { totals: {}, channels: [] }))
   const t = { count: 0, escrow: 0, gn: 0, voucher: 0 }
@@ -532,7 +598,7 @@ async function allView(action, page = 0) {
     const tbl = (obj, kl, hdr) => hdr + '\n' + Object.entries(obj).sort((x, y) => y[1].v - x[1].v).slice(0, 6)
       .map(([k, v]) => String(k).slice(0, kl).padEnd(kl) + String(v.n).padStart(5) + v.v.toFixed(4).padStart(10)).join('\n')
     const avg = chs.length ? (t.voucher / chs.length) : 0
-    return `<b>🎟 Vouchers</b> · G_n model\n\n` +
+    return `<b>🎟 Vouchers</b> · tariff (min(escrow, G_n×2e-8))\n\n` +
       `total <b>${t.voucher.toFixed(4)}</b> · ${chs.length} settled · avg ${avg.toFixed(4)}/ch\n\n` +
       `<b>By turns</b>\n<pre>${tbl(byTurns, 12, 'turns'.padEnd(12) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
       `<b>By model</b>\n<pre>${tbl(byModel, 18, 'model'.padEnd(18) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
@@ -566,7 +632,7 @@ async function allView(action, page = 0) {
   const per = parts.map((p) => {
     const st = p.st || {}
     const sdm = p.sd && !p.sd.error ? p.sd.totals : null
-    const nm = String(p.name).slice(0, 8).padEnd(8)
+    const nm = String(p.name).slice(0, 7).padEnd(7) + (p.st && p.st.__staleAt ? '*' : ' ')
     const bl = (p.st ? _f2(st.balance) : '—').padStart(9)
     const vo = (p.st ? _n(st.vouchers).toFixed(2) : '—').padStart(8)
     const se = (sdm ? String(_n(sdm.count)) : '—').padStart(9)
@@ -574,20 +640,21 @@ async function allView(action, page = 0) {
     return nm + bl + vo + se + gn
   })
   let estTok = null
-  try { let sup = 0; try { const bb = await boardApi(); sup = Number((((bb || {}).leaderboard || {}).supply || {}).agents || 0) } catch {} ; if (!sup) sup = await gnSupply(); if (sup > 0 && vou > 0) estTok = vou * (CAMPAIGN_TOKENS / sup) * 0.25 } catch {}
+  try { let sup = 0; try { sup = await gnSupply() } catch {} ; if (!sup) try { const cov = JSON.parse(readFileSync(join(STATE,'lb','coverage.json'),'utf8')); sup = Number(cov.target||0)*2e-8 } catch {} ; if (!sup) try { const bb = await boardApi(); sup = Number((((bb || {}).leaderboard || {}).supply || {}).agents || 0) } catch {} ; if (sup > 0 && vou > 0) estTok = vou * (CAMPAIGN_TOKENS / sup) * 0.25 } catch {}
   const fstat = online[0]?.st?.faucet_status || '?'
   const fqueue = online[0]?.st?.faucet_queue ?? '?'
   const fl = 'balance   '.length
   return `<b>🌐 ALL WALLETS</b> · ${online.length}/${parts.length} online\n` +
     `<i>${wibMs(Date.now())}</i>\n\n` +
     `<pre>💰 balance   ${_f2(bal).padStart(10)} FLOP\n` +
-    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}   G_n model\n` +
+    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}   tariff\n` +
     `✅ settled   ${String(t.count).padStart(10)}   G_n ${(t.gn / 1e9).toFixed(2)}B\n` +
     `💸 escrow    ${_f2(t.escrow).padStart(10)} FLOP → ${t.voucher.toFixed(4)} voucher\n` +
-    (estTok !== null ? `🧮 est. token ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)} FLOP` : '') +
+    (estTok !== null ? `🧮 est. free tokens ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)}` : '') +
     `</pre>\n\n` +
     `<b>By wallet</b>\n<pre>${bwHead}\n${per.join('\n')}</pre>\n\n` +
-    `<i>voucher = min(escrow, G_n × 2e-8)</i>`
+    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') +
+    `\n<i>voucher = min(escrow, G_n × 2e-8)</i>`
 }
 
 async function view(action) {
@@ -707,7 +774,8 @@ while (!stopping) {
       // "message is not modified" means the card already says exactly this: answer it as a no-op
       // rather than posting a duplicate message into the chat
       if (!r.ok && !/not modified/i.test(String(r.description || ''))) {
-        console.log(`${new Date().toISOString().slice(11, 19)} edit failed: ${r.description}`)
+        console.log(`${new Date().toISOString().slice(11, 19)} edit failed: ${r.description} — sending new card`)
+        await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: kbFor(action, idx, page), disable_web_page_preview: true })
       }
       continue
     }

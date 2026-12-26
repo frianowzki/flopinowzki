@@ -94,25 +94,42 @@ PAGE = """<!doctype html>
  <div class="row"><span>📊 Today</span><b id="spd">—</b></div>
  <div class="row"><span>🚰 Faucet</span><b id="faq">—</b></div>
  <div class="row"><span>🕒 Last claim</span><b id="lst">—</b></div>
+ <div class="row"><span>🤖 Assistant</span><b id="gw">—</b></div>
  <div class="bar">
    <a class="btn primary" href="__BOT_URL__">Open bot</a>
+   <a class="btn ghost" href="/wake-all">Wake all</a>
+   <button class="btn ghost" onclick="resumeAll()">Resume all</button>
    <button class="btn ghost" onclick="load()">Refresh</button>
  </div>
- <small>Loading this page is what wakes the machine.<br>Add it to your home screen for one tap.</small>
+ <small>Loading this page wakes the machine and revives the assistant if it is down.<br>Add it to your home screen for one tap.</small>
 </div>
 <script>
+window.__BOOT=__BOOT__;
+async function resumeAll(){const b=event.target;b.disabled=true;b.textContent="Resuming...";try{const j=await (await fetch("/api/resume-all",{cache:"no-store"})).json();const ok=j.boxes.filter(x=>x.ok).length;b.textContent="Resumed "+ok+"/"+j.boxes.length;setTimeout(()=>{b.textContent="Resume all";b.disabled=false},4000)}catch(e){b.textContent="Resume all";b.disabled=false}}
 const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v};
 async function load(){
+  let j=null;
   try{
     const r = await fetch('/api/status',{cache:'no-store'});
-    const j = await r.json();
+    j = await r.json();
+  }catch(e){ j = window.__BOOT; }
+  if(!j){ set('s','no answer yet, tap refresh'); return; }
+  try{
     set('bal', (j.balance ?? '?') + ' FLOP');
     set('vou', String(j.vouchers ?? '?'));
     set('spd', (j.spent ?? 0) + '/500 · ' + (j.grants ?? 0) + ' grants');
     set('faq', (j.faucet_status ?? '?') + ' · ' + (j.faucet_queue ?? '?') + ' waiting');
     set('lst', j.last_claim ?? '—');
+    set('gw', j.gateway ?? '?');
     document.getElementById('d').className='dot ok';
     set('s','machine is up · updated ' + (j.age_s ?? 0) + 's ago');
+    if (j.gateway && j.gateway !== 'active') {
+      set('s','assistant down — reviving...');
+      const rr = await fetch('/revive',{method:'POST',cache:'no-store'});
+      const rj = await rr.json().catch(()=>({}));
+      set('gw', rj.gateway ?? 'reviving');
+      if (rj.gateway === 'active') { set('s','assistant revived'); setTimeout(load, 1500); return; }
+    }
   }catch(e){ set('s','no answer yet, tap refresh'); }
 }
 load(); setInterval(load, 15000);
@@ -246,7 +263,7 @@ def status_snapshot():
     # refresh in the BACKGROUND single-flight: a reader (bot tap, dashboard poll, /api/status)
     # must never wait ~30 s for a balance call; it gets the cached value plus its age and the
     # fresh number lands on the next read.
-    if snap["age_s"] > 60 or snap["balance"] is None:
+    if snap["age_s"] > 20 or snap["balance"] is None:
         _bal_refresh_async()
 
     # "vouchers" is the G_n model number (min(escrow, G_n x 2e-8)); the old on-chain mint units
@@ -257,9 +274,13 @@ def status_snapshot():
         _sd = settled_fresh(120)
         _t = (_sd.get("totals") or {}) if isinstance(_sd, dict) and not _sd.get("error") else {}
         if _t:
-            snap["vouchers"] = round(float(_t.get("voucher") or 0), 4)
+            _chs = _sd.get("channels") or []
+            if _chs:
+                snap["model"] = _chs[0].get("model") or ""
+            snap["vouchers_model"] = round(float(_t.get("voucher") or 0), 4)
             snap["gn"] = int(_t.get("gn") or 0)
             snap["settled"] = int(_t.get("count") or 0)
+            snap["vouchers"] = snap["vouchers_model"]
         _sd = _sd if isinstance(_sd, dict) else {}
         _day0 = (int(time.time() + 7 * 3600) // 86400) * 86400 - 7 * 3600
         _chain = round(sum(float(c.get("escrowFlop") or 0) for c in (_sd.get("channels") or [])
@@ -268,7 +289,7 @@ def status_snapshot():
             snap["spent"] = _chain
     except Exception:
         pass
-    if "spent" not in snap or snap.get("spent", 0) == 0:
+    if snap.get("spent", 0) == 0:
         _budget = read_json(BUDGET, {})
         if _budget.get("date") == time.strftime("%Y-%m-%d", time.gmtime()):
             snap["spent"] = _budget.get("spent", 0)
@@ -292,9 +313,52 @@ def status_snapshot():
         snap["faucet_queue"] = (agent.get("queue") or {}).get("waiting", "?")
     except Exception:
         pass
+    snap["gateway"] = gateway_state()
     return snap
 
 
+
+
+GW_UNIT = os.environ.get("FLOP_GATEWAY_UNIT", "hermes-gateway")
+_GW_ENV = {"XDG_RUNTIME_DIR": "/run/user/1000",
+           "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+           "HOME": "/data/home", "PATH": "/usr/local/bin:/usr/bin:/bin"}
+_gw_lock = threading.Lock()
+_gw_last = [0.0]
+
+
+def gateway_state():
+    """Is the Hermes assistant gateway alive? A wake is pointless if the bot process is dead."""
+    try:
+        done = subprocess.run(["systemctl", "--user", "is-active", GW_UNIT],
+                              capture_output=True, text=True, timeout=5,
+                              env={**os.environ, **_GW_ENV})
+        return done.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def gateway_revive():
+    """Restart the gateway when it is down, so tapping /wake actually revives the assistant."""
+    state = gateway_state()
+    if state == "active":
+        return {"gateway": state, "revived": False}
+    with _gw_lock:
+        state = gateway_state()
+        if state == "active":
+            return {"gateway": state, "revived": False}
+        now = time.time()
+        if now - _gw_last[0] < 20:
+            return {"gateway": state, "revived": False, "throttled": True}
+        _gw_last[0] = now
+        try:
+            subprocess.run(["systemctl", "--user", "restart", GW_UNIT],
+                           capture_output=True, text=True, timeout=60,
+                           env={**os.environ, **_GW_ENV})
+        except Exception:
+            pass
+        time.sleep(1.5)
+        return {"gateway": gateway_state(), "revived": True}
 
 
 def box_state():
@@ -351,6 +415,38 @@ def wake_all():
     boxes = load_boxes()
     with ThreadPoolExecutor(max_workers=len(boxes)) as pool:
         return list(pool.map(ping_box, boxes))
+
+
+
+def _boxkey(name):
+    table = {'wallete': 'wallete', 'walletf': 'walletf', '5walletb': 'walletb-new', 'walletc': 'frian',
+             'walletd': 'walletd', 'walletg': 'walletG', 'walleth': 'walletH', 'walleti': 'walletI',
+             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI', 'walletk': 'boxA'}
+    k = table.get(str(name).lower())
+    return os.path.join('/data/workspace/keys', k + '.key') if k else None
+
+
+def _resume_one(box):
+    name = str(box.get('name', ''))
+    kf = _boxkey(name)
+    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletk': 'boxA'}.get(name.lower(), name.lower())
+    if not kf or not os.path.exists(kf):
+        return {'name': esc(name), 'ok': False, 'detail': 'no key'}
+    try:
+        env = dict(os.environ)
+        env['INSTABOX_API_KEY'] = open(kf).read().strip()
+        r = subprocess.run(['instabox', 'resume', sb], capture_output=True, text=True, env=env, timeout=90)
+        out = ((r.stdout or '') + ' ' + (r.stderr or '')).strip()
+        ok = r.returncode == 0 and 'no sandbox' not in out.lower()
+        return {'name': esc(name), 'ok': ok, 'detail': esc(out.splitlines()[-1][:80] if out else '')}
+    except Exception as exc:
+        return {'name': esc(name), 'ok': False, 'detail': esc(str(exc)[:60])}
+
+
+def resume_all():
+    boxes = [b for b in load_boxes() if str(b.get('name', '')).lower() != 'walleta']
+    with ThreadPoolExecutor(max_workers=max(1, len(boxes))) as pool:
+        return list(pool.map(_resume_one, boxes))
 
 
 def claim_log():
@@ -635,7 +731,7 @@ def _settled_refresh_async():
     threading.Thread(target=work, daemon=True).start()
 
 
-def settled_fresh(max_age=120):
+def settled_fresh(max_age=25):
     """settled_payload() from a fresh cache; refetch only when stale.
 
     Single-flight: a page refresh can hit several views at once (ALL wallets asks 4 boxes, each
@@ -681,8 +777,7 @@ def _channels_all(addr):
 
 
 def _log_settles():
-    """Settlements confirmed by our own session_offer (ok:true JSON lines in snipe-*.log).
-    Used to keep totals live while the explorer is unreachable."""
+    """Settlements confirmed by our own session_offer (ok:true JSON lines in snipe-*.log)."""
     import glob
     out = []
     logs = sorted(glob.glob(os.path.join("/data/workspace/flop/logs", "snipe-*.log")),
@@ -720,13 +815,60 @@ def _log_settles():
     return out
 
 
+
+def _chain_settles(addr):
+    """Settlements of this wallet seen by chain_tracker (on-chain computeChannel.Settled events)."""
+    out = []
+    if not addr:
+        return out
+    try:
+        lines = []
+        for _f in ("/data/workspace/flop/logs/chain-settles.jsonl",
+                   "/data/workspace/flop/logs/chain-settles-ingest.jsonl"):
+            try:
+                with open(_f, "r", errors="replace") as fh:
+                    lines += fh.read().splitlines()[-4000:]
+            except OSError:
+                pass
+        if True:
+            for ln in lines:
+                ln = ln.strip()
+                if not ln.startswith("{"):
+                    continue
+                try:
+                    d = json.loads(ln)
+                except Exception:
+                    continue
+                if str(d.get("agent") or "") != addr:
+                    continue
+                gn = int(d.get("gn") or 0)
+                cid = str(d.get("channelId") or "")
+                if gn <= 0 or not cid:
+                    continue
+                esc = float(d.get("escrowFlop") or 0) or None
+                out.append({
+                    "channelId": cid, "escrowFlop": esc or 0.0,
+                    "model": "?", "modelHash": "",
+                    "miner": d.get("miner") or "", "minerName": "",
+                    "block": int(d.get("block") or 0), "atMs": int(d.get("at") or 0),
+                    "gn": gn,
+                    "voucher": float(d.get("voucher") or (min(esc, gn * 2e-8) if esc else gn * 2e-8)),
+                    "turns": None, "cooperative": bool(d.get("cooperative")),
+                    "marketKind": "chain", "chain": True,
+                })
+    except Exception:
+        pass
+    return out
+
+
 def _supplement_logs(payload):
     """Add locally-confirmed settlements the explorer does not list yet (explorer down)."""
     try:
         ch = payload.get("channels") or []
         have = set(str(c.get("channelId") or "").lower() for c in ch)
         added = 0
-        for c in _log_settles():
+        rows = list(_log_settles()) + list(_chain_settles(payload.get("address") or ""))
+        for c in rows:
             if c["channelId"].lower() not in have:
                 ch.append(c); have.add(c["channelId"].lower()); added += 1
         if added:
@@ -1142,6 +1284,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0].rstrip("/")
+        if path == "/api/chain-ingest":
+            self._chain_ingest()
+            return
+        if path == "/revive":
+            if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                self._json(403, {"error": "forbidden"})
+                return
+            self._json(200, gateway_revive())
+            return
         if path != "/claim":
             self._json(404, {"error": "not_found"})
             return
@@ -1173,6 +1324,61 @@ class Handler(BaseHTTPRequestHandler):
         self._json(202, {"status": "started", "logPath": log_path},
                    {"Retry-After": "30"})
 
+
+    def _chain_ingest(self):
+        """POST /api/chain-ingest  (header X-Ingest-Token) — rows from the local chain tracker."""
+        try:
+            tokf = "/data/workspace/flop/ingest.token"
+            want = open(tokf).read().strip() if os.path.exists(tokf) else ""
+            got = self.headers.get("X-Ingest-Token", "")
+            if not want or not got or not hmac.compare_digest(got, want):
+                self._json(403, {"error": "forbidden"})
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 4_000_000:
+                self._json(400, {"error": "bad_size"})
+                return
+            body = self.rfile.read(n)
+            try:
+                j = json.loads(body)
+            except Exception:
+                # maybe jsonl
+                j = [json.loads(l) for l in body.decode("utf-8", "replace").splitlines() if l.strip().startswith("{")]
+            rows = j.get("rows") if isinstance(j, dict) and "rows" in j else (j if isinstance(j, list) else [j])
+            out = "/data/workspace/flop/logs/chain-settles-ingest.jsonl"
+            have = set()
+            try:
+                with open(out, "r", errors="replace") as fh:
+                    for ln in fh:
+                        try:
+                            have.add(str(json.loads(ln).get("channelId") or "").lower())
+                        except Exception:
+                            pass
+            except OSError:
+                pass
+            added = 0
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "a", encoding="utf-8") as fh:
+                for r in rows:
+                    if not isinstance(r, dict):
+                        continue
+                    cid = str(r.get("channelId") or "").lower()
+                    if not cid or cid in have:
+                        continue
+                    try:
+                        gn = int(r.get("gn") or 0)
+                    except Exception:
+                        gn = 0
+                    if gn <= 0:
+                        continue
+                    r["ingested"] = int(time.time())
+                    fh.write(json.dumps(r) + "\n")
+                    have.add(cid)
+                    added += 1
+            self._json(200, {"ok": True, "added": added, "total": len(have)})
+        except Exception as e:
+            self._json(500, {"error": str(e)[:120]})
+
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         if path == "/api/wake-all":
@@ -1180,6 +1386,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "forbidden"})
                 return
             self._json(200, {"boxes": wake_all(), "at": wib_clock()})
+            return
+        if path == "/api/resume-all":
+            self._json(200, {"boxes": resume_all(), "at": wib_clock()})
             return
         if path == "/wake-all":
             self._send(200, PAGE_ALL.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
@@ -1245,7 +1454,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"running": running, **(state or {})})
             return
         if path == "/wake":
-            self._send(200, PAGE.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
+            try:
+                boot = json.dumps(status_snapshot())
+            except Exception:
+                boot = "null"
+            page = PAGE.replace("__BOT_URL__", BOT_URL).replace("__BOOT__", boot)
+            self._send(200, page.encode(), "text/html; charset=utf-8")
+            return
+        if path == "/revive":
+            if GATE_STATUS and not (VIEW_TOKEN and self._view_ok()):
+                self._json(403, {"error": "forbidden"})
+                return
+            self._json(200, gateway_revive())
             return
         self._send(200, b"ok\n", "text/plain; charset=utf-8")
 

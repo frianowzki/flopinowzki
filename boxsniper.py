@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Box sniper: poll 3 indexers fast, fire a session on the first eligible offer.
+
+Config via env (defaults are for the main wallet):
+  SNIPER_KEYSTORE, SNIPER_PASSFILE, FLOP_STATE, SNIPER_PROMPTDIR, SNIPER_LOGDIR,
+  SNIPER_LOG, SNIPER_CWD (node cwd), SNIPER_MAXC (default 3), SNIPER_MINESCROW
+  (default 10), SNIPER_MINDUR (default 900), SNIPER_ERA (default 64),
+  SNIPER_MODEL (default qwen/qwen3-14b), SNIPER_RPC.
+"""
+import json, time, urllib.request, subprocess, os, random
+from concurrent.futures import ThreadPoolExecutor
+
+MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
+DH = '0x7cc5e6b564d0c7ab77e8e0dbfe7a9ee7b1cbd70eb861e1f82bfed9ed398920f9'  # deepseek v4.1 flash 763B
+HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com']
+
+KEYSTORE = os.environ.get('SNIPER_KEYSTORE', '/data/workspace/flop/wallet.json')
+PASSFILE = os.environ.get('SNIPER_PASSFILE', '/data/workspace/flop/.keypass')
+STATE = os.environ.get('FLOP_STATE', '/data/workspace/flop')
+PROMPTDIR = os.environ.get('SNIPER_PROMPTDIR', '/data/workspace/flop/prompts')
+LOGDIR = os.environ.get('SNIPER_LOGDIR', '/data/workspace/flop/logs')
+SNPLOG = os.environ.get('SNIPER_LOG', LOGDIR + '/sniper.log')
+CWD = os.environ.get('SNIPER_CWD', '/tmp/v4')
+SESSION_JS = os.environ.get('SNIPER_SESSION_JS', '/tmp/v4/session_offer.mjs')
+MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
+MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
+MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
+ERA = os.environ.get('SNIPER_ERA', '64')
+RPC = os.environ.get('SNIPER_RPC', 'wss://testnet.flop.network')
+MINERS_DB = os.environ.get('SNIPER_MINERS_DB', '/data/workspace/flop/miners_db.json')
+
+EP = {}
+EP_TS = 0
+SEEN = set()
+BL = {}
+STL = {'ts': 0.0, 'set': set()}
+DB = {'ts': 0.0, 'db': {}}
+
+
+def log(m):
+    try:
+        with open(SNPLOG, 'a') as fh:
+            fh.write(time.strftime('%H:%M:%S ') + m + '\n')
+    except Exception:
+        pass
+
+
+def get(u, t=6):
+    return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'user-agent': 'x'}), timeout=t))
+
+
+def endpoints():
+    global EP, EP_TS
+    if EP and time.time() - EP_TS < 300:
+        return EP
+    for u in ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners']:
+        try:
+            d = get(u, 20)
+            for x in d.get('data') or d.get('miners') or []:
+                a = x.get('miner') or x.get('address') or ''
+                e = x.get('endpoint')
+                if a and isinstance(e, str) and e:
+                    EP[a] = e
+        except Exception:
+            pass
+    EP_TS = time.time()
+    return EP
+
+
+def miners_db():
+    if time.time() - DB['ts'] < 600 and DB['db']:
+        return DB['db']
+    try:
+        d = json.load(open(MINERS_DB))
+        if isinstance(d, dict):
+            DB['db'] = d
+            DB['ts'] = time.time()
+    except Exception:
+        pass
+    return DB['db']
+
+
+def settlers():
+    if time.time() - STL['ts'] < 300 and STL['set']:
+        return STL['set']
+    try:
+        d = get('https://testnet.flopscan.io/api/compute-channels?status=settled&limit=60', 15)
+        rows = d if isinstance(d, list) else (d.get('data') or [])
+        now = time.time()
+        st = set()
+        for r in rows:
+            ts = float(r.get('updatedAt') or 0) / 1000.0
+            m = r.get('miner')
+            if m and now - ts < 3600:
+                st.add(m)
+        if st:
+            STL['ts'] = now
+            STL['set'] = st
+    except Exception:
+        pass
+    return STL['set']
+
+
+def ds_direct():
+    out = []
+    for ep in ('https://ds0.20my7bga.flop.surf.computer', 'https://ds1.20my7bga.flop.surf.computer'):
+        try:
+            req = urllib.request.Request(ep + '/session/offer', data=b'{}',
+                                         headers={'content-type': 'application/json', 'user-agent': 'flopsniper'})
+            d = json.loads(urllib.request.urlopen(req, timeout=6).read())
+            if d.get('offer'):
+                out.append({'offer': d['offer'], 'minerSignature': d.get('minerSignature'), '_mh': DH})
+        except Exception:
+            pass
+    return out
+
+
+def poll_host(h):
+    rows = []
+    for mh in (DH, MH):
+        try:
+            d = get(h + '/api/session-offers?model=%s&limit=100' % mh, 5)
+            for r in (d.get('data') or []):
+                r['_mh'] = mh
+                rows.append(r)
+        except Exception:
+            pass
+    return h, rows
+
+
+HEAD = [0]
+HEAD_TS = [0.0]
+
+
+def head():
+    if time.time() - HEAD_TS[0] < 20 and HEAD[0] > 0:
+        return HEAD[0]
+    try:
+        d = get('https://testnet.flopscan.io/api/stats', 8)
+        h = int(d.get('latestBlockNumber') or 0)
+        if h > 0:
+            HEAD[0] = h
+            HEAD_TS[0] = time.time()
+    except Exception:
+        pass
+    return HEAD[0]
+
+
+def fire(h, o, dur, ep, esc):
+    m = o['miner']
+    e = ep.get(m)
+    if not e:
+        return None
+    is_deep = str(o.get('modelHash') or '').lower() == DH
+    model_arg = DH if is_deep else os.environ.get('SNIPER_MODEL', 'qwen/qwen3-14b')
+    pf = os.path.join(PROMPTDIR, 'prompt-vyn-%d.txt' % random.randint(1, 4))
+    lg = os.path.join(LOGDIR, 'snipe-%s.log' % time.strftime('%H%M%S'))
+    try:
+        pw = open(PASSFILE).read().strip()
+    except Exception:
+        pw = ''
+    try:
+        tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
+    except Exception:
+        tiptxt = '250000000000000000'
+    env = dict(os.environ, FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
+               FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE='120000000000000000',
+               FLOP_ERA_PERIOD=ERA)
+    cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
+           '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,
+           '--model', model_arg, '--max-tokens', '256',
+           '--turns', '6', *(['--policy-index', '1'] if is_deep else []),
+           '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
+           '--timeout', '3400', '--escrow', str(esc), '--prompt-file', pf]
+    log('fire %s dur=%d esc=%.2f%s' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else ''))
+    return subprocess.Popen(cmd, cwd=CWD, env=env, stdout=open(lg, 'w'),
+                            stderr=subprocess.STDOUT, start_new_session=True), lg
+
+
+def main():
+    log('boxsniper start keystore=%s maxc=%d' % (os.path.basename(KEYSTORE), MAXC))
+    ex = ThreadPoolExecutor(max_workers=3)
+    procs = []
+    last_fire = 0.0
+    GAP = 25.0
+    last_ep = 0
+    DS_LGS = set()   # logs of running DeepSeek sessions (cap DS concurrency)
+    while True:
+        try:
+            if time.time() - last_ep > 120:
+                last_ep = time.time()
+                import threading
+                threading.Thread(target=endpoints, daemon=True).start()
+            still = []
+            for pp, mm, lg in procs:
+                if pp.poll() is None:
+                    still.append((pp, mm, lg))
+                else:
+                    why = ''
+                    try:
+                        why = open(lg).read()[-4000:]
+                    except Exception:
+                        pass
+                    if 'session/info failed' in why:
+                        BL[mm] = time.time() + 1800
+                        log('blacklist %s 30m (session/info)' % mm[:8])
+                    elif 'used/expired before submit' in why or 'no live signed offer' in why:
+                        BL[mm] = time.time() + 600
+                        log('cooldown %s 10m (%s)' % (mm[:8], 'offer-gone'))
+                    log('session ended rc=%s' % pp.returncode)
+                    GAP = 8.0 if time.time() - last_fire < 90 else 25.0
+            procs = still
+            DS_LGS.intersection_update({x[2] for x in procs})
+            if len(procs) >= MAXC or (procs and time.time() - last_fire < GAP):
+                time.sleep(0.5)
+                continue
+            results = list(ex.map(poll_host, HOSTS))
+            try:
+                _dd = ds_direct()
+                if _dd:
+                    results.append((HOSTS[0], _dd))
+            except Exception:
+                pass
+            ep = endpoints()
+            st = settlers()
+            db = miners_db()
+            cands = []
+            for h, rows in results:
+                for r in rows:
+                    o = r.get('offer') or {}
+                    m = o.get('miner')
+                    n = str(o.get('nonce'))
+                    if not m or m not in ep or n in SEEN or (BL.get(m, 0) > time.time()):
+                        continue
+                    me = int(o.get('minEscrow') or 0) / 1e18
+                    dur = int(o.get('maxDuration') or 0)
+                    exp = int(o.get('expiry') or 0)
+                    hd = head()
+                    if me > MINESCROW or dur < MINDUR or (hd and exp and exp < hd + 10):
+                        SEEN.add(n)
+                        continue
+                    dbi = db.get(m) or {}
+                    snap = int(dbi.get('snap_max') or 0)
+                    good = 1 if (m in st or snap >= 7900) else 0
+                    cands.append((0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
+            cands.sort()
+            fired = False
+            for pri, _, _, _, n, h, o, dur in cands:
+                if sum(1 for x in procs if x[1] == o.get('miner')) >= 1:
+                    continue
+                minme = int(o.get('minEscrow') or 0) / 1e18
+                sn = int((db.get(o.get('miner')) or {}).get('snap_max') or 0)
+                # escrow only needs to cover the miner's minimum + the voucher we actually expect to earn
+                is_d = str(o.get('modelHash') or '').lower() == DH
+                if is_d:
+                    continue   # DeepSeek trial runs on main only (escrow ~100 FLOP)
+                # expected G_n / voucher for this channel (duration-scaled turns x measured gN per turn)
+                if is_d:
+                    turns_est = min(1024, int(dur * 1.57 / 18)); gnt = 12e6   # DS 763B full prompt: measured 12M gN/turn
+                else:
+                    turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
+                mt = int(o.get('maxTurns') or 0)
+                if mt and mt < 30:   # <40 turns cannot reach ~0.5 voucher -> skip
+                    log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
+                    continue
+                if mt: turns_est = min(turns_est, mt)
+                exp_gn = turns_est * gnt
+                want = round(exp_gn * 2e-8, 2)
+                if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip
+                    log('skip %s minEsc=%.2f vs expV=%.2f' % (str(o.get('miner'))[:8], minme, want))
+                    continue
+                # allowance wait = expGn / snapshotCap blocks after turns: skip miners whose snap is too low
+                # (settlement needs gn <= snap * elapsedBlocks; low snap = long idle wait)
+                if sn > 0 and exp_gn / sn > max(200, (dur - 280) * 0.6):
+                    log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
+                    continue
+                esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
+                log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
+                p2 = fire(h, o, dur, ep, esc)
+                if p2:
+                    p, lg = p2
+                    SEEN.add(n)
+                    procs.append((p, o['miner'], lg))
+                    if is_d: DS_LGS.add(lg)
+                    last_fire = time.time()
+                    GAP = GAP + random.random() * 15.0  # stagger box fires
+                    fired = True
+                    break
+            if not fired:
+                time.sleep(0.12)
+        except Exception as e:
+            log('err ' + str(e)[:90])
+            time.sleep(1)
+
+
+main()

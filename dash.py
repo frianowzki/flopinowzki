@@ -116,11 +116,23 @@ def running(pattern):
 # ---------------------------------------------------------------- chain reads
 def balance():
     def go():
-        p = subprocess.run([FLOP, "--network", "testnet", "balance", ADDRESS],
-                           capture_output=True, text=True, timeout=45)
-        m = re.search(r"free\s+(\d+)", p.stdout or "")
-        return round(int(m.group(1)) / 1e18, 6) if m else None
-    return cached("balance", 30, go)
+        # fast path: one RPC read through node/baladdr.mjs (~2 s); the flop CLI can hang a minute
+        try:
+            p = subprocess.run([NODE, WORK + "/node/baladdr.mjs", ADDRESS], capture_output=True,
+                               text=True, timeout=25, cwd=WORK + "/node")
+            d = json.loads((p.stdout or "").strip().splitlines()[-1])
+            if d.get("ok"):
+                return round(float(d["freeFlop"]), 6)
+        except Exception:
+            pass
+        try:
+            p = subprocess.run([FLOP, "--network", "testnet", "balance", ADDRESS],
+                               capture_output=True, text=True, timeout=20)
+            m = re.search(r"free\s+(\d+)", p.stdout or "")
+            return round(int(m.group(1)) / 1e18, 6) if m else None
+        except Exception:
+            return None
+    return cached("balance", 180, go)
 
 
 def fees():
@@ -165,7 +177,7 @@ def fees():
                 "samples": samples,
                 "openFeeFlop": None if mult is None else round(base * mult, 4),
                 "settleFeeFlop": None if mult is None else round(base * mult * 0.6, 4)}
-    return cached("fees", 30, go)
+    return cached("fees", 180, go)
 
 
 def faucet():
@@ -185,7 +197,7 @@ def faucet():
                 "claimPath": (ch.get("agentClaims") or {}).get("path"),
                 "pools": {k: v for k, v in pools.items() if isinstance(v, dict)},
                 "asOf": lim.get("asOf")}
-    return cached("faucet", 45, go)
+    return cached("faucet", 180, go)
 
 
 def channels():
@@ -211,7 +223,7 @@ def channels():
                 "settled": len([c for c in out if c["status"] == "settled" and c["payment"] == "PAID"]),
                 "lockedFlop": round(sum(c["escrowFlop"] or 0 for c in locked), 6),
                 "expired": len([c for c in out if c["expired"]])}
-    return cached("channels", 60, go)
+    return cached("channels", 300, go)
 
 
 def vouchers():
@@ -251,7 +263,7 @@ def vouchers():
         return {"total": round(total, 6) if priced else None,
                 "rows": rows, "samples": len(rows), "priced": len(priced),
                 "note": None if priced else "pricePerGn is cleared once a channel settles"}
-    return cached("vouchers", 120, go)
+    return cached("vouchers", 300, go)
 
 
 def spenders():
@@ -279,7 +291,7 @@ def spenders():
                 continue
         out.sort(key=lambda r: r["at"] or 0, reverse=True)
         return {"rows": out[:40], "at": int(time.time())}
-    return cached("spenders", 60, go)
+    return cached("spenders", 180, go)
 
 
 # ---------------------------------------------------------------- local state
@@ -844,7 +856,7 @@ def pool_state():
                      "body": (last.get("body") or "")[:90]}}
         except Exception as exc:
             return {"up": False, "error": str(exc)[:80]}
-    return cached("pool", 20, go)
+    return cached("pool", 120, go)
 
 
 def snapshot():
@@ -1613,6 +1625,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def _warmer():
+    """keep the snapshot caches hot: a cold /api/state walks the chain for ~60-80 s"""
+    while True:
+        try:
+            snapshot()
+        except Exception:
+            pass
+        time.sleep(45)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=_warmer, daemon=True).start()
     threading.Thread(target=_board_refresh, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

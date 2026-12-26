@@ -175,18 +175,24 @@ async function main() {
     const usedNonces = new Set()
     const pickOffer = async () => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
+      const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0 }
+      const firsts = []
       for (const cand of await offersWithRetry()) {
+        dbg.n++
         const offer = cand.offer
-        if (offer.forward || offer.miner !== miner) continue
-        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) continue
-        if (!(offer.minEscrow <= maxFlop) || !(offer.maxDuration >= rt.maxDuration)) continue
-        if (Number(offer.expiry) <= head + 5 || usedNonces.has(String(offer.nonce))) continue
+        if (offer.forward || offer.miner !== miner) { dbg.fwd++; continue }
+        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) { dbg.mod++; continue }
+        if (!(offer.minEscrow <= maxFlop)) { dbg.esc++; if (firsts.length < 3) firsts.push('esc ' + offer.minEscrow + '>' + maxFlop); continue }
+        if (!(offer.maxDuration >= rt.maxDuration)) { dbg.dur++; if (firsts.length < 3) firsts.push('dur ' + offer.maxDuration + '<' + rt.maxDuration); continue }
+        if (Number(offer.expiry) <= head + 5) { dbg.exp++; if (firsts.length < 3) firsts.push('exp ' + offer.expiry + '<=' + (head + 5)); continue }
+        if (usedNonces.has(String(offer.nonce))) { dbg.usedn++; continue }
         try {
           const used = await api.query.computeChannel.usedOfferNonces(miner, offer.nonce)
           if (used.isSome) { usedNonces.add(String(offer.nonce)); continue }
         } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
         return cand
       }
+      log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
     }
     let signed = await pickOffer()
@@ -442,10 +448,16 @@ async function main() {
         if (budgetGn > 0) {
           const isDeepM = /7cc5e6b5|deepseek/i.test(String(model || '') + ' ' + String(MODELN || ''))
           // deepseek 763B: measured 1.04M gN/turn (ms 13-37s) -> allow many more turns inside the same maxDuration
-          const MAXT = Math.max(12, Math.min(isDeepM ? 1024 : 96, Math.floor(maxDur * 1.57 / (isDeepM ? 18 : 90))))
-          const CAL = (isDeepM ? 0.58 : 1.32)
+          const offerMaxT = Number((signed && signed.offer && signed.offer.maxTurns) || 0)
+          const maxByDur = Math.floor(maxDur * 1.57 / (isDeepM ? 18 : 20))
+          // measured chain gN per full-prompt turn: Qwen 1.28M (gnFull 1.89M -> 0.70), DeepSeek 12M (-> 6.35)
+          const CAL = (isDeepM ? 6.35 : 0.70)
+          const capT = Math.max(1, Math.min(1024, offerMaxT > 0 ? Math.min(maxByDur, offerMaxT) : maxByDur))
+          // prefer a full prompt: use only as many turns as the budget needs (faster cycle, bigger gN/turn)
+          const fitT = Math.floor(budgetGn / (gnFull * CAL))
+          const MAXT = Math.max(4, Math.min(capT, fitT > 0 ? fitT : capT))
           if (budgetGn >= MAXT * gnFull * CAL) {
-            if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full, snap=${snap})`); turns = MAXT }
+            if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
           } else {
             let lo = 2000, hi = prompt.length
             while (lo < hi) {
@@ -548,6 +560,8 @@ async function main() {
 
 
     const turnStartBlock = (await api.rpc.chain.getHeader()).number.toNumber()
+    let _prevHdr = turnStartBlock
+    const _turnBlks = []
     const receipts = []
     for (let i = 0; i < turns; i++) {
       const request = { version: 'flop.chat-turn.v1', model: modelReq, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
@@ -575,20 +589,31 @@ async function main() {
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
       if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
       // adaptive: keep enough blocks to finish the remaining turns, wait the allowance and close
-      if (i + 1 < turns) {
+      if (i + 1 < turns && i + 1 >= 40) {   // only after 20 turns: latency samples are meaningful then
         try {
           const hdr = (await api.rpc.chain.getHeader()).number.toNumber()
+          _turnBlks.push(Math.max(1, hdr - _prevHdr)); _prevHdr = hdr
           const endBlock = Number(openedCh.openedAt) + Number(openedCh.maxDuration)
           const left = endBlock - hdr
-          const avgBlk = Math.max(1, (hdr - turnStartBlock) / (i + 1))
-          const avgGn = session.aggregateGn() / (i + 1)
-          const needWait = snapRate > 0 ? Math.ceil(avgGn * turns / snapRate) : 0
-          const needMore = Math.ceil((turns - 1 - i) * avgBlk)
-          if (left < needMore + needWait + 80 || Date.now() - started > timeoutMs - 90000) {
-            log(`adaptive stop at turn ${i + 1}/${turns}: left=${left} need~${needMore + needWait + 80} blocks elapsed=${Math.round((Date.now() - started) / 1000)}s`)
+          const sorted = _turnBlks.slice().sort((a, b) => a - b)
+          const avgBlk = sorted[Math.floor(sorted.length / 2)] || 1   // median: immune to one slow turn
+          const avgGn = Number(session.aggregateGn()) / (i + 1)
+          // each extra turn costs: its own blocks + the allowance blocks it still owes (avgGn / snapRate).
+          // fill whatever is left of the window (was: stop as soon as the PLANNED turns would not fit).
+          const perTurn = avgBlk + (snapRate > 0 ? avgGn / snapRate : 0)
+          const affordable = Math.floor((left - 40) / perTurn)
+          if (i === 0) log(`adaptive calc: left=${left} avgBlk=${avgBlk.toFixed(1)} perTurn=${perTurn.toFixed(1)} affordable=${affordable} turns=${turns}`)
+          if (Date.now() - started > timeoutMs - 90000) {
+            log(`adaptive stop at turn ${i + 1}/${turns}: timeout guard elapsed=${Math.round((Date.now() - started) / 1000)}s`)
             turns = i + 1
+          } else if (affordable <= 0) {
+            log(`adaptive stop at turn ${i + 1}/${turns}: no room left (left=${left} perTurn=${perTurn.toFixed(1)})`)
+            turns = i + 1
+          } else if (i + 1 + affordable < turns) {
+            log(`adaptive trim turns ${turns} -> ${i + 1 + affordable} at turn ${i + 1} (left=${left} perTurn=${perTurn.toFixed(1)})`)
+            turns = i + 1 + affordable
           }
-        } catch (e) {}
+        } catch (e) { log('adaptive err ' + String(e?.message || e).slice(0, 100)) }
       }
     }
 
