@@ -160,6 +160,12 @@ def main():
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
     MAXC = 12
+    def _dyn_maxc():
+        try:
+            with open('/data/workspace/flop/state/maxc_main.txt') as fh:
+                return max(4, min(30, int(float(fh.read().strip()))))
+        except Exception:
+            return MAXC
     last_fire = 0.0
     GAP = 6.0
     last_ep = 0
@@ -186,7 +192,7 @@ def main():
                     log('session ended rc=%s' % pp.returncode)
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if len(procs) >= MAXC or (procs and time.time() - last_fire < GAP):
+            if len(procs) >= _dyn_maxc() or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             try:
@@ -228,7 +234,7 @@ def main():
             fired = False
             for pri, _bud, _sn2, _dur2, _exp, n, h, o, dur in cands:
                 # don't pile reservations on one miner: cap concurrent sessions per miner
-                if sum(1 for x in procs if x[1] == o.get('miner')) >= 3:
+                if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
                 sn = int((db.get(o.get('miner')) or {}).get('snap_max') or 0)
@@ -242,18 +248,18 @@ def main():
                 else:
                     turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
-                if mt and mt < 30:   # <40 turns cannot reach ~0.5 voucher -> skip
+                if mt and mt < 10:   # 20-turn offers are worth ~0.4-0.5 voucher; only skip tiny ones
                     log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
                     continue
                 if mt: turns_est = min(turns_est, mt)
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
-                if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip
+                if minme > max(60.0, want * 30.0):   # miner wants a huge lock for a tiny voucher -> skip
                     log('skip %s minEsc=%.2f vs expV=%.2f' % (str(o.get('miner'))[:8], minme, want))
                     continue
                 # allowance wait = expGn / snapshotCap blocks after turns: skip miners whose snap is too low
                 # (settlement needs gn <= snap * elapsedBlocks; low snap = long idle wait)
-                if sn > 0 and exp_gn / sn > max(200, (dur - 280) * 0.6):
+                if sn > 0 and exp_gn / sn > max(400, (dur - 280) * 2.5):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
@@ -265,7 +271,7 @@ def main():
                     procs.append((p, o['miner'], lg))
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
-                    GAP = 6.0 + random.random() * 6.0  # stagger: never fire every box at once
+                    GAP = 3.0 + random.random() * 3.0  # stagger: never fire every box at once
                     fired = True
                     break
             if not fired:

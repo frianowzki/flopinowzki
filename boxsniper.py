@@ -23,6 +23,12 @@ SNPLOG = os.environ.get('SNIPER_LOG', LOGDIR + '/sniper.log')
 CWD = os.environ.get('SNIPER_CWD', '/tmp/v4')
 SESSION_JS = os.environ.get('SNIPER_SESSION_JS', '/tmp/v4/session_offer.mjs')
 MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
+def dyn_maxc():
+    try:
+        with open('/data/workspace/flop/state/maxc_box.txt') as fh:
+            return max(4, min(30, int(float(fh.read().strip()))))
+    except Exception:
+        return MAXC
 MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
 MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
 ERA = os.environ.get('SNIPER_ERA', '64')
@@ -73,7 +79,7 @@ def miners_db():
     try:
         d = json.load(open(MINERS_DB))
         if isinstance(d, dict):
-            DB['db'] = d.get('miners', d) if isinstance(d.get('miners'), dict) else d
+            DB['db'] = d
             DB['ts'] = time.time()
     except Exception:
         pass
@@ -157,12 +163,8 @@ def fire(h, o, dur, ep, esc):
     lg = os.path.join(LOGDIR, 'snipe-%s.log' % time.strftime('%H%M%S'))
     try:
         pw = open(PASSFILE).read().strip()
-    except Exception as ex:
-        log('fire %s skipped: passfile: %s' % (m[:8], str(ex)[:80]))
-        return None
-    if not pw:
-        log('fire %s skipped: empty passfile' % m[:8])
-        return None
+    except Exception:
+        pw = ''
     try:
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
@@ -177,11 +179,8 @@ def fire(h, o, dur, ep, esc):
            '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
            '--timeout', '3400', '--escrow', str(esc), '--prompt-file', pf]
     log('fire %s dur=%d esc=%.2f%s' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else ''))
-    fh = open(lg, 'w')
-    p = subprocess.Popen(cmd, cwd=CWD, env=env, stdout=fh,
-                         stderr=subprocess.STDOUT, start_new_session=True)
-    fh.close()   # child keeps its duplicated fd
-    return p, lg
+    return subprocess.Popen(cmd, cwd=CWD, env=env, stdout=open(lg, 'w'),
+                            stderr=subprocess.STDOUT, start_new_session=True), lg
 
 
 def main():
@@ -218,7 +217,7 @@ def main():
                     GAP = 8.0 if time.time() - last_fire < 90 else 25.0
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if len(procs) >= MAXC or (procs and time.time() - last_fire < GAP):
+            if len(procs) >= dyn_maxc() or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             results = list(ex.map(poll_host, HOSTS))
@@ -281,7 +280,7 @@ def main():
                 if sn > 0 and exp_gn / sn > max(200, (dur - 280) * 0.6):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MINESCROW, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
+                esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 p2 = fire(h, o, dur, ep, esc)
                 if p2:
@@ -290,7 +289,7 @@ def main():
                     procs.append((p, o['miner'], lg))
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
-                    GAP = 25.0 + random.random() * 15.0  # stagger box fires
+                    GAP = GAP + random.random() * 15.0  # stagger box fires
                     fired = True
                     break
             if not fired:
