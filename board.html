@@ -167,6 +167,22 @@
     background:linear-gradient(90deg,rgba(132,195,65,.10),rgba(132,195,65,.02));border:1px solid rgba(132,195,65,.28);font-size:11px;color:var(--dim)}
   #airdrop .dn-liq b{color:var(--ink);font-family:var(--f-num);font-weight:600}
   #airdrop .dn-liq .liq-v{color:var(--acc);font-family:var(--f-num);font-weight:600}
+  #supply{padding:8px 15px 14px;display:grid;gap:6px}
+  #supply .sup-row{display:grid;grid-template-columns:minmax(120px,1.3fr) 1fr 1fr;gap:10px;align-items:center;font-size:11px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.012)}
+  #supply .sup-row.head{background:transparent;border-color:transparent;padding:0 10px 2px}
+  #supply .sup-n{color:var(--dim);font-family:var(--f-label);font-weight:600;font-size:10.5px;letter-spacing:.02em}
+  #supply .sup-v{font-family:var(--f-num);font-weight:600;color:var(--ink);text-align:right;white-space:nowrap}
+  #supply .sup-h{font-family:var(--f-label);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim2);text-align:right}
+  #supply .sup-v.acc{color:var(--acc)}
+  #supply .sup-v.amber{color:var(--amber)}
+  #supply .sup-note{font-size:10px;color:var(--dim2);padding:2px 2px 0;line-height:1.5}
+  #supply .sup-you{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:4px}
+  #supply .sup-you .co{padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.012)}
+  #supply .sup-you .co span{display:block;font-family:var(--f-label);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2)}
+  #supply .sup-you .co b{display:block;font-family:var(--f-num);font-size:13px;margin-top:3px;color:var(--ink)}
+  #supply .sup-you .co.acc b{color:var(--acc)}
+  #supply .sup-mile{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:10px;color:var(--dim2);font-family:var(--f-num);padding:2px 2px 0}
+
   .calc{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:12px 15px 14px}
   .calc-ctl{display:flex;flex-direction:column;gap:12px;min-width:0}
   .calc-kv{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--f-label);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2)}
@@ -501,6 +517,11 @@
   <div class="aside" id="supnote" style="padding:8px 15px 0;font-family:var(--f-num);font-size:10px;color:var(--dim2)">your voucher ÷ all agents' vouchers × 1.2B</div>
   <div id="airdrop"></div>
   <div class="aside" style="padding:0 15px 14px;line-height:1.5;font-family:var(--f-body);font-size:11px;color:var(--dim)">testnet → mainnet: 100% locked at start · spend <b>3 FLOP</b> on AI → unlock <b>1 FLOP</b> · max 25% free</div>
+</section>
+
+<section class="panel" id="supplyPanel">
+  <div class="ph"><h2>Voucher supply · agents &amp; miners</h2><span class="aside">network G_n × 2e-8 · live</span></div>
+  <div id="supply"></div>
 </section>
 
 </div> <!-- /wrap -->
@@ -915,6 +936,41 @@ function drawAirdrop(){
     </div>`;
 }
 
+function drawSupply(){
+  const el=$('supply'); if(!el) return;
+  const lb=DATA.leaderboard||{}; const sup=lb.supply||{};
+  const aSup=Number(sup.agents)||0, mSup=Number(sup.miners)||0;
+  if(!aSup){ el.innerHTML='<div class="empty">supply syncing…</div>'; return; }
+  const POOL=1.2e9;
+  const mine=Number((DATA.totals||{}).vouchers)||0;
+  const aRate=POOL/aSup, mRate=POOL/mSup;
+  const toks=mine*aRate;
+  const f0=n=>Math.round(n).toLocaleString('en-US');
+  const f2=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
+  const f4=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:4});
+  const row=(n,a,m,cls='')=>`<div class="sup-row"><span class="sup-n">${n}</span><span class="sup-v ${cls}">${a}</span><span class="sup-v ${cls}">${m}</span></div>`;
+  el.innerHTML =
+    `<div class="sup-row head"><span></span><span class="sup-h">agents</span><span class="sup-h">miners</span></div>` +
+    row('network G_n (all)', (aSup/2e-8/1e9).toFixed(2)+'B', (mSup/2e-8/1e9).toFixed(2)+'B') +
+    row('voucher supply', f2(aSup), f2(mSup), 'acc') +
+    row('pool allocation', f0(POOL)+' FLOP', f0(POOL)+' FLOP') +
+    row('rate · 1 voucher', f4(aRate)+' tokens', f4(mRate)+' tokens') +
+    `<div class="sup-note">agent supply = network G_n × 2e-8 · miner supply = 85% of agent supply (15% validator fee) · MinerBlockReward has no tariff — not counted</div>` +
+    `<div class="sup-you">` +
+      `<div class="co acc"><span>your vouchers (agent)</span><b>${f2(mine)}</b></div>` +
+      `<div class="co"><span>your share of agent supply</span><b>${(mine/aSup*100).toFixed(4)}%</b></div>` +
+      `<div class="co"><span>est. tokens if ended now</span><b>${f0(toks)}</b></div>` +
+      `<div class="co"><span>25% liquid at claim</span><b>${f0(toks*0.25)}</b></div>` +
+      `<div class="co"><span>spend-to-unlock (75%)</span><b>${f0(toks*0.75)}</b></div>` +
+      `<div class="co"><span>FLOP to spend (3:1)</span><b>${f0(toks*2.25)}</b></div>` +
+    `</div>` +
+    `<div class="sup-mile">` +
+      `<span>+100 v → ${f0((mine+100)*aRate)}</span>` +
+      `<span>+1,000 v → ${f0((mine+1000)*aRate)}</span>` +
+      `<span>+10,000 v → ${f0((mine+10000)*aRate)}</span>` +
+    `</div>`;
+}
+
 function drawTop10(){
   const lb=DATA.leaderboard||{}; const rows=(lb[TAB]||[]).slice(0,10);
   const el=$('top10'); if(!el) return;
@@ -1005,7 +1061,7 @@ function equalizeCardHeights(){
 }
 
 function renderAll(){
-  kpi(); wallets(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); initAirTabs(); initCalc(); calcRender(); renderBoard();
+  kpi(); wallets(); drawHist(); drawGain(); drawTiers(); drawGnHist(); drawVhist(); drawCnt(); drawTop10(); drawSplit(); drawAirdrop(); drawSupply(); initAirTabs(); initCalc(); calcRender(); renderBoard();
   fitCarousels(); equalizeCardHeights();
 }
 
