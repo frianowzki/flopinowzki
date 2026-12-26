@@ -85,7 +85,7 @@ async function resolveIdentityManual(api, model, polIdx) {
 async function main() {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
-  const api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
+  let api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
   const started = Date.now()
   let session = null
   let channelId = null
@@ -118,12 +118,21 @@ async function main() {
     const feeAt = Number(multRaw.toString()) / 1e18
     if (feeAt > feeCeiling) throw new Error(`fee multiplier ${feeAt.toFixed(2)}x above ceiling ${feeCeiling}x`)
 
-    const rt = await createDirectSessionRuntime({
+    const mkRt = () => createDirectSessionRuntime({
       api, signer: account, miner, model, maxFlop,
       maxDurationSeconds: durationSec, via: 'offer', endpoint,
       indexerUrl: flag('indexer', 'https://mailbox.testnet.flop.network'),
       maxFeeMultiplierRaw: BigInt(Math.round(feeCeiling)) * 10n ** 18n,
     })
+    let rt = await mkRt()
+    // the Cloudflare-fronted wss drops the socket now and then: rebuild provider + runtime instead of giving up
+    const reconnect = async () => {
+      log('rpc reconnect: rebuilding provider')
+      try { await api.disconnect() } catch (e) {}
+      api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
+      rt = await mkRt()
+      log('rpc reconnected')
+    }
     let identity
     try { identity = await rt.resolveIdentity() } catch (e) {
       const pi = flag('policy-index', '')
@@ -516,7 +525,10 @@ async function main() {
           const msg = String(e?.message || e)
           snapErrs++
           log(`snapshot retry ${snapErrs}: ${msg.slice(0, 120)}`)
-          if (snapErrs > 15) throw new Error(`snapshot unavailable after ${snapErrs} retries: ${msg.slice(0, 120)}`)
+          if (/WebSocket|not connected|disconnected|Failed WS|socket/i.test(msg)) {
+            try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
+          }
+          if (snapErrs > 40) throw new Error(`snapshot unavailable after ${snapErrs} retries: ${msg.slice(0, 120)}`)
           await sleepMs(Math.min(15000, 3000 * (1 + (snapErrs % 4))))
           continue
         }
@@ -550,6 +562,9 @@ async function main() {
           const m = String(e?.message || e)
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcile|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 140)} — retry in 5s`)
+            if (/WebSocket|not connected|disconnected|Failed WS/i.test(m)) {
+              try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
+            }
             await sleepMs(5000); continue
           }
           throw e
