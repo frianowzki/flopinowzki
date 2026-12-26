@@ -279,9 +279,24 @@ async function main() {
     openLockDir = `/tmp/flop-openlock-${account.address}`
     let openLockHeld = false
     for (let li = 0; li < 600 && !openLockHeld; li++) {
-      try { mkdirSync(openLockDir); openLockHeld = true; break } catch (e) {
-        // stale lock (owner killed / crashed): take it over after 180s
-        try { if (Date.now() - statSync(openLockDir).mtimeMs > 900000) { rmSync(openLockDir, { recursive: true, force: true }); continue } } catch {}
+      try {
+        mkdirSync(openLockDir)
+        try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
+        openLockHeld = true; break
+      } catch (e) {
+        // stale lock: owner process is gone (killed / crashed) -> take over at once;
+        // otherwise only after the long safety window
+        try {
+          let ownerDead = false
+          try {
+            const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+            if (_p > 0) { try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true } }
+          } catch {}
+          if (ownerDead || Date.now() - statSync(openLockDir).mtimeMs > 900000) {
+            log(`open lock stale (ownerDead=${ownerDead}) — taking over`)
+            rmSync(openLockDir, { recursive: true, force: true }); continue
+          }
+        } catch {}
         await new Promise((r) => setTimeout(r, 1000))
       }
     }
