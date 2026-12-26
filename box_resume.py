@@ -46,11 +46,14 @@ def main():
         try:
             r = subprocess.run(['instabox', 'ls', '--json'], capture_output=True, text=True, env=env, timeout=120)
             boxes = json.loads(r.stdout)
+            if r.returncode != 0 or not isinstance(boxes, list):
+                log('%s ls rc=%s %s' % (name, r.returncode, (r.stderr or r.stdout).strip()[:120]))
+                continue
         except Exception as e:
             log('%s ls failed: %s' % (name, str(e)[:80]))
             continue
         for b in boxes:
-            if b.get('name') != name:
+            if not isinstance(b, dict) or b.get('name') != name:
                 continue
             if b.get('state') == 'suspended':
                 cd = parse(b.get('cooldownUntil'))
