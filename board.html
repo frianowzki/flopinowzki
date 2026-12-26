@@ -546,6 +546,14 @@
     .co b{font-size:15px}
     .xcard .xt{font-size:9px}
   }
+
+  /* ==== explore card label symmetry ==== */
+  .xcard .xmain{gap:4px}
+  .xcard .xhead{min-height:15px}
+  .xcard .xt{display:block;line-height:1.2;min-height:11px}
+  .xcard .xv{display:flex;align-items:center;min-height:22px;line-height:1.15}
+  .xcard .xs{display:flex;align-items:center;min-height:14px;line-height:1.2}
+  .xcard .xmore{margin-top:2px;line-height:1.2}
 </style>
 </head>
 <body>
@@ -1271,10 +1279,10 @@ function drawExplore(){
     {key:'gain', t:'Voucher gain', s:'per hour · 24h', v:fmt(gainHr,2)+' v', mini:barMini(dS.slice(-14),'var(--acc)'), col:'var(--acc)'},
     {key:'air', t:'Airdrop estimate', s:'1.2B FLOP pool', v:fmt(vou,1)+' v', mini:donutMini(ws.map(w=>({v:Number(w.vouchers||0),c:COLOR[w.name]||'#84C341'}))), col:'var(--amber)'},
     {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)'},
-    {key:'gn', t:'Work G_n', s:'+ voucher / session', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)'},
-    {key:'cnt', t:'Settled channels', s:'+ split by wallet', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272'},
-    {key:'calc', t:'Airdrop value calc', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsdFull(uv25), mini:'', col:'var(--mint)', vc:'var(--amber)'},
-    {key:'supply', t:'Voucher supply', s:'agents · live', v:fmt0(lbSup), mini:donutMini([{v:1,c:'#22d3ee'}]), col:'#22d3ee'},
+    {key:'gn', t:'Work G_n', s:'cumulative 24h', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)'},
+    {key:'cnt', t:'Settled channels', s:'cumulative 24h', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272'},
+    {key:'calc', t:'Airdrop value', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsdFull(uv25), mini:'', col:'var(--mint)', vc:'var(--amber)'},
+    {key:'supply', t:'Voucher supply', s:'agents & miners', v:fmt0(lbSup), mini:donutMini([{v:1,c:'#22d3ee'}]), col:'#22d3ee'},
     {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)'},
   ];
   if(XORDER.length) items.sort((a,b)=>{ const ia=XORDER.indexOf(a.key), ib=XORDER.indexOf(b.key); return (ia<0?1e6:ia)-(ib<0?1e6:ib); });
