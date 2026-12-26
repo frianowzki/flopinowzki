@@ -110,7 +110,7 @@ const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v};
 async function load(){
   let j=null;
   try{
-    const r = await fetch('/api/status',{cache:'no-store'});
+    const r = await fetch('/api/status'+location.search,{cache:'no-store'});
     j = await r.json();
   }catch(e){ j = window.__BOOT; }
   if(!j){ set('s','no answer yet, tap refresh'); return; }
@@ -125,7 +125,7 @@ async function load(){
     set('s','machine is up · updated ' + (j.age_s ?? 0) + 's ago');
     if (j.gateway && j.gateway !== 'active') {
       set('s','assistant down — reviving...');
-      const rr = await fetch('/revive',{method:'POST',cache:'no-store'});
+      const rr = await fetch('/revive'+location.search,{method:'POST',cache:'no-store'});
       const rj = await rr.json().catch(()=>({}));
       set('gw', rj.gateway ?? 'reviving');
       if (rj.gateway === 'active') { set('s','assistant revived'); setTimeout(load, 1500); return; }
@@ -177,7 +177,7 @@ async function load(){
   const sum=document.getElementById('sum'), list=document.getElementById('list');
   sum.textContent='poking every box...';
   try{
-    const j = await (await fetch('/api/wake-all',{cache:'no-store'})).json();
+    const j = await (await fetch('/api/wake-all'+location.search,{cache:'no-store'})).json();
     const okc = j.boxes.filter(b=>b.ok).length;
     sum.textContent = okc + '/' + j.boxes.length + ' awake · ' + j.at;
     list.innerHTML = j.boxes.map(b=>`
