@@ -1538,6 +1538,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/board":
             self._j(board_payload())
             return
+        if path == "/board-banner.jpg":
+            try:
+                with open(WORK + "/banner.jpg", "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                self._send(404, b"not found", "text/plain")
+                return
+            self._send(200, data, "image/jpeg")
+            return
         self._send(200, PAGE.encode(), "text/html; charset=utf-8")
 
     def do_POST(self):

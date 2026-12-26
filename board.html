@@ -554,6 +554,18 @@
   .xcard .xv{display:flex;align-items:center;min-height:22px;line-height:1.15}
   .xcard .xs{display:flex;align-items:center;min-height:14px;line-height:1.2}
   .xcard .xmore{margin-top:2px;line-height:1.2}
+
+  /* ==== hero banner: smooth fade into page background ==== */
+  .hero{position:relative;margin:2px 0 12px;border-radius:18px;overflow:hidden;background:var(--bg)}
+  .hero img{display:block;width:100%;height:clamp(140px,24vw,300px);object-fit:cover;object-position:center 32%;
+    -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.55) 82%,rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.55) 82%,rgba(0,0,0,0) 100%)}
+  .hero:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:46%;pointer-events:none;
+    background:linear-gradient(180deg,rgba(7,11,20,0) 0%,rgba(7,11,20,.35) 55%,var(--bg) 100%)}
+  @media(max-width:720px){
+    .hero{border-radius:14px;margin-bottom:10px}
+    .hero img{height:clamp(120px,42vw,220px);object-position:center 30%}
+  }
 </style>
 </head>
 <body>
@@ -568,6 +580,10 @@
     </button>
   </div>
 </header>
+
+<section class="hero" aria-label="banner">
+  <img id="heroImg" alt="farmOS banner" loading="eager">
+</section>
 
 <div class="wselrow collapsed">
   <button class="wselbtn" id="wselbtn" onclick="toggleSel()" type="button">ALL</button>
@@ -711,6 +727,7 @@
 
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const _heroEl=document.getElementById('heroImg'); if(_heroEl) _heroEl.src='/board-banner.jpg?t='+encodeURIComponent(TOKEN);
 const PAL = ['#2dd4a7','#5aa9ff','#f5b942','#a78bfa','#fb7185','#38bdf8','#f97316','#34d399','#e879f9','#facc15','#22d3ee','#a3e635'];
 const NS = 'http://www.w3.org/2000/svg';
 let DATA = null, SEL = 'ALL', TAB = 'agents', COLOR = {};
