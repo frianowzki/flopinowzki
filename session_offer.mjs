@@ -188,7 +188,12 @@ async function main() {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0 }
       const firsts = []
-      for (const cand of await offersWithRetry()) {
+      const candidates = await offersWithRetry()
+      for (let _i = candidates.length - 1; _i > 0; _i--) {
+        const _j = Math.floor(Math.random() * (_i + 1))
+        ;[candidates[_i], candidates[_j]] = [candidates[_j], candidates[_i]]
+      }
+      for (const cand of candidates) {
         dbg.n++
         const offer = cand.offer
         if (offer.forward || offer.miner !== miner) { dbg.fwd++; continue }
@@ -568,9 +573,9 @@ async function main() {
           })
         } catch (e) {
           const m = String(e?.message || e)
-          if (/WebSocket|not connected|disconnected|unconfirmed|reconcile|timed out|timeout/i.test(m)) {
+          if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 140)} — retry in 5s`)
-            if (/WebSocket|not connected|disconnected|Failed WS/i.test(m)) {
+            if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
               try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
             }
             if (++closeTries >= 12) throw e
@@ -653,6 +658,7 @@ async function main() {
           continue
         }
         log(`cooperative close failed (${cm.slice(0, 160)}) — trying force close`)
+        try { await reconnect() } catch (e) { log('reconnect before force close failed: ' + String(e?.message || e).slice(0, 100)) }
         settlement = await session.close()
         break
       }
