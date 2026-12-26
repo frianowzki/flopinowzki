@@ -77,8 +77,14 @@ if (args[0] === '--ok' && args[1]) {
 }
 
 const cooldown = load()
-for (const k of Object.keys(cooldown)) if (Number(cooldown[k]) < now) delete cooldown[k]
-save(cooldown)
+let pruned = false
+for (const k of Object.keys(cooldown)) if (Number(cooldown[k]) < now) { delete cooldown[k]; pruned = true }
+if (pruned) {
+  // re-read and keep any park someone else wrote meanwhile (was: lost update on every pick)
+  const fresh = load()
+  for (const k of Object.keys(fresh)) if (Number(fresh[k]) >= now && !(k in cooldown)) cooldown[k] = fresh[k]
+  save(cooldown)
+}
 
 let ready = []
 try {
