@@ -6,17 +6,17 @@
 <title>FLOP · Voucher Board</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Sora:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;1,6..72,500;1,6..72,600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <style>
   :root{
     --bg:#070b14; --bg2:#0b111d; --panel:#101827; --panel2:#152134; --line:#1d2b42; --line2:#2c405e;
     --acc:#84C341; --acc2:#6aa62f;
     --ink:#e9eef7; --dim:#9aabc4; --dim2:#6f8199;
     --mint:#34d399; --sky:#60a5fa; --amber:#fbbf24; --violet:#a78bfa; --red:#f87171;
-    --f-display:'Plus Jakarta Sans',-apple-system,Segoe UI,sans-serif;
-    --f-body:'DM Sans',-apple-system,Segoe UI,sans-serif;
-    --f-num:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
-    --f-label:'Sora',-apple-system,Segoe UI,sans-serif;
+    --f-display:'Space Grotesk','Plus Jakarta Sans',-apple-system,Segoe UI,sans-serif;
+    --f-body:'Manrope','DM Sans',-apple-system,Segoe UI,sans-serif;
+    --f-num:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
+    --f-label:'Outfit',-apple-system,Segoe UI,sans-serif;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;scrollbar-width:none;-ms-overflow-style:none}
   *::-webkit-scrollbar{width:0;height:0;display:none}
@@ -32,7 +32,7 @@
   .brand{display:flex;align-items:center;gap:11px;min-width:0}
   .mark{width:28px;height:28px;flex:0 0 auto}
   h1{font-family:var(--f-display);font-size:18px;margin:0;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
-  .brandh{margin:0;font-family:'Newsreader',Georgia,'Times New Roman',serif;font-weight:500;font-size:27px;letter-spacing:-.01em;color:#f6f9fd;line-height:1}
+  .brandh{margin:0;font-family:'Instrument Serif','Newsreader',Georgia,serif;font-weight:500;font-size:27px;letter-spacing:-.01em;color:#f6f9fd;line-height:1}
   .brandh i{font-style:italic;font-weight:600;color:var(--acc)}
   .hstat{display:flex;gap:12px;align-items:center;flex:0 0 auto}
   .live{display:inline-flex;align-items:center}
@@ -1281,7 +1281,7 @@ function drawExplore(){
     {key:'hist', t:'Voucher accumulation', s:'last 24h', v:fmt(vou,1)+' v', mini:lineMini(spark,'var(--sky)'), col:'var(--sky)'},
     {key:'gn', t:'Work G_n', s:'cumulative 24h', v:fmtShort(gn), mini:lineMini(gsp,'var(--violet)'), col:'var(--violet)'},
     {key:'cnt', t:'Settled channels', s:'cumulative 24h', v:fmt0(st), mini:lineMini(csp,'#f87272'), col:'#f87272'},
-    {key:'calc', t:'Airdrop value', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsdFull(uv25), mini:'', col:'var(--mint)', vc:'var(--amber)'},
+    {key:'calc', t:'Airdrop value', s:scenName+' · FDV '+fmtUsd(CALC.fdv), v:fmtUsdFull(uv25), mini:'', col:'var(--mint)', vc:'#22d3ee'},
     {key:'supply', t:'Voucher supply', s:'agents & miners', v:fmt0(lbSup), mini:donutMini([{v:1,c:'#22d3ee'}]), col:'#22d3ee'},
     {key:'lb', t:'Leaderboard', s:'top 1000 · agents', v:topV? fmt(topV,1)+' v' : '—', mini:barMini(dS.slice(-10),'var(--amber)'), col:'var(--amber)'},
   ];
