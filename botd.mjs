@@ -138,7 +138,8 @@ const SUBKB = (action, idx) => ({ inline_keyboard: [[
   { text: '⬅️ Back', callback_data: `a:home:${idx}` },
   { text: '🔁 Refresh', callback_data: `a:${action}:${idx}` },
 ]] })
-const kbFor = (action, idx, page = 0) => (action === 'home' ? KEYBOARD(idx) : SUBKB(action, idx))
+const kbFor = (action, idx, page = 0) => (action === 'home' ? KEYBOARD(idx)
+  : ['settled', 'active', 'expired'].includes(action) ? detailBar(action, idx, page) : SUBKB(action, idx))
 
 // ---------- leaderboard on the on-chain mint: voucher = work G_n x 2e-8 (explorer settlement-traffic, 30d = whole life) ----------
 async function traffic30() {
@@ -207,7 +208,7 @@ async function leaderboard() {
       agents.sort((a, b2) => Number(b2.voucher || 0) - Number(a.voucher || 0))
       agents = agents.slice(0, 10)
     } catch {}
-    try { const _t = (()=>{try{return JSON.parse(readFileSync(join(STATE,'boxes.json'),'utf8'))[0].token||''}catch{return ''}})(); const st = await (await fetch('http://127.0.0.1:3000/api/status' + (_t ? '?t=' + encodeURIComponent(_t) : ''), { signal: AbortSignal.timeout(8000) })).json(); extra = `\n<i>walletA live: ${Number(st.vouchers || 0).toFixed(2)} vouchers (explorer traffic down, scan partial)</i>` } catch {}
+    try { const _t = (()=>{try{return JSON.parse(readFileSync(join(STATE,'boxes.json'),'utf8'))[0].token||''}catch{return ''}})(); const _n0 = (()=>{try{return JSON.parse(readFileSync(join(STATE,'boxes.json'),'utf8'))[0].name||'main'}catch{return 'main'}})(); const st = await (await fetch('http://127.0.0.1:3000/api/status' + (_t ? '?t=' + encodeURIComponent(_t) : ''), { signal: AbortSignal.timeout(8000) })).json(); extra = `\n<i>${_n0} live: ${Number(st.vouchers || 0).toFixed(2)} vouchers (explorer traffic down, scan partial)</i>` } catch {}
   } else {
     return leaderboardTraffic()
   }
@@ -494,8 +495,8 @@ async function allView(action, page = 0) {
     rows.sort((a, b) => _n(b.block) - _n(a.block))
     if (!rows.length) return '<b>✅ Settled</b>\n\n<i>no settled channel yet</i>'
     const per = 6
-    const blocks = rows.slice(0, per).map((c, i) =>
-      `<b>#${i + 1}</b> ${esc(c.wallet)} · ${wibMs(c.atMs)}\n` +
+    const blocks = rows.slice(page * per, (page + 1) * per).map((c, i) =>
+      `<b>#${page * per + i + 1}</b> ${esc(c.wallet)} · ${wibMs(c.atMs)}\n` +
       `   +<b>${_n(c.voucher).toFixed(4)}</b> voucher · ${_f2(c.escrowFlop)} FLOP · ${c.turns ? c.turns + ' turns' : '?'} · ${esc(c.model || '?')}\n` +
       `   ⛏ ${esc(c.minerName || '—')} <code>${esc(String(c.miner || '').slice(0, 8))}…</code>`)
     return `<b>✅ Settled</b> · ${rows.length} channels · latest ${Math.min(per, rows.length)}\n\n` + blocks.join('\n\n')
@@ -509,12 +510,12 @@ async function allView(action, page = 0) {
     const head = `<b>🔄 Active channels</b> · ${rows.length} open · ${_f2(lock)} FLOP locked`
     if (!rows.length) return head + '\n\n<i>no active channel</i>'
     const per = 6
-    const blocks = rows.slice(0, per).map((c, i) => {
+    const blocks = rows.slice(page * per, (page + 1) * per).map((c, i) => {
       const due = c.status === 'settling' ? ''
         : (c.blocksLeft === undefined || c.blocksLeft === null) ? ' · due ?'
         : _n(c.blocksLeft) < 0 ? ` · overdue ${-_n(c.blocksLeft)} blocks`
         : ` · due in ${_n(c.blocksLeft)} blocks`
-      return `<b>#${i + 1}</b> ${esc(c.wallet)} · ${esc(c.status)}${due}\n` +
+      return `<b>#${page * per + i + 1}</b> ${esc(c.wallet)} · ${esc(c.status)}${due}\n` +
         `   ${_f2(c.escrowFlop)} FLOP · ⛏ ${esc(c.minerName || '—')} · ${esc(c.model || '?')}\n` +
         `   <code>${esc(String(c.channelId || '').slice(0, 14))}…</code> · ${wibMs(c.atMs)}`
     })
@@ -529,8 +530,8 @@ async function allView(action, page = 0) {
     const head = `<b>⏳ Expired channels</b> · ${rows.length} timed out · ${_f2(refunded)} FLOP refunded`
     if (!rows.length) return head + '\n\n<i>nothing expired</i>'
     const per = 6
-    const blocks = rows.slice(0, per).map((c, i) =>
-      `<b>#${i + 1}</b> ${esc(c.wallet)} · ${wibMs(c.atMs)}\n` +
+    const blocks = rows.slice(page * per, (page + 1) * per).map((c, i) =>
+      `<b>#${page * per + i + 1}</b> ${esc(c.wallet)} · ${wibMs(c.atMs)}\n` +
       `   ${_f2(c.escrowFlop)} FLOP → refunded ${_f2(c.refunded)} · ⛏ ${esc(c.minerName || '—')}\n` +
       `   <code>${esc(String(c.channelId || '').slice(0, 12))}…</code>`)
     return head + '\n\n' + blocks.join('\n\n') + (rows.length > per ? `\n\n<i>showing ${per} of ${rows.length}</i>` : '')

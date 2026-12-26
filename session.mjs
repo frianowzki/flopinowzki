@@ -223,6 +223,8 @@ async function main() {
           spentFlop: Number(before - after) / 1e18,
         })
         process.exitCode = 1
+        // the losing SDK run still has live timers; exit after flushing stdout instead of lingering
+        setTimeout(() => process.exit(1), 200).unref?.()
         return
       }
       const channel = result?.channel || {}

@@ -35,6 +35,8 @@ set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
 CLAIM_MIN=${FLOP_CLAIM_MINUTES:-4}
+case "$CLAIM_MIN" in ''|*[!0-9]*) CLAIM_MIN=4;; esac
+[ "$CLAIM_MIN" -ge 1 ] || CLAIM_MIN=4
 TARGET_SPEND=${FLOP_DAILY_SPEND_TARGET:-500}
 MAX_GRANTS=${FLOP_GRANTS_PER_DAY:-3}
 MIN_ESCROW=${FLOP_MIN_ESCROW:-5}
@@ -123,11 +125,12 @@ else
     'BEGIN{e=int(b/2); if(e<lo)e=lo; if(e>hi)e=hi; if(rem>0 && e>rem)e=rem; if(e<1)e=1; print e}')
 fi
 
-if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
+case "$escrow" in ''|*[!0-9.]*) echo "  bad escrow amount: $escrow" >&2; exit 1;; esac
+if awk -v b="$bal" -v e="$escrow" 'BEGIN{exit !(b >= e + 2)}'; then
   v0=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
   "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /' || true
   v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  if [ -n "$v0" ] && [ -n "$v1" ] && awk "BEGIN{exit !($v1 > $v0)}"; then
+  if [ -n "$v0" ] && [ -n "$v1" ] && awk -v a="$v0" -v b="$v1" 'BEGIN{exit !(b > a)}'; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
     echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
   fi
@@ -151,7 +154,7 @@ if [ "$CAN_CLAIM" = "1" ]; then
   after=$(fresh)
   case "$after" in ''|*[!0-9.]*) after="?";; esac
   # any rise in the balance during the claim window is a grant
-  if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before)}"; then
+  if [ -n "$before" ] && [ "$after" != "?" ] && awk -v a="$before" -v b="$after" 'BEGIN{exit !(b > a)}'; then
     grants=$((grants + 1))
     save_budget
     echo "  grant $grants/$MAX_GRANTS today"

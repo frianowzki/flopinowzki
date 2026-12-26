@@ -126,13 +126,17 @@ def main():
 
     def load_pending():
         try:
-            return [tuple(x) for x in json.load(open(PEND_FILE))]
+            with open(PEND_FILE) as fh:
+                return [tuple(x) for x in json.load(fh)]
         except Exception:
             return []
 
     def save_pending():
         try:
-            json.dump(pending, open(PEND_FILE, "w"))
+            tmp = PEND_FILE + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(pending, fh)
+            os.replace(tmp, PEND_FILE)
         except Exception:
             pass
 
@@ -163,7 +167,8 @@ def main():
                 if nl < 0:
                     continue
                 body, consumed = chunk[:nl + 1], nl + 1
-                offsets[f] = off + consumed
+                new_off = off + consumed
+                send_failed = False
                 for raw in body.decode("utf8", "replace").splitlines():
                     raw = raw.strip()
                     if not raw:
@@ -226,6 +231,7 @@ def main():
                             save_pending()
                         except Exception as e:
                             print("settle parse/send fail:", e, flush=True)
+                            send_failed = True
                         continue
                     # --- turn line: only alert when that was the last turn ---
                     m = LINE.search(raw)
@@ -247,6 +253,11 @@ def main():
                         save_pending()
                     except Exception as e:
                         print("send fail:", e, flush=True)
+                        send_failed = True
+                # only commit the read offset when every alert in this chunk was delivered:
+                # a transient Telegram failure must not swallow the settlement/turn alert
+                if not send_failed:
+                    offsets[f] = new_off
             save_offsets(offsets)
         except Exception as e:
             print("scan error:", e, flush=True)

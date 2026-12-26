@@ -105,7 +105,7 @@ def _wait_for_room():
             return False
 
 
-IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://hayesfloptribe.com,https://mailbox.testnet.flop.network,https://flopmesh.com').split(',') if x]
+IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://hayesfloptribe.com,https://mailbox.testnet.flop.network,https://flopmesh.com').split(',') if x] or ['https://hayesfloptribe.com', 'https://mailbox.testnet.flop.network', 'https://flopmesh.com']
 _idx = [0]
 
 

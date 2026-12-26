@@ -236,14 +236,17 @@ def vouchers():
         settled = [c for c in ch["rows"] if c["status"] == "settled" and c.get("gn")]
         if not settled:
             return {"total": 0.0, "rows": [], "samples": 0}
-        ids = ",".join(c["id"] for c in settled[:40])
-        try:
-            p = subprocess.run([NODE, WORK + "/node/prices.mjs", ids], capture_output=True,
-                               text=True, timeout=120, cwd=WORK + "/node")
-            d = json.loads((p.stdout or "{}").strip().splitlines()[-1])
-            prices = d.get("prices") or {}
-        except Exception:
-            prices = {}
+        # price the whole settled set in batches of 40 (was: only the first 40 -> total undercount)
+        prices = {}
+        for bi in range(0, len(settled), 40):
+            ids = ",".join(c["id"] for c in settled[bi:bi + 40])
+            try:
+                p = subprocess.run([NODE, WORK + "/node/prices.mjs", ids], capture_output=True,
+                                   text=True, timeout=120, cwd=WORK + "/node")
+                d = json.loads((p.stdout or "{}").strip().splitlines()[-1])
+                prices.update(d.get("prices") or {})
+            except Exception:
+                continue
         rows, total = [], 0.0
         for c in settled:
             raw = prices.get(c["id"])
@@ -699,7 +702,7 @@ function stats(s){
       ${w.claim?'<span class="ok">clm</span>':'<span class="dim">clm</span>'} ·
       ${w.watch?'<span class="ok">watch</span>':'<span class="dim">watch</span>'}`);
 
-  $('chSummary').textContent = `· ${ch.open} open · ${ch.lockedFlop} FLOP locked · ${ch.expired} expired`;
+  $('chSummary').textContent = `· ${ch.open} open · ${ch.lockedFlop} FLOP locked`;
   $('channels').innerHTML = (ch.rows||[]).length? ch.rows.map(c=>{
     const can = c.status==='closed' || (c.status==='settled' && c.payment!=='PAID');
     const v = voucherFor(s, c.id);

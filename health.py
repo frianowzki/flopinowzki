@@ -24,6 +24,7 @@ job possible on a machine that idles: something outside pings it, it wakes, the
 job runs. The status page only reads files the farm already writes, so it costs
 no RPC call and answers in milliseconds even on a cold start.
 """
+import calendar
 import hmac
 import json
 import os
@@ -205,8 +206,9 @@ def wib(stamp):
     """"2026-12-15 19:57:57" (UTC in the logs) -> "16 Dec 02:57 WIB"."""
     try:
         t = time.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
-        epoch = time.mktime(t) - time.timezone + 7 * 3600
-        d = time.gmtime(epoch + time.timezone)
+        # the log stamps are UTC: convert as UTC, regardless of the host TZ
+        epoch = calendar.timegm(t) + 7 * 3600
+        d = time.gmtime(epoch)
     except (ValueError, TypeError):
         return "—"
     return "%d %s %02d:%02d WIB" % (d.tm_mday, MONTHS[d.tm_mon - 1], d.tm_hour, d.tm_min)
@@ -421,7 +423,8 @@ def wake_all():
 def _boxkey(name):
     table = {'wallete': 'wallete', 'walletf': 'walletf', '5walletb': 'walletb-new', 'walletc': 'frian',
              'walletd': 'walletd', 'walletg': 'walletG', 'walleth': 'walletH', 'walleti': 'walletI',
-             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI', 'walletk': 'boxA'}
+             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI', 'walletk': 'boxA',
+             'walletl': 'friology'}
     k = table.get(str(name).lower())
     return os.path.join('/data/workspace/keys', k + '.key') if k else None
 
@@ -429,7 +432,7 @@ def _boxkey(name):
 def _resume_one(box):
     name = str(box.get('name', ''))
     kf = _boxkey(name)
-    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletk': 'boxA'}.get(name.lower(), name.lower())
+    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletk': 'boxA', 'walletl': 'boxB'}.get(name.lower(), name.lower())
     if not kf or not os.path.exists(kf):
         return {'name': esc(name), 'ok': False, 'detail': 'no key'}
     try:

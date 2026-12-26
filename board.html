@@ -449,21 +449,6 @@
 
 
 
-<section class="panel">
-  <div class="ph">
-    <h2>Leaderboard · top 1000</h2>
-    <div class="tabs"><button class="tab on" id="tab-agents" onclick="setTab('agents')">agents</button><button class="tab" id="tab-miners" onclick="setTab('miners')">miners</button></div>
-  </div>
-  <div id="scanbar"></div>
-  <div id="podium" class="podium"></div>
-  <div class="lbwrap">
-    <table>
-      <thead><tr><th>#</th><th>wallet</th><th>G_n</th><th>vouchers</th><th>share</th></tr></thead>
-      <tbody id="lbody"><tr><td colspan="5" class="empty">loading…</td></tr></tbody>
-    </table>
-  </div>
-</section>
-
 <section class="panel" id="calcPanel">
   <div class="ph"><h2>Airdrop value calculator</h2><span class="aside">25% unlocked × (FDV ÷ 18.09B supply)</span></div>
   <div class="calc">
@@ -492,6 +477,21 @@
   </div>
 </section>
 
+<section class="panel">
+  <div class="ph">
+    <h2>Leaderboard · top 1000</h2>
+    <div class="tabs"><button class="tab on" id="tab-agents" onclick="setTab('agents')">agents</button><button class="tab" id="tab-miners" onclick="setTab('miners')">miners</button></div>
+  </div>
+  <div id="scanbar"></div>
+  <div id="podium" class="podium"></div>
+  <div class="lbwrap">
+    <table>
+      <thead><tr><th>#</th><th>wallet</th><th>G_n</th><th>vouchers</th><th>share</th></tr></thead>
+      <tbody id="lbody"><tr><td colspan="5" class="empty">loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
 <section class="panel" id="airdropPanel">
   <div class="ph"><h2>Airdrop estimate · 1.2B FLOP pool</h2>
     <div class="tabs" id="airModeTabs">
@@ -517,6 +517,7 @@ const $ = id => document.getElementById(id);
 const fmt = (n,d=2)=> Number(n||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const fmt0 = n => Math.round(Number(n||0)).toLocaleString('en-US');
 const short = a => a ? a.slice(0,6)+'…'+a.slice(-4) : '—';
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const elt = (tag, attrs)=>{ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); return e; };
 const wibTime = t => new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'});
 const fmtShort = v => v>=1e9 ? (v/1e9).toFixed(2)+'B' : v>=1e6 ? (v/1e6).toFixed(0)+'M' : v>=1e3 ? (v/1e3).toFixed(0)+'k' : String(Math.round(v));
@@ -548,7 +549,7 @@ function buildSel(){
   const ws = DATA.wallets||[];
   const el = $('wselect');
   el.innerHTML = `<button class="wopt${SEL==='ALL'?' on':''}" data-w="ALL">ALL</button>` +
-    ws.map(w=>`<button class="wopt${SEL===w.name?' on':''}" data-w="${w.name}"><span class="wd" style="background:${COLOR[w.name]}"></span>${w.name}</button>`).join('');
+    ws.map(w=>`<button class="wopt${SEL===w.name?' on':''}" data-w="${esc(w.name)}"><span class="wd" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</button>`).join('');
   el.querySelectorAll('.wopt').forEach(b=> b.onclick = ()=>{ SEL=b.dataset.w; buildSel(); renderAll(); });
 }
 
@@ -593,7 +594,7 @@ function kpi(){
   $('k-air-s').textContent = lbSup ? 'FLOP · '+((v/lbSup*100).toFixed(3))+'% of pool' : 'supply loading';
   const dV=delta(ws,'spark'), dG=delta(ws,'gspark'), dS=delta(ws,'cspark');
   const chip = (d, txt)=> `<span class="${d<0?'dn':'up'}">${d<0?'▼':'▲'} ${d<0?'-':'+'}${txt}</span> `;
-  $('k-vou-s').innerHTML = chip(dV, fmt(Math.abs(dV),2)) + `<span>24h · ${SEL==='ALL' ? ws.length+' wallets' : SEL}</span>`;
+  $('k-vou-s').innerHTML = chip(dV, fmt(Math.abs(dV),2)) + `<span>24h · ${SEL==='ALL' ? ws.length+' wallets' : esc(SEL)}</span>`;
   $('k-gn-s').innerHTML = chip(dG, fmtShort(Math.abs(dG))) + `<span>24h · ${fmt0(st)} settled</span>`;
   $('k-set-k').textContent = SEL==='ALL' ? 'settled channels' : SEL+' settled';
   $('k-set-s').innerHTML = chip(dS, fmt0(Math.abs(dS))) + `<span>24h · avg ${fmt(st ? v/st : 0,4)}</span>`;
@@ -921,7 +922,7 @@ function drawTop10(){
   const max=rows[0].voucher||1;
   el.innerHTML = rows.map((r,i)=>`<div class="trow">
       <span class="tl">#${i+1}</span>
-      <span class="tn">${r.ours? r.ours : short(r.addr)}</span>
+      <span class="tn">${r.ours? esc(r.ours) : esc(short(r.addr))}</span>
       <div class="tbar"><i style="width:${(r.voucher/max*100).toFixed(1)}%;background:${r.ours?'var(--amber)':'var(--acc)'}"></i></div>
       <span class="tv">${fmt(r.voucher, r.voucher>=100?0:2)}</span></div>`).join('');
   $('top10-note').textContent = TAB;
@@ -981,10 +982,10 @@ function renderBoard(){
   const top=rows[0].voucher||1;
   tb.innerHTML = rows.slice(0,1000).map((r,i)=>{
     const cls=[i===0?'top1':i===1?'top2':i===2?'top3':i===3?'top4':i===4?'top5':'',r.ours?'ours':''].join(' ').trim();
-    const who = r.ours ? `<span class="nm">${r.ours}</span><span class="tag">you</span>` : `<span class="nm">${short(r.addr)}</span>`;
+    const who = r.ours ? `<span class="nm">${esc(r.ours)}</span><span class="tag">you</span>` : `<span class="nm">${esc(short(r.addr))}</span>`;
     const link = 'https://testnet.flopscan.io/account/' + encodeURIComponent(r.addr||'');
-    const who2 = r.ours ? `<a class="nm ours" href="${link}" target="_blank" rel="noopener">${r.ours}</a><span class="tag">you</span>`
-                         : `<a class="nm" href="${link}" target="_blank" rel="noopener">${short(r.addr)}</a>`;
+    const who2 = r.ours ? `<a class="nm ours" href="${link}" target="_blank" rel="noopener">${esc(r.ours)}</a><span class="tag">you</span>`
+                         : `<a class="nm" href="${link}" target="_blank" rel="noopener">${esc(short(r.addr))}</a>`;
     return `<tr class="${cls}"><td class="rk"><i>${r.rank||i+1}</i></td><td><div class="who">${who2}</div></td>
       <td>${fmt0(r.gn)}</td><td><b>${fmt(r.voucher, r.voucher>=100?0:2)}</b></td>
       <td><div class="share"><div class="bar"><i style="width:${Math.max(2,(r.voucher/top*100)).toFixed(1)}%"></i></div><span>${(r.share||0).toFixed(2)}%</span></div></td></tr>`;
@@ -1009,6 +1010,7 @@ function renderAll(){
 }
 
 async function tick(force){
+  clearTimeout(window.__TICK_T);
   const btn=$('btn-refresh'); btn.classList.add('spin');
   if(!DATA) $('livedot').className='dot wait';
   try{
@@ -1025,7 +1027,8 @@ async function tick(force){
     $('livedot').className='dot err';
   }
   btn.classList.remove('spin');
-  setTimeout(tick, 10000);
+  clearTimeout(window.__TICK_T);
+  window.__TICK_T = setTimeout(tick, 10000);
 }
 let _roT=null, _roOn=false;
 function armResizeObserver(){
