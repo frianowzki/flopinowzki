@@ -18,3 +18,15 @@ __pycache__/
 *.log
 state/
 outputs/
+# hard guard: never commit secrets / runtime state
+boxsniper.env
+*.env
+.keypass
+password.txt
+*.password*
+keys/
+*.token
+*.pid
+*.ids
+state/haul.json
+instabox-keys.json
