@@ -99,6 +99,32 @@ def miners_db():
         pass
     return DB['db']
 
+LIVE_SNAP = {}
+_SEEN_M = set()
+_LIVE_JS = os.path.join(os.path.dirname(SESSION_JS), 'livesnap.mjs')
+
+def _live_refresh():
+    while True:
+        try:
+            ms = list(_SEEN_M)[:60]
+            if ms and os.path.exists(_LIVE_JS):
+                r = subprocess.run(['node', _LIVE_JS] + ms, capture_output=True, text=True, timeout=45)
+                out = (r.stdout or '').strip().splitlines()
+                if out:
+                    j = json.loads(out[-1])
+                    for k, v in j.items():
+                        if isinstance(v, (int, float)) and v > 0:
+                            LIVE_SNAP[k] = int(v)
+        except Exception:
+            pass
+        time.sleep(60)
+
+def snap_live(m, db):
+    v = LIVE_SNAP.get(m)
+    if v:
+        return int(v)
+    return int((db.get(m) or {}).get('snap_max') or 0)
+
 
 def settlers():
     if time.time() - STL['ts'] < 300 and STL['set']:
@@ -205,6 +231,8 @@ def fire(h, o, dur, ep, esc, turns=None):
 
 def main():
     log('boxsniper start keystore=%s maxc=%d' % (os.path.basename(KEYSTORE), MAXC))
+    import threading as _th
+    _th.Thread(target=_live_refresh, daemon=True).start()
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
     last_fire = 0.0
@@ -267,7 +295,8 @@ def main():
                         SEEN.add(n)
                         continue
                     dbi = db.get(m) or {}
-                    snap = int(dbi.get('snap_max') or 0)
+                    _SEEN_M.add(m)
+                    snap = snap_live(m, db)
                     good = 1 if (m in st or snap >= 7900) else 0
                     cands.append((0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
             cands.sort()
@@ -276,7 +305,7 @@ def main():
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 1:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
-                sn = int((db.get(o.get('miner')) or {}).get('snap_max') or 0)
+                sn = snap_live(o.get('miner'), db)
                 # escrow only needs to cover the miner's minimum + the voucher we actually expect to earn
                 is_d = str(o.get('modelHash') or '').lower() == DH
                 if is_d:

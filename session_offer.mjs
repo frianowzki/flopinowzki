@@ -469,7 +469,7 @@ async function main() {
         const snap = Number((cs.unwrap().toJSON() || {}).capGflopsPerSec || 0)
         snapRate = snap
         const maxDur = Number(openedCh.maxDuration || 0)
-        const budgetGn = snap > 0 && maxDur > 280 ? snap * (maxDur - 280) : 0
+        const budgetGn = snap > 0 && maxDur > 150 ? snap * (maxDur - 120) : 0
         // official gN meter (Dnyelfy/flop-pr-reviewer): linear 30/token + attention quadratic
         const CTR = 3.756, GPT = 30, OUT = 256
         const ATT = MODELN.includes('32b') ? 2250 : 819
@@ -485,7 +485,7 @@ async function main() {
           const isDeepM = /7cc5e6b5|deepseek/i.test(String(model || '') + ' ' + String(MODELN || ''))
           // deepseek 763B: measured 1.04M gN/turn (ms 13-37s) -> allow many more turns inside the same maxDuration
           const offerMaxT = Number((signed && signed.offer && signed.offer.maxTurns) || 0)
-          const maxByDur = Math.floor(maxDur * 1.57 / (isDeepM ? 18 : 20))
+          const maxByDur = Math.floor(maxDur * 1.57 / (isDeepM ? 18 : 12))
           // measured chain gN per full-prompt turn: Qwen 1.28M (gnFull 1.89M -> 0.70), DeepSeek 12M (-> 6.35)
           const CAL = (isDeepM ? 6.35 : 0.70)
           const capT = Math.max(1, Math.min(1024, offerMaxT > 0 ? Math.min(maxByDur, offerMaxT) : maxByDur))
@@ -575,7 +575,7 @@ async function main() {
           } catch (e) { log('cap query failed: ' + String(e?.message || e).slice(0, 80)) }
         }
         const elapsed = block - channel.openedAt
-        if (needBlocks > 0 && elapsed >= needBlocks + 5) { scanFrom = block; log(`allowance ok block=${block} elapsed=${elapsed} need=${needBlocks} gn=${gnValue}`); break }
+        if (needBlocks > 0 && elapsed >= needBlocks + 2) { scanFrom = block; log(`allowance ok block=${block} elapsed=${elapsed} need=${needBlocks} gn=${gnValue}`); break }
         await rt.pause()
       }
       let closeTries = 0
@@ -667,7 +667,7 @@ async function main() {
       try { settlement = await settleCooperative(gn); break }
       catch (closeError) {
         const cm = String(closeError?.message || closeError)
-        if (ca < 2 && /unconfirmed|timeout/i.test(cm)) {
+        if (ca < 4 && /unconfirmed|timeout/i.test(cm)) {
           log(`close retry ${ca + 1}/3 after: ${cm.slice(0, 90)}`)
           await new Promise((r) => setTimeout(r, 8000 + ca * 12000))
           continue

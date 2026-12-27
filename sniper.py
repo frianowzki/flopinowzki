@@ -14,6 +14,32 @@ BL = {}  # miner -> expiry ts (auth-failed miners)
 STL = {'ts': 0.0, 'set': set()}
 MDB = {'ts': 0.0, 'db': {}}
 
+LIVE_SNAP = {}
+_SEEN_M = set()
+
+def _live_refresh():
+    while True:
+        try:
+            ms = list(_SEEN_M)[:60]
+            if ms:
+                r = subprocess.run(['node', '/tmp/v4/livesnap.mjs'] + ms, capture_output=True, text=True, timeout=45)
+                out = (r.stdout or '').strip().splitlines()
+                if out:
+                    j = json.loads(out[-1])
+                    n = 0
+                    for k, v in j.items():
+                        if isinstance(v, (int, float)) and v > 0:
+                            LIVE_SNAP[k] = int(v); n += 1
+        except Exception:
+            pass
+        time.sleep(60)
+
+def snap_live(m, db):
+    v = LIVE_SNAP.get(m)
+    if v:
+        return int(v)
+    return int((db.get(m) or {}).get('snap_max') or 0)
+
 def mdb():
     if time.time() - MDB['ts'] < 120 and MDB['db']:
         return MDB['db']
@@ -167,6 +193,8 @@ def main():
     log('sniper v2 start')
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
+    import threading as _th
+    _th.Thread(target=_live_refresh, daemon=True).start()
     MAXC = 12
     ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
     def _active_blocked():
@@ -248,7 +276,8 @@ def main():
                     if me > 500.0 or dur < 900 or (hd and exp and exp < hd + 10):
                         SEEN.add(n)
                         continue
-                    sn = int((db.get(m) or {}).get('snap_max') or 0)
+                    _SEEN_M.add(m)
+                    sn = snap_live(m, db)
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
                     cands.append((0 if good else 1, -budget, -sn, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
@@ -259,7 +288,7 @@ def main():
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
-                sn = int((db.get(o.get('miner')) or {}).get('snap_max') or 0)
+                sn = snap_live(o.get('miner'), db)
                 # escrow only needs to cover the miner's minimum + the voucher we actually expect to earn
                 is_d = str(o.get('modelHash') or '').lower() == DH
                 if is_d and len(DS_LGS) >= 2:
