@@ -230,7 +230,7 @@ def fire(h, o, dur, ep, esc, turns=None):
     except Exception:
         tiptxt = '250000000000000000'
     env = dict(os.environ, FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
-               FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE='120000000000000000',
+               FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
     cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
            '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,

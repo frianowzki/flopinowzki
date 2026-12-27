@@ -8,9 +8,9 @@
   },
   "short_turns": 6,
   "bypass": {
-    "active": false,
-    "slots": 0,
-    "note": "disabled: hard cap at ACTIVE_LIMIT (45) \u2014 no new opens above the cap"
+    "active": true,
+    "slots": 8,
+    "note": "emergency: let sniper open while drain clears the pile"
   },
   "volume": {
     "enabled": true,
