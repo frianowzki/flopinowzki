@@ -57,7 +57,7 @@ try {
         // even though the nonce still advances (a failed dispatch bumps the nonce too)
         const send = w.free - fee * 2.5 - ed
         if (send < 1e-6) { fail++; continue }
-        await api.tx.balances.transferKeepAlive(to, BigInt(Math.round(send * 1e6)) * 1000000000000n).signAndSend(pair, { era: 0 }) // immortal: a long-lived HTTP api keeps signing with a stale birth block
+        await api.tx.balances.transferKeepAlive(to, BigInt(Math.round(send * 1e6)) * 1000000000000n).signAndSend(pair, { era: 64 }) // mortal (doc: no era immortal)ortal: a long-lived HTTP api keeps signing with a stale birth block
         let confirmed = false
         for (let i = 0; i < 25; i++) {
           await sleep(1500)

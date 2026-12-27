@@ -39,10 +39,13 @@ try { st = JSON.parse(readFileSync(stateFile, 'utf8')) } catch {}
 
 const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
 const cn = (await api.query.system.account(A)).nonce.toNumber()
+let nextIdx = cn
+ try { nextIdx = Number((await api.rpc.system.accountNextIndex(A)).toString()) } catch {}
+const gap = nextIdx - cn
 const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === A).sort((a, b) => a.nonce.toNumber() - b.nonce.toNumber())
 
 if (!pend.length) {
-  console.log(JSON.stringify({ state: 'clear', nonce: cn }))
+  console.log(JSON.stringify({ state: 'clear', nonce: cn, gap }))
   await api.disconnect(); process.exit(0)
 }
 
