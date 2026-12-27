@@ -24,6 +24,10 @@ const CHANNEL = flag('channel')
 const ALL = args.includes('--all')
 const DRY = args.includes('--dry-run')
 const FORCE = args.includes('--force')
+// Congested testnet pool: a 0-tip tx sits at priority ~50 while the pool is full of
+// ~269-priority txs, so the timeout never lands.  A small tip buys priority.
+const TIP_FLOP = Number(flag('tip-flop', process.env.RECLAIM_TIP_FLOP || '0')) || 0
+const tipPlanck = (m) => BigInt(Math.round(m * 1e6)) * 10n ** 12n
 const BASE_OPEN_FLOP = 0.0121   // measured at 1x; fee = base x nextFeeMultiplier
 // the agent address is derived from the keystore that is passed in: no wallet identity
 // is baked into this file, so the same script runs for any wallet
@@ -147,8 +151,9 @@ async function main() {
           nonceUse = Math.max(nx, maxPend + 1)
         } catch {}
         const tx = api.tx.computeChannel[call](id)
+        const tipNow = TIP_FLOP > 0 ? tipPlanck(TIP_FLOP * attempt) : 0n
         res = await new Promise((resolve) => {
-          const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), 90000)
+          const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), 30000)
           const onEvent = ({ status, dispatchError, txHash }) => {
             if (dispatchError) {
               let msg = dispatchError.toString()
@@ -164,10 +169,14 @@ async function main() {
             }
           }
           // always the SDK signer (no tip juggling: a same-nonce priority war only makes the pool worse)
-          const send = nonceUse != null ? tx.signAndSend(account, { nonce: nonceUse }, onEvent) : sdkSignAndSend(tx, account, onEvent)
+          if (TIP_FLOP > 0) process.env.FLOP_TX_TIP = String(tipNow)
+          const send = sdkSignAndSend(tx, account, onEvent)
           Promise.resolve(send).catch((err) => { clearTimeout(timer); resolve({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }) })
         })
-        if (res.ok || !/outdated|Stale|Priority is too low|1014/i.test(String(res.message || ''))) break
+        if (res.ok || !/outdated|Stale|Priority is too low|1014/i.test(String(res.message || ''))) {
+          if (!res.ok && res.code === 'WAIT_TIMEOUT' && TIP_FLOP > 0) { await new Promise((r) => setTimeout(r, 3000)); continue }
+          break
+        }
         if (attempt === 2) break
         await new Promise((r) => setTimeout(r, 4000))
         res.retried = true

@@ -129,15 +129,23 @@ def head():
         pass
     return HEAD[0]
 
-def fire(h, o, dur, ep, esc='1.1'):
+def _haul():
+    try:
+        return json.load(open('/data/workspace/flop/state/haul.json'))
+    except Exception:
+        return {}
+
+def fire(h, o, dur, ep, esc='1.1', turns=None):
     m = o['miner']
     e = ep.get(m)
     if not e:
         return False
     is_deep = str(o.get('modelHash') or '').lower() == DH
     model_arg = DH if is_deep else 'qwen/qwen3-14b'
-    t = 6
-    pf = '/data/workspace/flop/prompts/prompt-vyn-%d.txt' % random.randint(1, 4)
+    t = int(turns if turns is not None else (_haul().get('short_turns') or 6))
+    _hv = _haul().get('long') or {}
+    _pfx = _hv.get('prompt') or 'prompt-vyn'
+    pf = '/data/workspace/flop/prompts/%s-%d.txt' % (_pfx, random.randint(1, 4)) if _pfx != 'prompt-vyn' else '/data/workspace/flop/prompts/prompt-vyn-%d.txt' % random.randint(1, 4)
     lg = '/data/workspace/flop/logs/snipe-%s.log' % time.strftime('%H%M%S')
     env = dict(os.environ, FLOP_KEY_PASSWORD=open('/data/workspace/flop/.keypass').read().strip(),
                FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'),
@@ -146,7 +154,7 @@ def fire(h, o, dur, ep, esc='1.1'):
            '--rpc', 'wss://testnet.flop.network', '--indexer', h, '--miner', m, '--endpoint', e,
            '--model', model_arg, '--max-tokens', '256', '--turns', str(t),
            *(['--policy-index', '1'] if is_deep else []),
-           '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1', '--timeout', '3400',
+           '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1', '--timeout', str(int(max(3400, min(6600, dur * 1.9)))),
            '--escrow', str(esc),
            '--prompt-file', pf]
     log('fire %s dur=%d t=%d%s' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else ''))
@@ -255,10 +263,23 @@ def main():
                 else:
                     turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
-                if mt and mt < 10:   # 20-turn offers are worth ~0.4-0.5 voucher; only skip tiny ones
-                    log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
-                    continue
-                if mt: turns_est = min(turns_est, mt)
+                _hv = _haul()
+                if _hv.get('mode') == 'long':
+                    _l = _hv.get('long') or {}
+                    tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
+                    turns_run = min(turns_est, mt if mt else turns_est, tmax)
+                    if turns_run < tmin:
+                        SEEN.add(n)
+                        continue
+                    if _l.get('max_parallel') and sum(1 for x in procs if x[1] == o.get('miner')) >= int(_l['max_parallel']):
+                        continue
+                    turns_est = turns_run
+                else:
+                    turns_run = int(_hv.get('short_turns') or 6)
+                    if mt and mt < 10:   # tiny offers: skip
+                        log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
+                        continue
+                    if mt: turns_est = min(turns_est, mt)
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(60.0, want * 30.0):   # miner wants a huge lock for a tiny voucher -> skip
@@ -271,7 +292,7 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
-                p2 = fire(h, o, dur, ep, esc)
+                p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
                     SEEN.add(n)

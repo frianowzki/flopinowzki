@@ -160,7 +160,13 @@ def head():
     return HEAD[0]
 
 
-def fire(h, o, dur, ep, esc):
+def _haul():
+    try:
+        return json.load(open('/data/workspace/flop/state/haul.json'))
+    except Exception:
+        return {}
+
+def fire(h, o, dur, ep, esc, turns=None):
     m = o['miner']
     e = ep.get(m)
     if not e:
@@ -183,9 +189,9 @@ def fire(h, o, dur, ep, esc):
     cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
            '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,
            '--model', model_arg, '--max-tokens', '256',
-           '--turns', '6', *(['--policy-index', '1'] if is_deep else []),
+           '--turns', str(int(turns if turns is not None else (_haul().get('short_turns') or 6))), *(['--policy-index', '1'] if is_deep else []),
            '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
-           '--timeout', '3400', '--escrow', str(esc), '--prompt-file', pf]
+           '--timeout', str(int(max(3400, min(6600, dur * 1.9)))), '--escrow', str(esc), '--prompt-file', pf]
     log('fire %s dur=%d esc=%.2f%s' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else ''))
     return subprocess.Popen(cmd, cwd=CWD, env=env, stdout=open(lg, 'w'),
                             stderr=subprocess.STDOUT, start_new_session=True), lg
@@ -274,10 +280,23 @@ def main():
                 else:
                     turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
-                if mt and mt < 30:   # <40 turns cannot reach ~0.5 voucher -> skip
-                    log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
-                    continue
-                if mt: turns_est = min(turns_est, mt)
+                _hv = _haul()
+                if _hv.get('mode') == 'long':
+                    _l = _hv.get('long') or {}
+                    tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
+                    turns_run = min(turns_est, mt if mt else turns_est, tmax)
+                    if turns_run < tmin:
+                        SEEN.add(n)
+                        continue
+                    if _l.get('max_parallel') and sum(1 for x in procs if x[1] == o.get('miner')) >= int(_l['max_parallel']):
+                        continue
+                    turns_est = turns_run
+                else:
+                    turns_run = int(_hv.get('short_turns') or 6)
+                    if mt and mt < 30:
+                        log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
+                        continue
+                    if mt: turns_est = min(turns_est, mt)
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip
@@ -290,7 +309,7 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
-                p2 = fire(h, o, dur, ep, esc)
+                p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
                     SEEN.add(n)
