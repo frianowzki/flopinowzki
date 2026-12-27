@@ -233,6 +233,7 @@ def main():
     log('boxsniper start keystore=%s maxc=%d' % (os.path.basename(KEYSTORE), MAXC))
     import threading as _th
     _th.Thread(target=_live_refresh, daemon=True).start()
+    _KIND = {}
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
     last_fire = 0.0
@@ -319,8 +320,12 @@ def main():
                 _hv = _haul()
                 if _hv.get('mode') == 'long':
                     _l = _hv.get('long') or {}
+                    _band = 'long'
                     if (_hv.get('volume') or {}).get('enabled'):
-                        _l = _hv['volume']
+                        _l = _hv['volume']; _band = 'vol'
+                        _ls = int(_hv.get('long_slots') or 0)
+                        if _ls > 0 and sum(1 for x in procs if _KIND.get(x[2]) == 'long') < _ls:
+                            _l = _hv.get('long') or {}; _band = 'long'
                     tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
                     turns_run = min(turns_est, mt if mt else turns_est, tmax)
                     if turns_run < tmin:
@@ -352,6 +357,7 @@ def main():
                     p, lg = p2
                     SEEN.add(n)
                     procs.append((p, o['miner'], lg))
+                    _KIND[lg] = _band
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
                     GAP = GAP + random.random() * 15.0  # stagger box fires

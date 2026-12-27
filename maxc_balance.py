@@ -13,9 +13,11 @@ State files consumed by the snipers (re-read every loop):
   /data/workspace/flop/state/maxc_box.txt    -> box sniper  (boxsniper.py)  (per box, pushed)
 """
 import base64
+import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -29,8 +31,8 @@ LOG = FLOP + '/logs/maxc_balance.log'
 MEM = STATE + '/maxc_boxes.json'
 MAIN_WALLET = 'walletA'
 
-BASE_MAIN, BASE_BOX = 12, 14
-CAP_MAIN, CAP_BOX = 18, 22
+BASE_MAIN, BASE_BOX = 30, 30
+CAP_MAIN, CAP_BOX = 44, 44
 
 
 def log(msg):
@@ -41,6 +43,59 @@ def log(msg):
     except OSError:
         pass
 
+
+
+def main_at_cap():
+    """Reservation state for the main wallet.
+
+    2 -> jammed at the protocol per-identity reservation cap   (main=0)
+    1 -> probe: cap window elapsed, board still shows no headroom -> give main 1 slot
+         so the sniper tries an open and, if still capped, logs TooManyActiveReservations
+         which restamps main_cap.json (cheap 8-min probe as documented)
+    0 -> headroom available / free (main fires normally)
+
+    Signals:
+      * a TooManyActiveReservations open failure in a snipe log written in the last 8 min
+      * within 8 min of such an error AND the board shows active escrow >= balance
+    """
+    now = time.time()
+    sf = STATE + '/main_cap.json'
+    try:
+        cap_at = float(json.load(open(sf)).get('at') or 0)
+    except Exception:
+        cap_at = 0.0
+    cutoff = now - 480
+    try:
+        for f in glob.glob(FLOP + '/logs/snipe-*.log'):
+            try:
+                if os.path.getmtime(f) < cutoff:
+                    continue
+                with open(f, 'r', errors='ignore') as fh:
+                    if 'TooManyActiveReservations' in fh.read()[-6000:]:
+                        cap_at = now
+                        json.dump({'at': now}, open(sf, 'w'))
+                        return 2
+            except OSError:
+                pass
+    except Exception:
+        pass
+    no_headroom = False
+    try:
+        tok = open(FLOP + '/dash.token').read().strip()
+        req = urllib.request.Request('http://127.0.0.1:3100/api/board?t=' + tok)
+        d = json.loads(urllib.request.urlopen(req, timeout=6).read().decode())
+        for w in d.get('wallets') or []:
+            if w.get('name') == MAIN_WALLET:
+                bal = float(w.get('balance') or 0)
+                esc = float(w.get('act_escrow') or 0)
+                no_headroom = bal > 0 and esc >= bal
+    except Exception:
+        no_headroom = (now - cap_at <= 5400)
+    if not no_headroom:
+        return 0
+    if now - cap_at <= 480:
+        return 2
+    return 1
 
 def probe(b):
     url = (b.get('url') or '').rstrip('/') + '/api/status?t=' + (b.get('token') or '')
@@ -86,6 +141,13 @@ def main():
     boxes = json.load(open(BOXES))
     keys = json.load(open(KEYS))
     sb_by_wallet = {v.get('flop_wallet'): n for n, v in keys.items()}
+    # boxes.json names (walletG/walletI/walletK) differ from the wallet names (walletG/walletI/walletK)
+    def _norm(x):
+        x = re.sub(r'[^a-z0-9]', '', str(x or '').lower())
+        return x[1:] if x.startswith('5') else x
+    sb_by_norm = {_norm(v.get('flop_wallet')): n for n, v in keys.items()}
+    def find_sb(name):
+        return sb_by_wallet.get(name) or sb_by_norm.get(_norm(name))
 
     stat = {}
     for b in boxes:
@@ -107,6 +169,19 @@ def main():
         rest = max(0, slack - (t_main - BASE_MAIN))
         t_box = min(CAP_BOX, BASE_BOX + (rest // max(1, nlive)))
 
+    _mc = main_at_cap()
+    if _mc == 2:
+        try:
+            prev = int(float(open(STATE + '/maxc_main.txt').read().strip()))
+        except Exception:
+            prev = -1
+        if prev != 0:
+            log('main at reservation cap (no balance headroom) -> main=0, probe open every 8m')
+        t_main = 0
+    elif _mc == 1:
+        log('main cap probe (8m window elapsed, still no headroom) -> main=1')
+        t_main = 1
+
     with open(STATE + '/maxc_main.txt', 'w') as fh:
         fh.write(str(t_main) + '\n')
 
@@ -127,7 +202,7 @@ def main():
                 mem.pop(name, None)
                 changed.append(name + ':off')
             continue
-        sb = sb_by_wallet.get(name)
+        sb = find_sb(name)
         rec = mem.get(name, {})
         if not sb or sb not in keys:
             continue

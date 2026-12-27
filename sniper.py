@@ -195,6 +195,7 @@ def main():
     procs = []
     import threading as _th
     _th.Thread(target=_live_refresh, daemon=True).start()
+    _KIND = {}
     MAXC = 12
     ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
     def _active_blocked():
@@ -302,8 +303,12 @@ def main():
                 _hv = _haul()
                 if _hv.get('mode') == 'long':
                     _l = _hv.get('long') or {}
+                    _band = 'long'
                     if (_hv.get('volume') or {}).get('enabled'):
-                        _l = _hv['volume']
+                        _l = _hv['volume']; _band = 'vol'
+                        _ls = int(_hv.get('long_slots') or 0)
+                        if _ls > 0 and sum(1 for x in procs if _KIND.get(x[2]) == 'long') < _ls:
+                            _l = _hv.get('long') or {}; _band = 'long'
                     tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
                     turns_run = min(turns_est, mt if mt else turns_est, tmax)
                     if turns_run < tmin:
@@ -335,6 +340,7 @@ def main():
                     p, lg = p2
                     SEEN.add(n)
                     procs.append((p, o['miner'], lg))
+                    _KIND[lg] = _band
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
                     GAP = 3.0 + random.random() * 3.0  # stagger: never fire every box at once
