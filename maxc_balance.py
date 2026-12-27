@@ -60,25 +60,17 @@ def probe(b):
         return 'down'
 
 
-def push_box(sb_name, api_key, maxc, code_b64, restart):
+def push_box(sb_name, api_key, maxc, code_b64, restart, helper_b64):
     """Write maxc_box.txt (+ optional new boxsniper.py) and restart boxsniper."""
     env = dict(os.environ, INSTABOX_API_KEY=api_key)
-    cmd = 'mkdir -p /data/workspace/flop/state /data/workspace/flop/logs; echo %d > /data/workspace/flop/state/maxc_box.txt' % maxc
+    cmd = ('mkdir -p /data/workspace/flop/state /data/workspace/flop/logs; '
+           'echo %d > /data/workspace/flop/state/maxc_box.txt' % maxc)
+    if helper_b64:
+        cmd += "; printf '%s' " + helper_b64 + " | base64 -d > /data/workspace/flop/restart_bs.sh; chmod +x /data/workspace/flop/restart_bs.sh"
     if code_b64:
         cmd += "; printf '%s' " + code_b64 + " | base64 -d > /data/workspace/flop/boxsniper.py"
     if restart:
-        # restart only the sniper process (session children are detached and keep running)
-        cmd += (
-            "; PID=$(pgrep -f '[b]oxsniper.py' | head -1); "
-            "if [ -n \"$PID\" ]; then "
-            "tr '\\0' '\\n' < /proc/$PID/environ | grep -E '^(SNIPER_|FLOP_|PATH)=' > /tmp/boxsniper.env 2>/dev/null; "
-            "kill $PID 2>/dev/null; sleep 2; "
-            "set -a; . /tmp/boxsniper.env 2>/dev/null; set +a; "
-            "cd /data/workspace/flop/flop_farmOS 2>/dev/null; "
-            "setsid nohup python3 /data/workspace/flop/boxsniper.py >> /data/workspace/flop/logs/boxsniper.log 2>&1 < /dev/null & "
-            "sleep 3; pgrep -fc '[b]oxsniper.py'; "
-            "else echo no-sniper-running; fi"
-        )
+        cmd += "; bash /data/workspace/flop/restart_bs.sh"
     else:
         cmd += '; echo ok'
     try:
@@ -124,6 +116,7 @@ def main():
     code = open(FLOP + '/boxsniper.py', 'rb').read()
     sha = hashlib.md5(code).hexdigest()
     code_b64 = base64.b64encode(code).decode()
+    helper_b64 = base64.b64encode(open(FLOP + '/restart_bs.sh', 'rb').read()).decode()
 
     changed = []
     for name, st in stat.items():
@@ -140,7 +133,7 @@ def main():
         need_maxc = rec.get('maxc') != t_box
         if not (need_code or need_maxc):
             continue
-        out = push_box(sb, keys[sb]['instabox_api_key'], t_box, code_b64 if need_code else '', need_code)
+        out = push_box(sb, keys[sb]['instabox_api_key'], t_box, code_b64 if need_code else '', need_code, helper_b64)
         failed = out.startswith('ERR') or ('no-sniper-running' in out and need_code)
         if not failed:
             mem[name] = {'maxc': t_box, 'ver': sha, 'at': int(time.time()), 'out': out[-60:]}
