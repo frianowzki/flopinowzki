@@ -160,10 +160,17 @@ def main():
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
     MAXC = 12
+    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+    def _active_blocked():
+        try:
+            with open('/data/workspace/flop/state/active_main.txt') as fh:
+                return int(float(fh.read().strip())) >= ACTIVE_LIMIT
+        except Exception:
+            return False
     def _dyn_maxc():
         try:
             with open('/data/workspace/flop/state/maxc_main.txt') as fh:
-                return max(4, min(30, int(float(fh.read().strip()))))
+                return max(0, min(30, int(float(fh.read().strip()))))
         except Exception:
             return MAXC
     last_fire = 0.0
@@ -192,7 +199,7 @@ def main():
                     log('session ended rc=%s' % pp.returncode)
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if len(procs) >= _dyn_maxc() or (procs and time.time() - last_fire < GAP):
+            if _active_blocked() or len(procs) >= _dyn_maxc() or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             try:

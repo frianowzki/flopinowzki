@@ -168,9 +168,15 @@ def main():
             logf = os.readlink('/proc/%s/fd/1' % pid)
             mt = os.stat(logf).st_mtime
             age = now - mt
-            if age < 780:                      # < 13 min: leave it alone
-                continue
             tail = sh('tail -1 ' + logf).strip()
+            # post-turn phases (turn N/N done, allowance ok, close transient) are SILENT by design
+            # while waiting for the allowance window (~1500 blocks, up to ~1h). Killing them there
+            # burns a mined session and leaves its channel open, locking escrow against the A1 cap.
+            post_turn = ('allowance ok' in tail or 'close transient' in tail
+                         or ('turn ' in tail and ' done' in tail))
+            grace = 5400 if post_turn else 780
+            if age < grace:                    # 90 min post-turn, 13 min otherwise: leave it alone
+                continue
             if ('allowance ok' in tail or 'close transient' in tail or 'waiting capacity' in tail
                     or 'offer-opening' in tail or 'wait allowance' in tail or 'capacity' in tail
                     or 'turn ' in tail or 'RECONCILE' in tail):
@@ -205,6 +211,16 @@ def main():
                 acts.append('stall')
         st['total_v'] = (b.get('totals') or {}).get('vouchers')
         st['block'] = b.get('block')
+        # active channels per wallet -> sniper reservation guard (state/active_main.txt etc.)
+        try:
+            _w = {x.get('name'): x for x in (b.get('wallets') or [])}
+            _ma = _w.get('walletA', {}).get('active')
+            if _ma is not None:
+                with open(FLOP + '/state/active_main.txt', 'w') as fh:
+                    fh.write(str(int(_ma)) + '\n')
+            st['active_by_wallet'] = {k: int(v.get('active') or 0) for k, v in _w.items()}
+        except Exception:
+            pass
 
     # --- 5) boxes -----------------------------------------------------------
     try:
@@ -212,13 +228,21 @@ def main():
         keys = json.load(open(KEYS))
     except Exception:
         boxes, keys = [], {}
-    sb_by_wallet = {v.get('flop_wallet'): n for n, v in keys.items()}
+    sb_by_wallet = {}
+    for _n, _v in keys.items():
+        _w = str(_v.get('flop_wallet') or '')
+        _k = re.sub(r'[^a-z0-9]', '', _w.lower())
+        sb_by_wallet[_w] = _n
+        sb_by_wallet['5' + _k if not _k.startswith('5') else _k] = _n
+        if _k.startswith('5'):
+            sb_by_wallet[_k[1:]] = _n
     box_states = st.get('boxes') or {}
     for bx in boxes:
         name = bx.get('name')
         if name == 'walletA':
             continue
-        sb = sb_by_wallet.get(name)
+        _nm = re.sub(r'[^a-z0-9]', '', str(name).lower())
+        sb = sb_by_wallet.get(name) or sb_by_wallet.get(_nm) or sb_by_wallet.get(_nm[1:] if _nm.startswith('5') else _nm)
         if not sb or sb not in keys:
             continue
         stt = probe_box(bx)
@@ -238,6 +262,21 @@ def main():
             elif alive > 1:
                 box_restart(sb, keys[sb]['instabox_api_key'], 'duplicate snipers %d' % alive)
                 acts.append('box:' + name)
+            # push active-channel count so boxsniper stops firing at the reservation cap
+            try:
+                _act = (st.get('active_by_wallet') or {}).get(name)
+                if _act is None:
+                    _act = st.get('active_by_wallet', {}).get('5' + str(name)) if str(name)[:1] != '5' else None
+                if _act is not None:
+                    _pushed = st.setdefault('active_pushed', {})
+                    if _pushed.get(name) is None or abs(int(_act) - int(_pushed[name])) >= 5:
+                        env2 = dict(os.environ, INSTABOX_API_KEY=keys[sb]['instabox_api_key'])
+                        subprocess.run(['instabox', 'exec', sb, '--timeout', '30', '--', 'bash', '-lc',
+                                        'mkdir -p /data/workspace/flop/state; echo %d > /data/workspace/flop/state/active_box.txt' % int(_act)],
+                                       capture_output=True, text=True, env=env2, timeout=60)
+                        _pushed[name] = int(_act)
+            except Exception:
+                pass
     st['boxes'] = box_states
     st['ts'] = int(now)
     st['acts'] = acts

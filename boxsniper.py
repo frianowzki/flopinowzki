@@ -26,9 +26,17 @@ MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
 def dyn_maxc():
     try:
         with open('/data/workspace/flop/state/maxc_box.txt') as fh:
-            return max(4, min(30, int(float(fh.read().strip()))))
+            return max(0, min(30, int(float(fh.read().strip()))))
     except Exception:
         return MAXC
+ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+def active_blocked():
+    # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT
+    try:
+        with open('/data/workspace/flop/state/active_box.txt') as fh:
+            return int(float(fh.read().strip())) >= ACTIVE_LIMIT
+    except Exception:
+        return False
 MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
 MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
 ERA = os.environ.get('SNIPER_ERA', '64')
@@ -217,7 +225,7 @@ def main():
                     GAP = 8.0 if time.time() - last_fire < 90 else 25.0
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if len(procs) >= dyn_maxc() or (procs and time.time() - last_fire < GAP):
+            if active_blocked() or len(procs) >= dyn_maxc() or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             results = list(ex.map(poll_host, HOSTS))
