@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""FLOP farm watchdog (main host) — mechanical self-healing, every 3 minutes.
+
+Checks and fixes:
+  * flop-sniper / flop-dash / keepawake-health services up
+  * stale /tmp/flop-openlock-* (owner dead or very old) removed
+  * main sessions stuck in a non-progressing state >12 min -> killed (slot recycled)
+  * box wallets: /api/status probe; if LIVE -> boxsniper alive? log fresh? -> restart via
+    /data/workspace/flop/restart_bs.sh (env from boxsniper.env)
+  * settlement stall tracking (board settled count) -> WARN in log + state for review
+  * dashboard /api/board healthy (restart flop-dash if not)
+"""
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+FLOP = '/data/workspace/flop'
+STATE = FLOP + '/state/watchdog.json'
+LOG = FLOP + '/logs/watchdog.log'
+BOXES = FLOP + '/boxes.json'
+KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
+TOKEN = open(FLOP + '/dash.token').read().strip()
+
+
+def log(msg):
+    line = time.strftime('%H:%M:%S ', time.localtime()) + msg
+    try:
+        with open(LOG, 'a') as fh:
+            fh.write(line + '\n')
+    except OSError:
+        pass
+
+
+def sh(cmd, timeout=30):
+    try:
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+        return (r.stdout or '') + (r.stderr or '')
+    except Exception as e:
+        return 'ERR ' + str(e)[:120]
+
+
+def load_state():
+    try:
+        return json.load(open(STATE))
+    except Exception:
+        return {}
+
+
+def save_state(st):
+    try:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        json.dump(st, open(STATE, 'w'), indent=1)
+    except OSError:
+        pass
+
+
+def board():
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:3100/api/board?t=' + TOKEN, timeout=15) as r:
+            return json.load(r)
+    except Exception as e:
+        return None
+
+
+def probe_box(b):
+    url = (b.get('url') or '').rstrip('/') + '/api/status?t=' + (b.get('token') or '')
+    try:
+        urllib.request.urlopen(url, timeout=6).read(32)
+        return 'live'
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            try:
+                if 'machine_cooldown' in e.read(200).decode('utf-8', 'ignore'):
+                    return 'cool'
+            except Exception:
+                pass
+        return 'down'
+    except Exception:
+        return 'down'
+
+
+def box_sniper_state(sb, api_key):
+    """Return (alive_count, log_age_s) on the box or (None, None) if exec fails."""
+    env = dict(os.environ, INSTABOX_API_KEY=api_key)
+    cmd = ("pgrep -fc 'boxsniper[.]py'; "
+           "echo T; tail -1 /data/workspace/flop/logs/boxsniper.log 2>/dev/null | cut -c1-60; "
+           "echo A; echo $(( $(date +%s) - $(stat -c %Y /data/workspace/flop/logs/boxsniper.log 2>/dev/null || echo 0) ))")
+    try:
+        r = subprocess.run(['instabox', 'exec', sb, '--timeout', '45', '--', 'bash', '-lc', cmd],
+                           capture_output=True, text=True, env=env, timeout=90)
+        out = (r.stdout or '') + (r.stderr or '')
+        m = re.match(r'\s*(\d+)', out)
+        alive = int(m.group(1)) if m else None
+        age = None
+        if '\nA\n' in out:
+            try:
+                age = int(out.split('\nA\n', 1)[1].strip().split()[0])
+            except Exception:
+                pass
+        return alive, age
+    except Exception:
+        return None, None
+
+
+def box_restart(sb, api_key, why):
+    env = dict(os.environ, INSTABOX_API_KEY=api_key)
+    try:
+        r = subprocess.run(['instabox', 'exec', sb, '--timeout', '60', '--', 'bash', '-lc',
+                            'bash /data/workspace/flop/restart_bs.sh'],
+                           capture_output=True, text=True, env=env, timeout=120)
+        out = ((r.stdout or '') + (r.stderr or '')).strip().replace('\n', ' ')[-80:]
+        log('BOX-FIX %s (%s) -> restart_bs: %s' % (sb, why, out))
+        return out
+    except Exception as e:
+        log('BOX-FIX %s (%s) -> ERR %s' % (sb, why, str(e)[:80]))
+        return 'ERR'
+
+
+def main():
+    st = load_state()
+    now = time.time()
+    acts = []
+
+    # --- 1) services -------------------------------------------------------
+    for unit in ('flop-sniper.service', 'flop-dash.service', 'keepawake-health.service',
+                 'flop-maxc.timer', 'flop-boxresume.timer', 'flop-memguard.timer'):
+        act = sh('systemctl is-active ' + unit).strip()
+        if act != 'active':
+            sh('sudo systemctl start ' + unit)
+            log('SERVICE %s was %s -> started' % (unit, act))
+            acts.append('svc:' + unit)
+
+    # --- 2) stale open locks ----------------------------------------------
+    for d in sorted(os.listdir('/tmp')) if True else []:
+        if not d.startswith('flop-openlock-'):
+            continue
+        p = '/tmp/' + d
+        try:
+            pidf = os.path.join(p, 'pid')
+            age = now - os.stat(p).st_mtime
+            dead = False
+            if os.path.exists(pidf):
+                try:
+                    pid = int(open(pidf).read().strip())
+                    if pid > 0:
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            dead = True
+                except Exception:
+                    pass
+            if dead or (not os.path.exists(pidf) and age > 300) or age > 1800:
+                sh('rm -rf ' + p)
+                log('LOCK stale removed %s (dead=%s age=%ds)' % (d, dead, age))
+                acts.append('lock')
+        except FileNotFoundError:
+            pass
+
+    # --- 3) stuck session processes ---------------------------------------
+    out = sh("pgrep -f 'session_offer.mjs'").split()
+    killed = 0
+    for pid in out:
+        try:
+            logf = os.readlink('/proc/%s/fd/1' % pid)
+            mt = os.stat(logf).st_mtime
+            age = now - mt
+            if age < 780:                      # < 13 min: leave it alone
+                continue
+            tail = sh('tail -1 ' + logf).strip()
+            if ('allowance ok' in tail or 'close transient' in tail or 'waiting capacity' in tail
+                    or 'offer-opening' in tail or 'wait allowance' in tail or 'capacity' in tail
+                    or 'turn ' in tail or 'RECONCILE' in tail):
+                try:
+                    os.kill(int(pid), 15)
+                except Exception:
+                    pass
+                killed += 1
+                log('STUCK-SESSION killed pid=%s age=%ds tail=%s' % (pid, age, tail[:100]))
+        except Exception:
+            continue
+    if killed:
+        acts.append('killed:%d' % killed)
+
+    # --- 4) dashboard health ------------------------------------------------
+    b = board()
+    if b is None:
+        sh('sudo systemctl restart flop-dash.service')
+        log('DASH not answering -> restarted flop-dash')
+        acts.append('dash')
+    else:
+        settled = int((b.get('totals') or {}).get('settled') or 0)
+        prev = st.get('settled')
+        if prev is None or settled > prev:
+            st['settled'] = settled
+            st['settled_at'] = int(now)
+        else:
+            stall = int(now - st.get('settled_at', now))
+            if stall > 1500 and not st.get('stall_logged_at', 0) + 1500 > now:
+                log('WARN no settled increment for %d min (total %.2f v)' % (stall // 60, (b.get('totals') or {}).get('vouchers') or 0))
+                st['stall_logged_at'] = int(now)
+                acts.append('stall')
+        st['total_v'] = (b.get('totals') or {}).get('vouchers')
+        st['block'] = b.get('block')
+
+    # --- 5) boxes -----------------------------------------------------------
+    try:
+        boxes = json.load(open(BOXES))
+        keys = json.load(open(KEYS))
+    except Exception:
+        boxes, keys = [], {}
+    sb_by_wallet = {v.get('flop_wallet'): n for n, v in keys.items()}
+    box_states = st.get('boxes') or {}
+    for bx in boxes:
+        name = bx.get('name')
+        if name == 'walletA':
+            continue
+        sb = sb_by_wallet.get(name)
+        if not sb or sb not in keys:
+            continue
+        stt = probe_box(bx)
+        prev = box_states.get(name) or {}
+        box_states[name] = {'state': stt, 'at': int(now)}
+        if stt == 'live':
+            alive, age = box_sniper_state(sb, keys[sb]['instabox_api_key'])
+            box_states[name].update({'sniper': alive, 'log_age': age})
+            if alive is None:
+                continue                     # exec failed; try next round
+            if alive == 0:
+                box_restart(sb, keys[sb]['instabox_api_key'], 'no sniper process')
+                acts.append('box:' + name)
+            elif age is not None and age > 600:
+                box_restart(sb, keys[sb]['instabox_api_key'], 'log stale %ds' % age)
+                acts.append('box:' + name)
+            elif alive > 1:
+                box_restart(sb, keys[sb]['instabox_api_key'], 'duplicate snipers %d' % alive)
+                acts.append('box:' + name)
+    st['boxes'] = box_states
+    st['ts'] = int(now)
+    st['acts'] = acts
+    save_state(st)
+    print('watchdog acts=%s' % (','.join(acts) or 'none'))
+
+
+if __name__ == '__main__':
+    main()
