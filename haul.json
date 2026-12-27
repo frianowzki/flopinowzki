@@ -1,0 +1,15 @@
+{
+  "mode": "long",
+  "long": {
+    "min_turns": 80,
+    "max_turns": 400,
+    "prompt": "prompt-vyn",
+    "max_parallel": 4
+  },
+  "short_turns": 6,
+  "bypass": {
+    "active": true,
+    "slots": 1,
+    "note": "temporary: allow N sessions per wallet even when active-channel guard is hit"
+  }
+}

@@ -175,6 +175,12 @@ def main():
                 return int(float(fh.read().strip())) >= ACTIVE_LIMIT
         except Exception:
             return False
+    def _bypass_slots():
+        # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit
+        try:
+            return int(((_haul().get('bypass') or {}).get('slots')) or 0)
+        except Exception:
+            return 0
     def _dyn_maxc():
         try:
             with open('/data/workspace/flop/state/maxc_main.txt') as fh:
@@ -207,7 +213,8 @@ def main():
                     log('session ended rc=%s' % pp.returncode)
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if _active_blocked() or len(procs) >= _dyn_maxc() or (procs and time.time() - last_fire < GAP):
+            _lim = _bypass_slots() if _active_blocked() else _dyn_maxc()
+            if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             try:
