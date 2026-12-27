@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 DH = '0x7cc5e6b564d0c7ab77e8e0dbfe7a9ee7b1cbd70eb861e1f82bfed9ed398920f9'  # deepseek v4.1 flash 763B
-HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com']
+HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com', 'https://flop-miner-doctor.vercel.app']
 
 KEYSTORE = os.environ.get('SNIPER_KEYSTORE', '/data/workspace/flop/wallet.json')
 PASSFILE = os.environ.get('SNIPER_PASSFILE', '/data/workspace/flop/.keypass')
