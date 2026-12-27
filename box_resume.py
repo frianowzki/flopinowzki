@@ -31,7 +31,7 @@ def parse(ts):
         return None
 
 
-MAX_PER_RUN = 2   # stagger: at most 2 boxes per 5-min run so the 8h runtime cycles don't sync up
+MAX_PER_RUN = 11  # resume every box whose cooldownUntil has passed in the same pass (no 2-per-run stall)
 
 
 def main():
