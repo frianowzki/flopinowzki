@@ -1,0 +1,23 @@
+{
+  "mode": "long",
+  "long": {
+    "min_turns": 80,
+    "max_turns": 400,
+    "prompt": "prompt-vyn",
+    "max_parallel": 4
+  },
+  "short_turns": 6,
+  "bypass": {
+    "active": false,
+    "slots": 0,
+    "note": "disabled: hard cap at ACTIVE_LIMIT (45) \u2014 no new opens above the cap"
+  },
+  "volume": {
+    "enabled": true,
+    "min_turns": 12,
+    "max_turns": 48,
+    "max_parallel": 8,
+    "note": "rank-8 pattern: many parallel ~15-turn sessions, fast cycle (gn ~19M/session)"
+  },
+  "long_slots": 2
+}
