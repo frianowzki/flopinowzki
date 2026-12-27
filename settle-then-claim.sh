@@ -25,7 +25,7 @@ say() { echo "$(date -u +%H:%M:%SZ) $*" | tee -a "$LOG"; }
 
 say "waiting for the session on $CFG to finish (max ${WAIT_MAX}s)"
 waited=0
-while pgrep -f "session.mjs .*$CFG|push.sh 1" >/dev/null 2>&1; do
+while pgrep -f "session(_offer)?\.mjs .*$CFG|push\.sh 1" >/dev/null 2>&1; do
   sleep 20
   waited=$((waited + 20))
   if [ "$waited" -ge "$WAIT_MAX" ]; then

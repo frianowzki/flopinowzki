@@ -23,18 +23,26 @@ LOG = FLOP + '/logs/auto_drain.log'
 TARGET = int(os.environ.get('AUTO_DRAIN_TARGET', '45'))
 KS = os.environ.get('AUTO_DRAIN_KS', FLOP + '/wallet.json')
 PW = os.environ.get('AUTO_DRAIN_PW', FLOP + '/.keypass')
+HERE = os.path.dirname(os.path.abspath(__file__))
 NODE_DIR = os.environ.get('AUTO_DRAIN_NODE_DIR', FLOP + '/node')
-BATCHER = os.environ.get('AUTO_DRAIN_BATCHER', NODE_DIR + '/batch_timeout_self.mjs')
+def _pick(name):
+    for d in (NODE_DIR, HERE, FLOP, FLOP + '/flop_farmOS'):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(NODE_DIR, name)
+BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_timeout_self.mjs')
+PENDING = os.environ.get('AUTO_DRAIN_PENDING') or _pick('pendingcnt.mjs')
 BASE = os.environ.get('AUTO_DRAIN_BASE', 'http://127.0.0.1:3000')
 TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
-TIP = os.environ.get('AUTO_DRAIN_TIP_FLOP', '1')
+TIP = os.environ.get('AUTO_DRAIN_TIP_FLOP', '5')
 CHUNK = os.environ.get('AUTO_DRAIN_CHUNK', '32')
 WAIT_MS = os.environ.get('AUTO_DRAIN_WAIT_MS', '120000')
 PENDING_MAX = int(os.environ.get('AUTO_DRAIN_PENDING_MAX', '8'))
 
 
 def pending_count():
-    r = subprocess.run(['node', NODE_DIR + '/pendingcnt.mjs'], cwd=NODE_DIR,
+    r = subprocess.run(['node', PENDING], cwd=os.path.dirname(PENDING),
                        env=dict(os.environ, KS=KS), capture_output=True, text=True, timeout=90)
     return json.loads((r.stdout or '{}').strip().splitlines()[-1]).get('pending', 0)
 
@@ -81,12 +89,20 @@ def main():
             log('active=%d target=%d pending=%d -> wait (queue full)' % (n, TARGET, pc))
             return
     except Exception as e:
-        log('pending check failed: ' + str(e)[:80])
-    pw = open(PW).read().strip()
+        log('pending check failed: ' + str(e)[:80] + ' -> skip tick')
+        return
+    try:
+        pw = open(PW).read().strip()
+    except OSError as e:
+        log('passfile unreadable: ' + str(e)[:80])
+        return
+    if not pw:
+        log('passfile empty -> skip tick')
+        return
     env = dict(os.environ, FLOP_KEY_PASSWORD=pw)
     cmd = ['node', BATCHER, '--keystore', KS, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS]
     try:
-        r = subprocess.run(cmd, cwd=NODE_DIR, env=env, capture_output=True, text=True, timeout=420)
+        r = subprocess.run(cmd, cwd=os.path.dirname(BATCHER) or '.', env=env, capture_output=True, text=True, timeout=420)
         lines = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]
         tail = ' | '.join(lines[-2:])[:300] if lines else (r.stderr or '')[-200:].replace('\n', ' ')
         log('active=%d target=%d -> %s' % (n, TARGET, tail))

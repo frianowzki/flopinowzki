@@ -36,6 +36,7 @@ FILES = {
     '/data/workspace/flop/flop_farmOS/session_offer.mjs': FLOP + '/flop_farmOS/session_offer.mjs',
     '/data/workspace/flop/flop_farmOS/livesnap.mjs': FLOP + '/flop_farmOS/livesnap.mjs',
     '/data/workspace/flop/boxsniper.py': FLOP + '/boxsniper.py',
+    '/data/workspace/flop/state/haul.json': FLOP + '/state/haul.json',
 }
 
 
@@ -141,8 +142,10 @@ def main():
                 for dst in diff:
                     b64 = base64.b64encode(open(FILES[dst], 'rb').read()).decode()
                     out = sh(sb, api_key, "printf '%s' " + b64 + " | base64 -d > " + dst + " && echo ok")
-                    if 'ok' in out or not out.startswith('ERR'):
+                    if out.strip().splitlines()[-1:] == ['ok']:
                         row['pushed'].append(os.path.basename(dst))
+                    else:
+                        row.setdefault('push_failed', []).append(os.path.basename(dst))
                 if row['pushed'] or force or snipers != 1:
                     out = sh(sb, api_key, "bash /data/workspace/flop/restart_bs.sh")
                     row['restart'] = out.strip().splitlines()[-1][:40] if out.strip() else '?'

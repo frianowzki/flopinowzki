@@ -142,4 +142,5 @@ else {
   console.log(`total send ${fmt(out.totalSend)} FLOP · fees ${fmt(out.totalFee)} FLOP · spendable ${fmt(out.totalSpendable)} FLOP`)
   for (const e of out.executed) console.log(e.ok ? `  sent ${e.amount} from ${e.address} tx=${e.tx}` : `  FAILED ${e.address}: ${e.error}`)
 }
-process.exit(0)
+// a failed transfer must not look like success to the caller
+process.exit(out.executed.some((e) => !e.ok) ? 1 : 0)

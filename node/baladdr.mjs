@@ -18,4 +18,4 @@ try {
 } finally {
   try { await api?.disconnect() } catch {}
 }
-process.exit(0)
+process.exit(process.exitCode || 0)

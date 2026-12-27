@@ -120,6 +120,7 @@ def shoot(turns, c):
            '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
            '--escrow', str(min(4.5, max(a.escrow, round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2)))),
            '--duration', str(int(c['dur'])), '--fee-ceiling', '120', '--wait-capacity', '1',
+           '--turns', str(int(turns)),  # the 5/6/7/15 choice only reached the log tag before
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
     # per-wallet open lock: serialize tx submission so two sessions of the same

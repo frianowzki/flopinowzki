@@ -26,7 +26,7 @@ MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
 def dyn_maxc():
     try:
         with open('/data/workspace/flop/state/maxc_box.txt') as fh:
-            return max(0, min(30, int(float(fh.read().strip()))))
+            return max(0, min(44, int(float(fh.read().strip()))))
     except Exception:
         return MAXC
 ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
@@ -93,7 +93,7 @@ def miners_db():
     try:
         d = json.load(open(MINERS_DB))
         if isinstance(d, dict):
-            DB['db'] = d
+            DB['db'] = d.get('miners', d) if isinstance(d.get('miners'), dict) else d
             DB['ts'] = time.time()
     except Exception:
         pass
@@ -103,10 +103,20 @@ LIVE_SNAP = {}
 _SEEN_M = set()
 _LIVE_JS = os.path.join(os.path.dirname(SESSION_JS), 'livesnap.mjs')
 
+_LIVE_CUR = [0]
+
+def _live_window(n=60):
+    ms = sorted(_SEEN_M)
+    if len(ms) <= n:
+        return ms
+    i = _LIVE_CUR[0] % len(ms)
+    _LIVE_CUR[0] = (i + n) % len(ms)
+    return (ms + ms)[i:i + n]
+
 def _live_refresh():
     while True:
         try:
-            ms = list(_SEEN_M)[:60]
+            ms = _live_window()
             if ms and os.path.exists(_LIVE_JS):
                 r = subprocess.run(['node', _LIVE_JS] + ms, capture_output=True, text=True, timeout=45)
                 out = (r.stdout or '').strip().splitlines()
@@ -209,8 +219,12 @@ def fire(h, o, dur, ep, esc, turns=None):
     lg = os.path.join(LOGDIR, 'snipe-%s.log' % time.strftime('%H%M%S'))
     try:
         pw = open(PASSFILE).read().strip()
-    except Exception:
-        pw = ''
+    except Exception as ex:
+        log('fire %s skipped: passfile: %s' % (m[:8], str(ex)[:80]))
+        return None
+    if not pw:
+        log('fire %s skipped: empty passfile' % m[:8])
+        return None
     try:
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
@@ -225,8 +239,11 @@ def fire(h, o, dur, ep, esc, turns=None):
            '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
            '--timeout', str(int(max(3400, min(6600, dur * 1.9)))), '--escrow', str(esc), '--prompt-file', pf]
     log('fire %s dur=%d esc=%.2f%s' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else ''))
-    return subprocess.Popen(cmd, cwd=CWD, env=env, stdout=open(lg, 'w'),
-                            stderr=subprocess.STDOUT, start_new_session=True), lg
+    fh = open(lg, 'w')
+    p = subprocess.Popen(cmd, cwd=CWD, env=env, stdout=fh,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    fh.close()   # child keeps its duplicated fd
+    return p, lg
 
 
 def main():
@@ -318,6 +335,7 @@ def main():
                     turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
                 _hv = _haul()
+                _band = 'short'
                 if _hv.get('mode') == 'long':
                     _l = _hv.get('long') or {}
                     _band = 'long'
@@ -328,6 +346,12 @@ def main():
                             _l = _hv.get('long') or {}; _band = 'long'
                     tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
                     turns_run = min(turns_est, mt if mt else turns_est, tmax)
+                    if turns_run < tmin and _band == 'long' and (_hv.get('volume') or {}).get('enabled'):
+                        # long slot is open but this offer cannot reach long.min_turns:
+                        # fall back to the volume band instead of discarding a volume-sized offer
+                        _l = _hv['volume']; _band = 'vol'
+                        tmin = int(_l.get('min_turns', 12)); tmax = int(_l.get('max_turns', 48))
+                        turns_run = min(turns_est, mt if mt else turns_est, tmax)
                     if turns_run < tmin:
                         SEEN.add(n)
                         continue
@@ -360,7 +384,7 @@ def main():
                     _KIND[lg] = _band
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
-                    GAP = GAP + random.random() * 15.0  # stagger box fires
+                    GAP = 25.0 + random.random() * 15.0  # stagger box fires (was accumulating)
                     fired = True
                     break
             if not fired:

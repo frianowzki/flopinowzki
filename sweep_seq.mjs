@@ -24,6 +24,8 @@ const list = JSON.parse(readFileSync(file, 'utf8'))
 const entries = (Array.isArray(list) ? list : list.wallets || []).map((e) => ({ addr: e.flop_ss58_address || e.address, raw: e })).filter((x) => x.addr && valid(x.addr))
 if (!valid(to || '')) { console.log(JSON.stringify({ error: 'bad destination' })); process.exit(2) }
 
+let fatal = false
+let fail = 0
 await cryptoWaitReady()
 const api = await connect(RPC, 30000)
 try {
@@ -43,7 +45,7 @@ try {
   console.log(JSON.stringify({ todo: todo.length, fee, ed }))
 
   const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
-  let idx = 0, ok = 0, fail = 0
+  let idx = 0, ok = 0
   const lanes = Array.from({ length: LANES }, async () => {
     while (idx < todo.length) {
       const w = todo[idx++]
@@ -79,8 +81,9 @@ try {
   await Promise.all(lanes)
   console.log(JSON.stringify({ ok, fail, total: todo.length }))
 } catch (e) {
+  fatal = true
   console.log(JSON.stringify({ error: String(e.message).slice(0, 200) }))
 } finally {
   try { await api.disconnect() } catch {}
 }
-process.exit(0)
+process.exit(fatal || fail > 0 ? 1 : 0)

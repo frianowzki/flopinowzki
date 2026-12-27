@@ -102,7 +102,8 @@ async function main() {
 
   // catch up first
   for (let bn = state.last + 1; bn <= head; bn++) {
-    try { await processBlock(bn); state.last = bn; if (bn % 50 === 0) saveState() } catch (e) { log('block error', bn, String(e.message || e).slice(0, 80)); }
+    // stop at the first failed block: continuing would move state.last past it and lose its settlements
+    try { await processBlock(bn); state.last = bn; if (bn % 50 === 0) saveState() } catch (e) { log('block error', bn, String(e.message || e).slice(0, 80)); break }
   }
   saveState()
   log('caught up to', head)

@@ -17,10 +17,20 @@ MDB = {'ts': 0.0, 'db': {}}
 LIVE_SNAP = {}
 _SEEN_M = set()
 
+_LIVE_CUR = [0]
+
+def _live_window(n=60):
+    ms = sorted(_SEEN_M)
+    if len(ms) <= n:
+        return ms
+    i = _LIVE_CUR[0] % len(ms)
+    _LIVE_CUR[0] = (i + n) % len(ms)
+    return (ms + ms)[i:i + n]
+
 def _live_refresh():
     while True:
         try:
-            ms = list(_SEEN_M)[:60]
+            ms = _live_window()
             if ms:
                 r = subprocess.run(['node', '/tmp/v4/livesnap.mjs'] + ms, capture_output=True, text=True, timeout=45)
                 out = (r.stdout or '').strip().splitlines()
@@ -213,7 +223,7 @@ def main():
     def _dyn_maxc():
         try:
             with open('/data/workspace/flop/state/maxc_main.txt') as fh:
-                return max(0, min(30, int(float(fh.read().strip()))))
+                return max(0, min(44, int(float(fh.read().strip()))))
         except Exception:
             return MAXC
     last_fire = 0.0
@@ -301,6 +311,7 @@ def main():
                     turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
                 _hv = _haul()
+                _band = 'short'
                 if _hv.get('mode') == 'long':
                     _l = _hv.get('long') or {}
                     _band = 'long'
@@ -311,6 +322,12 @@ def main():
                             _l = _hv.get('long') or {}; _band = 'long'
                     tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
                     turns_run = min(turns_est, mt if mt else turns_est, tmax)
+                    if turns_run < tmin and _band == 'long' and (_hv.get('volume') or {}).get('enabled'):
+                        # long slot is open but this offer cannot reach long.min_turns:
+                        # fall back to the volume band instead of discarding a volume-sized offer
+                        _l = _hv['volume']; _band = 'vol'
+                        tmin = int(_l.get('min_turns', 12)); tmax = int(_l.get('max_turns', 48))
+                        turns_run = min(turns_est, mt if mt else turns_est, tmax)
                     if turns_run < tmin:
                         SEEN.add(n)
                         continue

@@ -698,7 +698,7 @@ async function view(action) {
       return `<b>Recent settlements</b>\n<pre>${esc(mints.join('\n') || 'none yet')}</pre>`
     }
     case 'expired': {
-      const out = await node([join(DIR, 'node', 'reclaim_extra.mjs'), '--all', '--dry-run',
+      const out = await node([join(DIR, 'reclaim_extra.mjs'), '--all', '--dry-run',
         '--keystore', KS, '--rpc', RPC], 180000)
       const rows = out.split('\n').filter((l) => l.trim().startsWith('{')).map((l) => {
         try { return JSON.parse(l) } catch { return null }

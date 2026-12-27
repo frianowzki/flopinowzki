@@ -7,7 +7,7 @@
  * sends the same text every turn (context resets), max_tokens small, waits for the calibrated
  * allowance (gn <= cap * elapsed blocks) and closes cooperatively.
  */
-import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
@@ -92,6 +92,18 @@ async function main() {
   let channelId = null
   let salvageSettle = null
   let openLockDir = null
+  let openLockHeld = false
+  // release only a lock this process owns. The old finally removed the directory unconditionally,
+  // which deleted the lock of whichever session held it.
+  const releaseOpenLock = () => {
+    if (!openLockHeld || !openLockDir) return
+    openLockHeld = false
+    try {
+      const owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+      if (owner > 0 && owner !== process.pid) return
+    } catch {}
+    try { rmSync(openLockDir, { recursive: true, force: true }) } catch {}
+  }
   try {
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
     let prompt = readFileSync(flag('prompt-file'), 'utf8')
@@ -249,11 +261,16 @@ async function main() {
     }
     let open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
     mkdirSync(STATE, { recursive: true })
-    writeFileSync(join(STATE, `sdk-intent-${account.address}.json`), JSON.stringify({
-      version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
-      sessionSeed: u8aToHex(seed), offerNonce: String(signed.offer.nonce), escrow: maxFlop.toString(),
-      maxDuration: rt.maxDuration.toString(), turns,
-    }, null, 2), { mode: 0o600 })
+    {
+      // tmp + rename: writeFileSync mode is ignored when the file already exists
+      const _ip = join(STATE, `sdk-intent-${account.address}.json`)
+      writeFileSync(_ip + '.tmp', JSON.stringify({
+        version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
+        sessionSeed: u8aToHex(seed), offerNonce: String(signed.offer.nonce), escrow: maxFlop.toString(),
+        maxDuration: rt.maxDuration.toString(), turns,
+      }, null, 2), { mode: 0o600 })
+      renameSync(_ip + '.tmp', _ip)
+    }
 
     // pre-open readiness probe (strong): the miner's signed info proof must say ready + same model
     {
@@ -277,7 +294,6 @@ async function main() {
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
     openLockDir = `/tmp/flop-openlock-${account.address}`
-    let openLockHeld = false
     for (let li = 0; li < 600 && !openLockHeld; li++) {
       try {
         mkdirSync(openLockDir)
@@ -384,13 +400,14 @@ async function main() {
       let _baseNonce = 0
       try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
       try { await refreshOfferBeforeSubmit() } catch (e) {
-        if (openLockHeld) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
+        releaseOpenLock()
         throw e
       }
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
-        if (at < 6 && /1014|Priority is too low|PriorityTooLow|reconcile/i.test(m)) {
+        // SDK unconfirmed errors say "reconcile finalized state..."; they must reach the recovery branch below.
+        if (at < 6 && !/unconfirmed/i.test(m) && /1014|Priority is too low|PriorityTooLow|reconcile/i.test(m)) {
           let nch = '?'
           try { nch = (await api.query.system.account(account.address)).nonce.toString() } catch (e2) {}
           log(`open retry ${at + 1}/6 after priority clash (nonce=${nch}): ${m.slice(0, 70)}`)
@@ -446,7 +463,15 @@ async function main() {
     }
     channelId = opened.channelId
     log(`offer open submitted channel=${u8aToHex(channelId)}${opened.recovered ? ' (recovered)' : ''}`)
-    if (openLockHeld) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
+    try {
+      // walletwatch.sh reclaims by the channelId stored in this intent
+      const ip = join(STATE, `sdk-intent-${account.address}.json`)
+      const ij = JSON.parse(readFileSync(ip, 'utf8'))
+      ij.channelId = u8aToHex(channelId)
+      writeFileSync(ip + '.tmp', JSON.stringify(ij, null, 2), { mode: 0o600 })
+      renameSync(ip + '.tmp', ip)
+    } catch (e) { log('intent channelId write failed: ' + String(e?.message || e).slice(0, 80)) }
+    releaseOpenLock()
 
     let openedCh = null
     let remainingBlocks
@@ -493,7 +518,8 @@ async function main() {
           const fitT = Math.floor(budgetGn / (gnFull * CAL))
           const MAXT = Math.max(1, Math.min(capT, fitT > 0 ? fitT : capT))
           if (budgetGn >= MAXT * gnFull * CAL) {
-            if (turns !== MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
+            // only trim: the caller's --turns (volume 12-48, long 80-400) is a ceiling, never raised
+            if (turns > MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
           } else {
             let lo = 2000, hi = prompt.length
             while (lo < hi) {
@@ -504,7 +530,7 @@ async function main() {
             const newLen = Math.max(2000, lo)
             prompt = prompt.slice(0, newLen)
             log(`prompt trimmed ${oldLen} -> ${newLen} chars gN/turn~${gnOfChars(newLen)} for ${MAXT} turns; snap=${snap} budgetGn=${budgetGn}`)
-            turns = (MAXT * gnOfChars(newLen) * CAL > budgetGn) ? Math.max(1, Math.floor(budgetGn / (gnOfChars(newLen) * CAL))) : MAXT
+            turns = Math.min(turns, (MAXT * gnOfChars(newLen) * CAL > budgetGn) ? Math.max(1, Math.floor(budgetGn / (gnOfChars(newLen) * CAL))) : MAXT)
           }
         }
       }
@@ -668,7 +694,7 @@ async function main() {
       catch (closeError) {
         const cm = String(closeError?.message || closeError)
         if (ca < 4 && /unconfirmed|timeout/i.test(cm)) {
-          log(`close retry ${ca + 1}/3 after: ${cm.slice(0, 90)}`)
+          log(`close retry ${ca + 1}/4 after: ${cm.slice(0, 90)}`)
           await new Promise((r) => setTimeout(r, 8000 + ca * 12000))
           continue
         }
@@ -717,7 +743,7 @@ async function main() {
     // the WS provider can hang on close after a dropped peer: never let a finished session
     // linger and hold the shooter's concurrency slot
     try { await Promise.race([api.disconnect(), new Promise((r) => setTimeout(r, 3000))]) } catch {}
-    if (openLockDir) { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
+    releaseOpenLock()
   }
   process.exit(process.exitCode || 0)
 }

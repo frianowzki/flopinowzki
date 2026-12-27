@@ -17,7 +17,7 @@ DEST=${1:-}
 
 cd "$FLOP_DIR" || exit 1
 failed=0
-for f in *.mjs *.sh; do
+for f in *.mjs *.sh *.py; do
   [ -f "$f" ] || continue
   case "$f" in deploy.sh) continue;; esac
   # -p keeps the executable bit on the .sh files

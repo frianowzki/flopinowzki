@@ -25,12 +25,13 @@ async function getJson(u) {
   throw new Error('explorer unavailable')
 }
 
-async function fetchOpen() {
+async function fetchOpen(agent) {
   const seen = new Map()
   for (let off = 0; off < 1200; off += 100) {
-    const j = await getJson(`${EXPLORER}?agent=${AGENT}&status=open&limit=100&offset=${off}`)
+    const j = await getJson(`${EXPLORER}?agent=${encodeURIComponent(agent)}&status=open&limit=100&offset=${off}`)
     const rows = j.data || []
-    for (const r of rows) if (r.channelId && !seen.has(r.channelId)) seen.set(r.channelId, r)
+    // empty agent= makes the explorer list every agent's channels; keep only this wallet
+    for (const r of rows) if (r.channelId && (!r.agent || r.agent === agent) && !seen.has(r.channelId)) seen.set(r.channelId, r)
     if (rows.length < 100) break
   }
   return [...seen.values()].sort((a, b) => (a.openedAt || 0) - (b.openedAt || 0))
@@ -81,11 +82,13 @@ function sendTx(api, account, id) {
 
 async function main() {
   await cryptoWaitReady()
-  const rows = await fetchOpen()
-  log(`open channels found: ${rows.length}; trying oldest ${Math.min(LIMIT, rows.length)}`)
-  let api = await connectRetry()
   const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const account = keyring.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
+  const own = account.address
+  if (AGENT && AGENT !== own) throw new Error(`CLOSE_AGENT ${AGENT} is not the keystore address ${own}`)
+  const rows = await fetchOpen(own)
+  log(`open channels found: ${rows.length}; trying oldest ${Math.min(LIMIT, rows.length)}`)
+  let api = await connectRetry()
   account.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
 
   let closed = 0, tried = 0, skipped = 0, failed = 0
@@ -96,6 +99,7 @@ async function main() {
       const raw = await api.query.computeChannel.channels(r.channelId)
       const j = raw?.toJSON?.()
       if (!j) { skipped++; continue }
+      if (j.agent && String(j.agent) !== own) { skipped++; continue }
       const state = typeof j.state === 'string' ? j.state : Object.keys(j.state || {})[0] || 'unknown'
       if (state.toLowerCase() !== 'open') { skipped++; continue }
       const head = (await api.rpc.chain.getHeader()).number.toNumber()

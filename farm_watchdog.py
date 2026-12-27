@@ -172,8 +172,11 @@ def main():
             # post-turn phases (turn N/N done, allowance ok, close transient) are SILENT by design
             # while waiting for the allowance window (~1500 blocks, up to ~1h). Killing them there
             # burns a mined session and leaves its channel open, locking escrow against the A1 cap.
+            # adaptive stop/trim lines are also followed by the silent allowance wait
             post_turn = ('allowance ok' in tail or 'close transient' in tail
-                         or ('turn ' in tail and ' done' in tail))
+                         or ('turn ' in tail and ' done' in tail)
+                         or 'adaptive stop at turn' in tail or 'adaptive trim turns' in tail
+                         or 'salvage:' in tail)
             grace = 5400 if post_turn else 780
             if age < grace:                    # 90 min post-turn, 13 min otherwise: leave it alone
                 continue
@@ -257,8 +260,17 @@ def main():
                 box_restart(sb, keys[sb]['instabox_api_key'], 'no sniper process')
                 acts.append('box:' + name)
             elif age is not None and age > 600:
-                box_restart(sb, keys[sb]['instabox_api_key'], 'log stale %ds' % age)
-                acts.append('box:' + name)
+                # A sniper paused at the active cap writes nothing, so a stale log is expected.
+                _abw = st.get('active_by_wallet') or {}
+                _act_now = _abw.get(name)
+                if _act_now is None and str(name)[:1] != '5':
+                    _act_now = _abw.get('5' + str(name))
+                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+                if _act_now is not None and int(_act_now) >= _cap:
+                    box_states[name]['capped_idle'] = True
+                else:
+                    box_restart(sb, keys[sb]['instabox_api_key'], 'log stale %ds' % age)
+                    acts.append('box:' + name)
             elif alive > 1:
                 box_restart(sb, keys[sb]['instabox_api_key'], 'duplicate snipers %d' % alive)
                 acts.append('box:' + name)
@@ -269,7 +281,10 @@ def main():
                     _act = st.get('active_by_wallet', {}).get('5' + str(name)) if str(name)[:1] != '5' else None
                 if _act is not None:
                     _pushed = st.setdefault('active_pushed', {})
-                    if _pushed.get(name) is None or abs(int(_act) - int(_pushed[name])) >= 5:
+                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+                    _prev_p = _pushed.get(name)
+                    _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
+                    if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross:
                         env2 = dict(os.environ, INSTABOX_API_KEY=keys[sb]['instabox_api_key'])
                         subprocess.run(['instabox', 'exec', sb, '--timeout', '30', '--', 'bash', '-lc',
                                         'mkdir -p /data/workspace/flop/state; echo %d > /data/workspace/flop/state/active_box.txt' % int(_act)],

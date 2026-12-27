@@ -64,7 +64,7 @@ for (let i = 0; i < open.length; i += 32) {
       return { id, st, left, esc: Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6 }
     } catch { return null }
   }))
-  for (const r of res) if (r && r.st === 'open' && r.left < 0 && r.esc >= 2.0) due.push(r)
+  for (const r of res) if (r && r.st === 'open' && r.left < 0 && r.esc > 0) due.push(r)  // sniper escrow can be 1.1; those still count toward the active cap
 }
 due.sort((a, b) => a.left - b.left)
 const totalEsc = due.reduce((s, x) => s + x.esc, 0)

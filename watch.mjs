@@ -83,7 +83,7 @@ async function balance() {
 }
 
 const activeSession = () => new Promise((resolve) => {
-  execFile('bash', ['-c', 'pgrep -f "[s]ession.mjs|[s]pend.mjs" >/dev/null && echo 1 || echo 0'],
+  execFile('bash', ['-c', 'pgrep -f "[s]ession(_offer)?\.mjs|[s]pend.mjs" >/dev/null && echo 1 || echo 0'],
     { timeout: 5000 }, (e, out) => resolve(String(out).trim() === '1'))
 })
 
@@ -160,7 +160,7 @@ for (;;) {
       const _ok = await notify(`<b>${LABEL}</b>\n✅ <b>Escrow settled</b>\n+${fx(gain)} vouchers → <b>${fx(vou)}</b>\nbalance ${bal === null ? '?' : fx(bal)} FLOP\n🕒 ${wib()}`)
       log(`settle +${fx(gain)} -> ${fx(vou)}`)
       if (_ok) { seen.voucher = vou; save() }
-      else { log('settle alert not delivered; retry next tick'); continue }
+      else { log('settle alert not delivered; retry next tick') }
     } else if (vou !== null && vou !== seen.voucher) {
       // persist even when nothing is announced, so a restart does not replay an old mint
       seen.voucher = vou

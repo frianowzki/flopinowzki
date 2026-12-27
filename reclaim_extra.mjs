@@ -169,8 +169,18 @@ async function main() {
             }
           }
           // always the SDK signer (no tip juggling: a same-nonce priority war only makes the pool worse)
-          if (TIP_FLOP > 0) process.env.FLOP_TX_TIP = String(tipNow)
-          const send = sdkSignAndSend(tx, account, onEvent)
+          // SDK 0.18.0 never reads FLOP_TX_TIP, so setting it did not tip the tx.
+          // signAsync + send is the pattern transfer.mjs uses, and it can carry tip/nonce.
+          const send = (async () => {
+            if (TIP_FLOP > 0 || nonceUse != null) {
+              const opts = {}
+              if (TIP_FLOP > 0) opts.tip = tipNow
+              if (nonceUse != null) opts.nonce = nonceUse
+              await tx.signAsync(account, opts)
+              return tx.send(onEvent)
+            }
+            return sdkSignAndSend(tx, account, onEvent)
+          })()
           Promise.resolve(send).catch((err) => { clearTimeout(timer); resolve({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }) })
         })
         if (res.ok || !/outdated|Stale|Priority is too low|1014/i.test(String(res.message || ''))) {
