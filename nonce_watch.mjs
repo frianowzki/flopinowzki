@@ -13,7 +13,7 @@
 //   4. never appends a tx behind the queue
 //
 // Usage: node nonce_watch.mjs --keystore /path.json [--tip-cap 0.5] [--dry-run]
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { ApiPromise, WsProvider } from '@polkadot/api'
@@ -38,6 +38,7 @@ let st = {}
 try { st = JSON.parse(readFileSync(stateFile, 'utf8')) } catch {}
 
 const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
+if (existsSync(`/tmp/flop-openlock-${A}`)) { console.log(JSON.stringify({ state: 'open-lock', why: 'session_offer holds the wallet open lock — skip RBF' })); process.exit(0) }
 const cn = (await api.query.system.account(A)).nonce.toNumber()
 let nextIdx = cn
  try { nextIdx = Number((await api.rpc.system.accountNextIndex(A)).toString()) } catch {}

@@ -5,7 +5,7 @@
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { connectFlopApi, getFlopNetworkProfile } from '@flop-labs/sdk'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '60000'
 const args = process.argv.slice(2)
@@ -112,6 +112,7 @@ try {
 } catch {}
 const pendingHere = pendingAnywhere > 0 || nextIdx > chainNonce
 const lastStillOpen = lastSubmitted != null && chainNonce <= Number(lastSubmitted)
+if (existsSync(`/tmp/flop-openlock-${AGENT}`)) { out({ skipped: true, code: 'OPEN_LOCK', why: 'session_offer holds the wallet open lock' }); await api.disconnect(); process.exit(3) }
 if (pendingHere || lastStillOpen) {
   out({ skipped: true, code: 'PENDING_STUCK', chainNonce, nextIdx, pendingHere: pend.length, pendingAnywhere, samples, lastSubmitted })
   await api.disconnect()

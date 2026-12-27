@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// batch_force.mjs — drain expired Open channels using utility.forceBatch([computeChannel.timeout(cid), ...]).
+// Why: block producers on this chain fill blocks with utility.forceBatch from other bots; our plain
+// timeout/batchTimeout txs sit at max priority and wait in FIFO. Packing the timeouts into the same
+// extrinsic type as the winners gives one nonce for many channel timeouts.
+//   node batch_force.mjs --keystore KS --chunk 20 --tip-flop 0.5 [--agent ADDR] [--wait-ms 25000] [--dry-run]
+import { ApiPromise, WsProvider } from '@polkadot/api'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+import { readFileSync, existsSync } from 'node:fs'
+
+const args = process.argv.slice(2)
+const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
+const DRY = args.includes('--dry-run')
+const KS = flag('keystore', '/data/workspace/flop/wallet.json')
+const CHUNK = Number(flag('chunk', '20')) || 20
+const TIP_FLOP = Number(flag('tip-flop', '0.5')) || 0.5
+const WAIT_MS = Number(flag('wait-ms', '25000')) || 25000
+const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
+const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
+const out = (o) => console.log(JSON.stringify(o))
+const stateOf = (j) => { const s = j?.state; return typeof s === 'string' ? s : (s && typeof s === 'object' ? Object.keys(s)[0] : 'unknown') }
+
+await cryptoWaitReady()
+const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
+const acc = kr.addFromJson(JSON.parse(readFileSync(KS, 'utf8')))
+const AGENT = flag('agent', acc.address)
+if (existsSync(`/tmp/flop-openlock-${AGENT}`)) { console.log(JSON.stringify({ skipped: true, code: 'OPEN_LOCK' })); process.exit(3) }
+if (!DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
+
+const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
+
+async function explorerOpen(agent) {
+  const rows = []
+  for (let off = 0, page = 0; page < 40; page++) {
+    let got = null
+    for (let i = 0; i < 5 && !got; i++) {
+      try {
+        const r = await fetch(`${EXPLORER}?agent=${encodeURIComponent(agent)}&status=open&limit=100&offset=${off}`, { headers: { 'user-agent': 'flop-batchforce/1.0' } })
+        if (!r.ok) throw new Error('explorer ' + r.status)
+        got = await r.json()
+      } catch { await new Promise((r) => setTimeout(r, 2000 * (i + 1))) }
+    }
+    if (!got) break
+    const batch = got.data || []
+    rows.push(...batch.map((c) => c.channelId))
+    if (!(got.pagination || {}).hasMore || !batch.length) break
+    off += batch.length
+  }
+  return rows
+}
+
+const open = await explorerOpen(AGENT)
+const head = (await api.rpc.chain.getHeader()).number.toNumber()
+const due = []
+for (let i = 0; i < open.length; i += 32) {
+  const chunk = open.slice(i, i + 32)
+  const res = await Promise.all(chunk.map(async (id) => {
+    try {
+      const raw = await api.query.computeChannel.channels(id)
+      const j = raw?.toJSON?.()
+      if (!j) return null
+      const st = stateOf(j)
+      const openedAt = Number(j.openedAt ?? 0)
+      const maxDuration = Number((j.sla && j.sla.maxDuration) ?? j.maxDuration ?? 0)
+      const left = openedAt + maxDuration - head
+      return { id, st, left }
+    } catch { return null }
+  }))
+  for (const r of res) if (r && r.st === 'open' && r.left < 0) due.push(r)
+}
+due.sort((a, b) => a.left - b.left)
+out({ head, open: open.length, due: due.length, mode: 'forceBatch', chunk: CHUNK, tipFlop: TIP_FLOP, agent: AGENT })
+if (DRY || !due.length) { await api.disconnect(); process.exit(0) }
+
+let maxBatch = CHUNK
+try { const m = Number(api.consts.computeChannel.maxCleanupBatch?.toString?.() || 0); if (m > 0) maxBatch = Math.min(CHUNK, m) } catch {}
+const ids = due.map((d) => d.id)
+let nonce = Number((await api.rpc.system.accountNextIndex(acc.address)).toString())
+const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === acc.address)
+if (pend.length) nonce = Math.max(nonce, ...pend.map((p) => Number(p.nonce) + 1))
+const tip = BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n
+
+let ok = 0
+for (let i = 0; i < ids.length; i += maxBatch) {
+  const chunk = ids.slice(i, i + maxBatch)
+  const calls = chunk.map((id) => api.tx.computeChannel.timeout(id))
+  const tx = api.tx.utility.forceBatch(calls)
+  const r = await new Promise((resolve) => {
+    const t = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), WAIT_MS)
+    tx.signAndSend(acc, { nonce, era: Number(process.env.FLOP_ERA_TX || 64), tip }, ({ status, dispatchError, txHash }) => {
+      if (dispatchError) { clearTimeout(t); resolve({ code: 'DISPATCH_ERROR', message: dispatchError.toString().slice(0, 120) }) }
+      else if (status.isInBlock) { clearTimeout(t); resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14) }) }
+    }).catch((e) => { clearTimeout(t); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 160) }) })
+  })
+  out({ batch: chunk.length, nonce, ...r })
+  if (r.ok) ok += chunk.length
+  if (r.code === 'TX_FAILED' && /Priority|1014/.test(r.message || '')) break
+  nonce += 1
+}
+out({ done: true, okChannels: ok, attempted: ids.length })
+await api.disconnect()
+process.exit(0)
