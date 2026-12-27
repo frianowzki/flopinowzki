@@ -23,13 +23,22 @@ SNPLOG = os.environ.get('SNIPER_LOG', LOGDIR + '/sniper.log')
 CWD = os.environ.get('SNIPER_CWD', '/tmp/v4')
 SESSION_JS = os.environ.get('SNIPER_SESSION_JS', '/tmp/v4/session_offer.mjs')
 MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
+def mem_available_mb():
+    try:
+        for line in open('/proc/meminfo'):
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 99999
+MEM_FLOOR_MB = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200'))
 def dyn_maxc():
     try:
         with open('/data/workspace/flop/state/maxc_box.txt') as fh:
             return max(0, min(44, int(float(fh.read().strip()))))
     except Exception:
         return MAXC
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '60'))
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT
     try:
@@ -254,6 +263,7 @@ def main():
     ex = ThreadPoolExecutor(max_workers=3)
     procs = []
     last_fire = 0.0
+    _last_hb = time.time()
     GAP = 25.0
     last_ep = 0
     DS_LGS = set()   # logs of running DeepSeek sessions (cap DS concurrency)
@@ -284,6 +294,14 @@ def main():
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
             _lim = bypass_slots() if active_blocked() else dyn_maxc()
+            # RAM guard: an 8GB box OOMs (sessions die rc=1, no error line) when too many
+            # session_offer.mjs procs pile up on the wallet open lock (2026-12-27 21:50 UTC:
+            # 25 procs = 8GB RSS). Do not start new ones while memory is tight.
+            if mem_available_mb() < MEM_FLOOR_MB:
+                _lim = 0
+            if time.time() - _last_hb >= 240:
+                _last_hb = time.time()
+                log('hb procs=%d lim=%d last_fire=%ds' % (len(procs), _lim, int(time.time() - last_fire)))
             if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue

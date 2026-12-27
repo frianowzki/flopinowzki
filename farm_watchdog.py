@@ -84,11 +84,12 @@ def probe_box(b):
 
 
 def box_sniper_state(sb, api_key):
-    """Return (alive_count, log_age_s) on the box or (None, None) if exec fails."""
+    """Return (alive_count, log_age_s, session_count) on the box or (None, None, None) if exec fails."""
     env = dict(os.environ, INSTABOX_API_KEY=api_key)
     cmd = ("pgrep -fc 'boxsniper[.]py'; "
            "echo T; tail -1 /data/workspace/flop/logs/boxsniper.log 2>/dev/null | cut -c1-60; "
-           "echo A; echo $(( $(date +%s) - $(stat -c %Y /data/workspace/flop/logs/boxsniper.log 2>/dev/null || echo 0) ))")
+           "echo A; echo $(( $(date +%s) - $(stat -c %Y /data/workspace/flop/logs/boxsniper.log 2>/dev/null || echo 0) )); "
+           "echo S; pgrep -fc 'session_offer[.]mjs'")
     try:
         r = subprocess.run(['instabox', 'exec', sb, '--timeout', '45', '--', 'bash', '-lc', cmd],
                            capture_output=True, text=True, env=env, timeout=90)
@@ -101,9 +102,15 @@ def box_sniper_state(sb, api_key):
                 age = int(out.split('\nA\n', 1)[1].strip().split()[0])
             except Exception:
                 pass
-        return alive, age
+        sess = None
+        if '\nS\n' in out:
+            try:
+                sess = int(out.split('\nS\n', 1)[1].strip().split()[0])
+            except Exception:
+                pass
+        return alive, age, sess
     except Exception:
-        return None, None
+        return None, None, None
 
 
 def box_restart(sb, api_key, why):
@@ -252,7 +259,7 @@ def main():
         prev = box_states.get(name) or {}
         box_states[name] = {'state': stt, 'at': int(now)}
         if stt == 'live':
-            alive, age = box_sniper_state(sb, keys[sb]['instabox_api_key'])
+            alive, age, sess = box_sniper_state(sb, keys[sb]['instabox_api_key'])
             box_states[name].update({'sniper': alive, 'log_age': age})
             if alive is None:
                 continue                     # exec failed; try next round
@@ -265,9 +272,19 @@ def main():
                 _act_now = _abw.get(name)
                 if _act_now is None and str(name)[:1] != '5':
                     _act_now = _abw.get('5' + str(name))
-                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '60'))
+                _bmc = 6
+                try:
+                    _bmc = int((json.load(open('/data/workspace/flop/state/maxc_boxes.json')).get(name) or {}).get('maxc') or 6)
+                except Exception:
+                    pass
                 if _act_now is not None and int(_act_now) >= _cap:
                     box_states[name]['capped_idle'] = True
+                elif sess is not None and sess >= _bmc:
+                    # boxsniper is sat at its own maxc (maxc_box.txt) and legitimately silent;
+                    # restarting it would reset its proc list and stack up extra sessions.
+                    box_states[name]['capped_idle'] = True
+                    box_states[name]['sess'] = sess
                 else:
                     box_restart(sb, keys[sb]['instabox_api_key'], 'log stale %ds' % age)
                     acts.append('box:' + name)
@@ -281,7 +298,7 @@ def main():
                     _act = st.get('active_by_wallet', {}).get('5' + str(name)) if str(name)[:1] != '5' else None
                 if _act is not None:
                     _pushed = st.setdefault('active_pushed', {})
-                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '60'))
                     _prev_p = _pushed.get(name)
                     _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
                     if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross:
