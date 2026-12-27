@@ -37,6 +37,12 @@ def active_blocked():
             return int(float(fh.read().strip())) >= ACTIVE_LIMIT
     except Exception:
         return False
+def bypass_slots():
+    # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit
+    try:
+        return int(((_haul().get('bypass') or {}).get('slots')) or 0)
+    except Exception:
+        return 0
 MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
 MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
 ERA = os.environ.get('SNIPER_ERA', '64')
@@ -231,7 +237,8 @@ def main():
                     GAP = 8.0 if time.time() - last_fire < 90 else 25.0
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            if active_blocked() or len(procs) >= dyn_maxc() or (procs and time.time() - last_fire < GAP):
+            _lim = bypass_slots() if active_blocked() else dyn_maxc()
+            if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
             results = list(ex.map(poll_host, HOSTS))
