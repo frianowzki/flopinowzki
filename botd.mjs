@@ -216,9 +216,13 @@ async function boardApi() {
 
 // leaderboard: on-chain mint, best available source — explorer traffic (whole life) when it has a
 // bigger supply than the local scan (the scan is still catching up)
-const OUR_ADDR = {
-  '5ExampleWallet1111111111111111111111111111111': 'walletA',
-}
+const OUR_ADDR = (() => {
+  if (process.env.FLOP_OUR_ADDR) return { [process.env.FLOP_OUR_ADDR]: process.env.FLOP_OUR_LABEL || 'wallet' }
+  try {
+    const b = JSON.parse(readFileSync('/data/workspace/flop/boxes.json', 'utf8'))[0]
+    return b && b.address ? { [b.address]: b.name || 'wallet' } : {}
+  } catch { return {} }
+})()
 async function leaderboard() {
   const [b, t30] = await Promise.all([boardApi(), traffic30()])
   const lb = b && b.leaderboard

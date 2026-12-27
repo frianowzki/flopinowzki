@@ -35,7 +35,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 | `fef4aff` | batch 2 — reclaim_extra, reclaim.py, reclaim_all.sh, claim-until-granted.sh, shoot_mix567, common.mjs, session.mjs, gn.mjs, fees.mjs |
 | `07bb5b9` | track reclaim.py + reclaim_all.sh |
 | `af9b137` | box_resume validates `instabox ls` output |
-| `2e9f53b` | batch 3 — watch, turn_alert, board (calc⇄leaderboard swap, escaping, single tick chain), dash (batch pricing, channel summary), botd (pagination, box label), health (WIB TZ, walletL key), step.sh, shoot, session timeout exit |
+| `2e9f53b` | batch 3 — watch, turn_alert, board (calc⇄leaderboard swap, escaping, single tick chain), dash (batch pricing, channel summary), botd (pagination, box label), health (WIB TZ, W-4 key), step.sh, shoot, session timeout exit |
 | `490b27b` | pick.mjs cooldown re-read + merge |
 | `65f27cf` | batch 4 — shoot bad_miners flock, health path constants, dash BOARD_LAST fallback, step.sh pending spend ledger |
 
@@ -56,7 +56,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 - **HIGH** `boxsniper.miners_db` never unwrapped `miners` → snapshot guard dead. **fixed**
 - **MED** boxsniper escrow capped at 500 while `SNIPER_MINESCROW` configurable; unreadable passfile silently became `''`; log fd leaked; GAP accumulated instead of resetting. **fixed**
 - **LOW** sniper dead `if/else` (both 10.0) wiped the stagger; fd leak. **fixed**
-- **LOW** `box_resume` did not validate `ls` rc/shape; `rate_watch` recorded zero rows if walletA was missing (deferred — board name is stable; noted). **fixed / deferred**
+- **LOW** `box_resume` did not validate `ls` rc/shape; `rate_watch` recorded zero rows if MAIN was missing (deferred — board name is stable; noted). **fixed / deferred**
 
 ### health.py (live at /usr/local/lib/keepawake/health.py)
 - **HIGH** `/wake` embedded full `status_snapshot()` without the gate → `null` for non-token, JSON `<>&` escaped. **fixed**
@@ -64,7 +64,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 - **MED** `escrowFlop` passed through `_flop()` (int of "4.21" → 0). **fixed**
 - **MED** settled-cache `.tmp` shared by concurrent writers. **fixed**
 - **LOW** `wib()` was 7 h off when host TZ ≠ UTC → `calendar.timegm`. **fixed**
-- **LOW** `walletL` had no box key mapping → `friology` / sandbox `boxB`. **fixed**
+- **LOW** `W-4` had no box key mapping → `friology` / sandbox `boxB`. **fixed**
 - **LOW** hardcoded `/data/workspace/flop` paths → `WORK` / `LOG_DIR`. **fixed**
 
 ### dash.py
@@ -86,8 +86,8 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 ### botd.mjs
 - **HIGH** `expired` view ran `reclaim_extra.mjs` from the repo root (no node_modules) → `node/reclaim_extra.mjs`. **fixed**
 - **MED** `allView()` ignored its `page` argument, `kbFor` never returned the pager. **fixed**
-- **MED** `OUR_ADDR` placeholder meant the live overlay never matched a wallet → real address → `walletA`. **fixed**
-- **LOW** `/api/status` fetch hardcoded `127.0.0.1:3000` label "walletA" → box name from boxes.json, token added. **fixed**
+- **MED** `OUR_ADDR` placeholder meant the live overlay never matched a wallet → real address → `MAIN`. **fixed**
+- **LOW** `/api/status` fetch hardcoded `127.0.0.1:3000` label "MAIN" → box name from boxes.json, token added. **fixed**
 
 ### reclaim_extra.mjs / reclaim.py / reclaim_all.sh
 - **HIGH** discovery missed `settling` (and pagination / `limit=60`) → all statuses + pagination. **fixed**
@@ -131,7 +131,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 
 ## Deferred (low impact, not on the money path)
 
-- `rate_watch.py`: if `walletA` disappears from `/api/board` a zero row would still be appended (wallet name is fixed in code).
+- `rate_watch.py`: if `MAIN` disappears from `/api/board` a zero row would still be appended (wallet name is fixed in code).
 - `health.py`: `/api/status` may block on a cold settled-cache (first call after boot).
 - `dash.py`: `expired` field kept in the API payload but no longer labelled in the header.
 - `shoot_mix567.py`: a merged duplicate `_EP` fallback is in place but `flopmesh` endpoint merge still happens inside the same try block as the network fetch.

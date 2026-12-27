@@ -222,4 +222,4 @@ Dampak: 32B token `gflopsPerToken` 66 vs 30 = 2.2×, tapi gN aktual 3.5× per to
 - Filter "calibration active" + "last job Paid recent" dari flopscan (masih menunggu
   `/api/miners` hidup; `Era-T reader unavailable` intermitten)
 - Sesi 40-turn 32B yang overshoot (13:46, agg 23.7M) — cek hasil settle/force-close-nya
-- w / w (saldo ~1.050) & walletI (0.85): tunggu faucet claim; walletK belum diprovision
+- w / w (saldo ~1.050) & W-9 (0.85): tunggu faucet claim; W-10 belum diprovision

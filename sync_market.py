@@ -18,7 +18,12 @@ import urllib.request
 FLOP = '/data/workspace/flop'
 TRAFFIC = 'https://testnet.flopscan.io/api/settlement-traffic?window=30d'
 DOCTOR = 'https://flop-miner-doctor.vercel.app'
-WALLET = '5ExampleWallet1111111111111111111111111111111'
+WALLET = os.environ.get('FLOP_WALLET', '')
+if not WALLET:
+    try:
+        WALLET = json.load(open(FLOP + '/boxes.json'))[0].get('address', '')
+    except Exception:
+        pass
 UA = {'user-agent': 'flopsync/1.0'}
 
 

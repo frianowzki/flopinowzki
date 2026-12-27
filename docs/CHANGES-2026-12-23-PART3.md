@@ -87,4 +87,4 @@ Struktur loop setelah patch (semula satu loop `for base in (...)` dengan `MODEL_
   settle PAID masuk.
 - 32B GF 3.5 perlu re-kalibrasi kalau ada sesi 32B yang settle.
 - Filter flopscan "calibration active" + "last job Paid recent" masih menunggu `/api/miners` hidup.
-- w / w / walletI tunggu faucet; walletK belum diprovision.
+- w / w / W-9 tunggu faucet; W-10 belum diprovision.

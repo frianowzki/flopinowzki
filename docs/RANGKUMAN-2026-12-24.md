@@ -89,13 +89,13 @@ Semua di-commit & push ke `origin/main`. Deploy ke **10 box + main** tiap patch 
 - **`nonce_guard.mjs`**: loop 2 mnt; cek `pendingExtrinsics` di nonce on-chain → streak≥2 → flush `transferKeepAlive(self, 1e6)` dengan tip `10×` (streak≥4 → `50×`), jeda min 8 mnt; log `logs/nonce-guard.log`.
 - **`flush_nonce.mjs`**: util manual `node flush_nonce.mjs <keystore> <pwfile> [tipMult]`.
 - **`autobump.py`**: ukur 1 jam; kalau `ok≥5 & turn1/opened≥0.3` naikkan concurrency (tidak jalan / tidak memenuhi syarat).
-- **Concurrency**: main **10** (walletA prioritas), box **4**.
+- **Concurrency**: main **10** (MAIN prioritas), box **4**.
 
 ## 7. Bot & dashboard
 
 - **`botd.mjs`**: `OUR_ADDR` sanitized → `'YOUR_WALLET_ADDRESS_HERE': 'wallet'`; `resolve()`; claim-log juga di `<ks>/logs`; `GRANT ok`.
 - **Telegram turn alert** `turn_alert.py`: `est voucher {agg×2e-8:.4f}` di baris turn (`… turn 2/6 ✓ · est voucher 0.0750`); deploy 10 box + main.
-- **Dashboard `boxes.json`**: tambah entry walletL (`health.py` di box, `config.json` keystore+address) → `/api/board` 12 wallet; `farm_ops.py` W + `ks`/`pw`; `farm_ops` loop wrapper `while true … sleep 120`; saldo lokal via `bal.mjs` (bukan `/api/status` stale); `cycles_all.py` auto-resume + boxB.
+- **Dashboard `boxes.json`**: tambah entry W-4 (`health.py` di box, `config.json` keystore+address) → `/api/board` 12 wallet; `farm_ops.py` W + `ks`/`pw`; `farm_ops` loop wrapper `while true … sleep 120`; saldo lokal via `bal.mjs` (bukan `/api/status` stale); `cycles_all.py` auto-resume + boxB.
 - **`flop_claim_tick.sh`**: fix quote `"walletj|…" "boxA|…"`.
 
 ## 8. Data referensi (live)
