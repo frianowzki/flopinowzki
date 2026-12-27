@@ -13,7 +13,15 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const DRY = args.includes('--dry-run')
 const CHUNK = Number(flag('chunk','32'))||32
 const WAIT_MS = Number(flag('wait-ms','180000'))||180000
-const TIP_FLOP = Number(flag('tip-flop', process.env.RECLAIM_TIP_FLOP || '1')) || 0
+const TIP_FLOP = Number(flag('tip-flop', process.env.RECLAIM_TIP_FLOP || '0.15')) || 0
+// Tip cap: 20 FLOP = 2e19 planck, above u64::MAX (1.8446744e19), so pool priority saturates and
+// the tx can no longer be replaced (1014 max vs max). Stay in the range that landed before the stall.
+const TIP_CAP_FLOP = Number(process.env.FLOP_DRAIN_TIP_CAP_FLOP || '0.15')
+// Mortal era only. era: 0 (immortal) never expires, so a stuck immortal tx stays in the pool forever.
+const ERA_PERIOD = Number(flag('era', process.env.FLOP_DRAIN_ERA || '64'))
+const MODE = flag('mode', process.env.FLOP_DRAIN_MODE || 'single') // single = computeChannel.timeout, batch = batchTimeout
+const MAX_TX = Number(flag('max-tx', process.env.FLOP_DRAIN_MAX_TX || '1')) || 1
+const STATE_DIR = process.env.FLOP_STATE || '/data/workspace/flop/state'
 const KEYSTORE = flag('keystore', '/data/workspace/flop/wallet.json')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
 const out = (o) => console.log(JSON.stringify(o))
@@ -74,17 +82,58 @@ if (DRY || !due.length) { await api.disconnect(); process.exit(0) }
 let maxBatch = CHUNK
 try { maxBatch = Math.min(CHUNK, Number(api.consts.computeChannel.maxCleanupBatch.toString()) || 32) } catch {}
 const ids = due.map((d) => d.id)
-let nonce = Number((await api.rpc.system.accountNextIndex(AGENT)).toString())
+// Never append behind a queue and never reuse a nonce that is already pending.
+// accountNextIndex includes this node's pool, and the public RPC is load-balanced across
+// backends whose pools differ, so also refuse when the chain nonce has not passed the last
+// nonce this script submitted (recorded locally).
+const chainNonce = (await api.query.system.account(AGENT)).nonce.toNumber()
+const nextIdx = Number((await api.rpc.system.accountNextIndex(AGENT)).toString())
 const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === AGENT)
-if (pend.length) nonce = Math.max(nonce, ...pend.map((p) => Number(p.nonce) + 1))
-const tip = TIP_FLOP > 0 ? BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n : 0n
+const stateFile = `${STATE_DIR}/drain_nonce_${AGENT}.json`
+let lastSubmitted = null
+try { lastSubmitted = JSON.parse(readFileSync(stateFile, 'utf8')).nonce } catch {}
+// The public endpoint load-balances across nodes with different pools, so sample several
+// fresh connections and treat the wallet as blocked if ANY sample shows a pending tx.
+let pendingAnywhere = pend.length
+let samples = 1
+try {
+  const { WsProvider, ApiPromise } = await import('@polkadot/api')
+  for (let k = 0; k < 6; k++) {
+    let extra = null
+    try {
+      extra = await ApiPromise.create({ provider: new WsProvider('wss://testnet.flop.network'), noInitWarn: true })
+      const ps = (await extra.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === AGENT)
+      const nx = Number((await extra.rpc.system.accountNextIndex(AGENT)).toString())
+      pendingAnywhere = Math.max(pendingAnywhere, ps.length, nx > chainNonce ? 1 : 0)
+      samples++
+    } catch {}
+    finally { try { await extra?.disconnect() } catch {} }
+  }
+} catch {}
+const pendingHere = pendingAnywhere > 0 || nextIdx > chainNonce
+const lastStillOpen = lastSubmitted != null && chainNonce <= Number(lastSubmitted)
+if (pendingHere || lastStillOpen) {
+  out({ skipped: true, code: 'PENDING_STUCK', chainNonce, nextIdx, pendingHere: pend.length, pendingAnywhere, samples, lastSubmitted })
+  await api.disconnect()
+  process.exit(3)
+}
+if (!(ERA_PERIOD >= 4) || !Number.isInteger(ERA_PERIOD)) {
+  out({ skipped: true, code: 'BAD_ERA', era: ERA_PERIOD })
+  await api.disconnect()
+  process.exit(2)
+}
+const tipFlop = Math.min(TIP_FLOP, TIP_CAP_FLOP)
+const tip = tipFlop > 0 ? BigInt(Math.round(tipFlop * 1e6)) * 10n ** 12n : 0n
+const nonce = chainNonce
 let okCount = 0
-for (let i = 0; i < ids.length; i += maxBatch) {
-  const chunk = ids.slice(i, i + maxBatch)
-  const tx = api.tx.computeChannel.batchTimeout(chunk)
+const step = MODE === 'batch' ? maxBatch : 1
+const limit = Math.min(ids.length, step * MAX_TX)
+for (let i = 0; i < limit; i += step) {
+  const chunk = ids.slice(i, i + step)
+  const tx = MODE === 'batch' ? api.tx.computeChannel.batchTimeout(chunk) : api.tx.computeChannel.timeout(chunk[0])
   const r = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), WAIT_MS)
-    tx.signAndSend(acc, { nonce, era: 0, ...(tip > 0n ? { tip } : {}) }, ({ status, dispatchError, txHash }) => {
+    tx.signAndSend(acc, { nonce, era: ERA_PERIOD, ...(tip > 0n ? { tip } : {}) }, ({ status, dispatchError, txHash }) => {
       if (dispatchError) {
         clearTimeout(timer)
         let msg = dispatchError.toString()
@@ -96,8 +145,16 @@ for (let i = 0; i < ids.length; i += maxBatch) {
       }
     }).catch((e) => { clearTimeout(timer); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 200) }) })
   })
-  out({ batch: chunk.length, nonce, tipFlop: TIP_FLOP, ...r })
-  if (r.ok) { okCount += chunk.length; nonce += 1 } else if (r.code === 'WAIT_TIMEOUT') { nonce += 1 } else { break }
+  out({ batch: chunk.length, nonce, tipFlop, era: ERA_PERIOD, mode: MODE, ...r })
+  try {
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    mkdirSync(STATE_DIR, { recursive: true })
+    writeFileSync(stateFile, JSON.stringify({ nonce, at: Date.now(), hash: r.txHash || null, result: r.ok ? 'included' : r.code }))
+  } catch {}
+  // One nonce at a time. If it was not included, stop: do not submit the next nonce behind it,
+  // and do not resubmit the same nonce on the next tick while the chain nonce has not passed it.
+  if (r.ok) okCount += chunk.length
+  break
 }
 out({ done: true, okChannels: okCount, attempted: ids.length })
 await api.disconnect()

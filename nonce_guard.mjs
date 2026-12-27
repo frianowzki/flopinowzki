@@ -66,7 +66,14 @@ async function main() {
             const cap = 170000000000000000n
             const tip = t0 > cap ? cap : t0
             log(`flushing nonce ${nonce} with tip ${tip} (x${mult})`)
-            const h = await tx.signAndSend(account, { nonce, tip, era: 0 })
+            // Do not try to replace a pending tx whose priority is already saturated, and do not use era 0.
+            const headTip = BigInt(mine[0].tip.toString())
+            if (headTip >= 1000000000000000000n) {
+              log(`skip flush: pending tx at nonce ${nonce} tip ${headTip} is too high to replace safely`)
+              await sleep(120000)
+              continue
+            }
+            const h = await tx.signAndSend(account, { nonce, tip, era: 64 })
             log(`flush submitted ${h.toHex()} — nonce should advance`)
             lastFlush = Date.now(); streak = 0
             await sleep(30000)

@@ -35,10 +35,12 @@ BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_timeout_self.mjs'
 PENDING = os.environ.get('AUTO_DRAIN_PENDING') or _pick('pendingcnt.mjs')
 BASE = os.environ.get('AUTO_DRAIN_BASE', 'http://127.0.0.1:3000')
 TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
-TIP = os.environ.get('AUTO_DRAIN_TIP_FLOP', '5')
+TIP = os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15')
 CHUNK = os.environ.get('AUTO_DRAIN_CHUNK', '32')
 WAIT_MS = os.environ.get('AUTO_DRAIN_WAIT_MS', '120000')
-PENDING_MAX = int(os.environ.get('AUTO_DRAIN_PENDING_MAX', '8'))
+ERA = os.environ.get('AUTO_DRAIN_ERA', '64')
+MODE = os.environ.get('AUTO_DRAIN_MODE', 'single')
+PENDING_MAX = int(os.environ.get('AUTO_DRAIN_PENDING_MAX', '1'))
 
 
 def pending_count():
@@ -100,7 +102,7 @@ def main():
         log('passfile empty -> skip tick')
         return
     env = dict(os.environ, FLOP_KEY_PASSWORD=pw)
-    cmd = ['node', BATCHER, '--keystore', KS, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS]
+    cmd = ['node', BATCHER, '--keystore', KS, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS, '--era', ERA, '--mode', MODE, '--max-tx', '1']
     try:
         r = subprocess.run(cmd, cwd=os.path.dirname(BATCHER) or '.', env=env, capture_output=True, text=True, timeout=420)
         lines = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]

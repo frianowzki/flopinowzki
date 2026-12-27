@@ -132,23 +132,23 @@ async function main() {
                        feeEstFlop: Number(feeEst.toFixed(4)), multiplier: Number(mult.toFixed(1)),
                        openedAt, maxDuration, head, blocksLeft }); continue }
 
-      // avoid replacing a pending tx from the same wallet: use the nonce after the highest pending one
+      // If this wallet already has a pending tx, do not append another one behind it.
       let nonceUse = null
       try {
         const addr = account.address
-        const nx = Number((await api.rpc.system.accountNextIndex(addr)).toString())
+        const chainNonce = (await api.query.system.account(addr)).nonce.toNumber()
         const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer || '') === addr)
-        const maxPend = pend.reduce((m, p) => Math.max(m, Number(p.nonce)), -1)
-        nonceUse = Math.max(nx, maxPend + 1)
+        if (pend.length) {
+          out({ ok: false, channel: id, code: 'PENDING_STUCK', chainNonce, pending: pend.length })
+          break
+        }
+        nonceUse = chainNonce
       } catch {}
       let res
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           const addr = account.address
-          const nx = Number((await api.rpc.system.accountNextIndex(addr)).toString())
-          const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer || '') === addr)
-          const maxPend = pend.reduce((m, p) => Math.max(m, Number(p.nonce)), -1)
-          nonceUse = Math.max(nx, maxPend + 1)
+          nonceUse = (await api.query.system.account(addr)).nonce.toNumber()
         } catch {}
         const tx = api.tx.computeChannel[call](id)
         const tipNow = TIP_FLOP > 0 ? tipPlanck(TIP_FLOP * attempt) : 0n
@@ -176,6 +176,7 @@ async function main() {
               const opts = {}
               if (TIP_FLOP > 0) opts.tip = tipNow
               if (nonceUse != null) opts.nonce = nonceUse
+              opts.era = 64 // mortal; never era 0
               await tx.signAsync(account, opts)
               return tx.send(onEvent)
             }
@@ -184,7 +185,11 @@ async function main() {
           Promise.resolve(send).catch((err) => { clearTimeout(timer); resolve({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }) })
         })
         if (res.ok || !/outdated|Stale|Priority is too low|1014/i.test(String(res.message || ''))) {
-          if (!res.ok && res.code === 'WAIT_TIMEOUT' && TIP_FLOP > 0) { await new Promise((r) => setTimeout(r, 3000)); continue }
+          if (!res.ok && res.code === 'WAIT_TIMEOUT') {
+            out({ channel: id, state, call, escrowFlop, ...res, stopped: 'not included; not submitting another nonce' })
+            await api.disconnect()
+            process.exit(3)
+          }
           break
         }
         if (attempt === 2) break

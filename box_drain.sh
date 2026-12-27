@@ -10,6 +10,6 @@ KSF="${SNIPER_KEYSTORE:-$S/wallets/w2.json}"
 cd "$S" || exit 1
 echo $$ > "$D/logs/box_drain.pid"
 while true; do
-  FLOP_KEY_PASSWORD="$PASS" timeout 240 node batch_timeout_self.mjs --keystore "$KSF" --tip-flop 5 --chunk 32 --wait-ms 40000 >> "$D/logs/auto_drain.log" 2>&1
+  FLOP_KEY_PASSWORD="$PASS" timeout 240 node batch_timeout_self.mjs --keystore "$KSF" --tip-flop 0.15 --era 64 --mode single --max-tx 1 --chunk 32 --wait-ms 40000 >> "$D/logs/auto_drain.log" 2>&1
   sleep 180
 done

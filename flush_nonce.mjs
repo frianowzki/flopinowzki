@@ -23,7 +23,14 @@ const info = await tx.paymentInfo(account.address)
 const base = BigInt(info.partialFee.toString())
 const tip = base * mult            // higher priority -> replaces the stuck tx at this nonce
 console.log('baseFee', base.toString(), 'tip', tip.toString(), 'mult', mult.toString())
-const unsub = await tx.signAndSend(account, { nonce, tip, era: 0 }, (r) => {
+const pending = (await api.rpc.author.pendingExtrinsics()).filter((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === nonce)
+if (pending.length && !process.argv.includes('--replace')) {
+  console.log('pending tx already at nonce', nonce, pending[0].method.section + '.' + pending[0].method.method, 'tip', pending[0].tip.toString(), 'era', pending[0].era.toHex(), '- not submitting; replacement fails once priority is saturated')
+  await api.disconnect()
+  process.exit(3)
+}
+const ERA = 64 // mortal; era 0 is immortal and never expires out of the pool
+const unsub = await tx.signAndSend(account, { nonce, tip, era: ERA }, (r) => {
   if (r.status) console.log('status', r.status.type, r.status.isInBlock ? 'in ' + r.status.asInBlock.toHex() : '')
   if (r.isInBlock || r.status?.isFinalized) {
     console.log('INCLUDED tx', r.txHash.toHex())
