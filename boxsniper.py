@@ -319,6 +319,8 @@ def main():
                 _hv = _haul()
                 if _hv.get('mode') == 'long':
                     _l = _hv.get('long') or {}
+                    if (_hv.get('volume') or {}).get('enabled'):
+                        _l = _hv['volume']
                     tmin = int(_l.get('min_turns', 80)); tmax = int(_l.get('max_turns', 400))
                     turns_run = min(turns_est, mt if mt else turns_est, tmax)
                     if turns_run < tmin:
