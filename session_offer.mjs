@@ -589,7 +589,7 @@ async function main() {
         } catch (e) {
           const m = String(e?.message || e)
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
-            log(`close transient: ${m.slice(0, 140)} — retry in 5s`)
+            log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
               try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
             }

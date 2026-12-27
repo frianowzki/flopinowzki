@@ -30,7 +30,7 @@ MEM = STATE + '/maxc_boxes.json'
 MAIN_WALLET = 'walletA'
 
 BASE_MAIN, BASE_BOX = 12, 14
-CAP_MAIN, CAP_BOX = 20, 26
+CAP_MAIN, CAP_BOX = 18, 22
 
 
 def log(msg):
@@ -97,7 +97,9 @@ def main():
     nfree = len(stat) - nlive                     # cooling or unreachable
     slack = nfree * BASE_BOX
 
-    if nfree == 0:
+    # only concentrate slots when the fleet is really short-handed (<=4 boxes live);
+    # otherwise stay at the calm baseline: bursts of 20+16 overload the miners' close workers
+    if nlive >= 6 or nfree == 0:
         t_main = BASE_MAIN
         t_box = BASE_BOX
     else:
