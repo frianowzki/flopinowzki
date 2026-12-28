@@ -41,7 +41,13 @@ def main():
             open(OV, 'w').write('12')
             log('TooManyActiveReservations x%d in 5m -> set maxc override 12 (main/box capped)' % hits)
     else:
-        pass
+        # clean logs: release the manual cap after 30 minutes without the error
+        try:
+            if os.path.exists(OV) and time.time() - os.path.getmtime(OV) > 1800:
+                os.remove(OV)
+                log('override cleared: 30 min without TooManyActiveReservations')
+        except Exception:
+            pass
 
 
 if __name__ == '__main__':
