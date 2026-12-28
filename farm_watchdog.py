@@ -167,6 +167,34 @@ def main():
         except FileNotFoundError:
             pass
 
+    # --- 2b) open-lock holder that never releases (blocks every fire) ------
+    try:
+        import glob as _g
+        for p in _g.glob('/tmp/flop-openlock-*'):
+            if p.endswith('.longwait') or not os.path.isdir(p):
+                continue
+            pidf = os.path.join(p, 'pid')
+            if not os.path.exists(pidf):
+                continue
+            try:
+                hp = int(open(pidf).read().strip())
+                held = now - os.stat(pidf).st_mtime
+            except Exception:
+                continue
+            if held < 900:
+                continue
+            try:
+                os.kill(hp, 15)
+                time.sleep(1)
+                os.kill(hp, 9)
+            except Exception:
+                pass
+            sh('rm -rf ' + p)
+            log('LOCK-HOLDER stuck pid=%s held=%ds -> killed, lock freed' % (hp, held))
+            acts.append('lockstuck')
+    except Exception:
+        pass
+
     # --- 3) stuck session processes ---------------------------------------
     out = sh("pgrep -f 'session_offer.mjs'").split()
     killed = 0
@@ -301,12 +329,18 @@ def main():
                     _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
                     _prev_p = _pushed.get(name)
                     _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
-                    if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross:
+                    # boxsniper adds its own fires-since-file-mtime to the pushed count, so a
+                    # stale active_box.txt (no push when |delta|<5) deadlocks it at the cap
+                    # (walletL stuck at 'lim=0' with 4 active channels on 2026-12-28 04:30 UTC).
+                    _pts = st.setdefault('active_pushed_at', {})
+                    _stale_push = int(now) - int(_pts.get(name) or 0) >= 600
+                    if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross or _stale_push:
                         env2 = dict(os.environ, INSTABOX_API_KEY=keys[sb]['instabox_api_key'])
                         subprocess.run(['instabox', 'exec', sb, '--timeout', '30', '--', 'bash', '-lc',
                                         'mkdir -p /data/workspace/flop/state; echo %d > /data/workspace/flop/state/active_box.txt' % int(_act)],
                                        capture_output=True, text=True, env=env2, timeout=60)
                         _pushed[name] = int(_act)
+                        _pts[name] = int(now)
             except Exception:
                 pass
     st['boxes'] = box_states
