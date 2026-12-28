@@ -421,7 +421,7 @@ def main():
                     if not m or m not in ep or n in SEEN or (BL.get(m, 0) > time.time()):
                         continue
                     _rr = rosie().get(m) or {}
-                    if _rr.get('rate') is not None and ((_rr.get('settled') or 0) + (_rr.get('timeouts') or 0) >= 15) and _rr['rate'] < 0.8:
+                    if _rr.get('rate') is not None and ((_rr.get('settled') or 0) + (_rr.get('timeouts') or 0) >= 15) and _rr['rate'] < 0.5:
                         SEEN.add(n)
                         continue
                     me = int(o.get('minEscrow') or 0) / 1e18
