@@ -12,7 +12,8 @@
  *   FLOP_KEY_PASSWORD=... node pool.mjs --rpc wss://testnet.flop.network \
  *        --jobs jobs.jsonl --concurrency 32 --shards 4
  */
-import { readFileSync, existsSync, watchFile } from 'node:fs'
+import { readFileSync, appendFileSync, existsSync, watchFile } from 'node:fs'
+import { join } from 'node:path'
 import { connectFlopApi, getFlopNetworkProfile } from '@flop-labs/sdk'
 
 globalThis.__FLOP_POOL__ = true
@@ -25,6 +26,40 @@ const rpc = flag('rpc', 'wss://testnet.flop.network')
 const jobsFile = flag('jobs', '')
 const conc = Math.max(1, Number(flag('concurrency', '8')))
 const nShards = Math.max(1, Number(flag('shards', '1')))
+const logdir = flag('logdir', '')
+
+// per-session log files: tee stderr lines (they carry '#sid') and stdout result JSON to
+// <logdir>/snipe-<sid>.log so the python sniper can monitor sessions exactly like before
+if (logdir) {
+  const _wErr = process.stderr.write.bind(process.stderr)
+  process.stderr.write = (chunk, ...a) => {
+    try {
+      const m = String(chunk).match(/#([A-Za-z0-9_.-]+)\]/)
+      if (m) appendFileSync(join(logdir, `snipe-${m[1]}.log`), chunk)
+    } catch {}
+    return _wErr(chunk, ...a)
+  }
+  const _wOut = process.stdout.write.bind(process.stdout)
+  process.stdout.write = (chunk, ...a) => {
+    try {
+      const t = String(chunk)
+      if (t.includes('"sid"')) {
+        const m = t.match(/"sid":"([^"]+)"/)
+        if (m) appendFileSync(join(logdir, `snipe-${m[1]}.log`), t)
+      }
+    } catch {}
+    return _wOut(chunk, ...a)
+  }
+}
+
+const pidFile = flag('pidfile', '')
+if (pidFile && existsSync(pidFile)) {
+  const old = Number(readFileSync(pidFile, 'utf8').trim())
+  if (old > 0 && old !== process.pid) {
+    try { process.kill(old, 0); console.error(`[pool] another pool is alive (pid ${old}) — exiting`); process.exit(3) } catch {}
+  }
+}
+if (pidFile) { try { (await import('node:fs')).writeFileSync(pidFile, String(process.pid)) } catch {} }
 
 const profile = getFlopNetworkProfile('testnet')
 
@@ -82,10 +117,16 @@ let running = 0
 let queue = []
 let seenLines = 0
 let rr = 0
+let _inited = false
 
 function loadJobs() {
   if (!jobsFile || !existsSync(jobsFile)) return
   const lines = readFileSync(jobsFile, 'utf8').split('\n').filter((l) => l.trim())
+  if (!_inited) {
+    _inited = true
+    // watch mode: only run jobs appended AFTER the pool started (no replay of old lines)
+    if (flag('watch', '0') === '1') { seenLines = lines.length; return }
+  }
   for (let i = seenLines; i < lines.length; i++) {
     try {
       const j = JSON.parse(lines[i])
