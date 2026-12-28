@@ -398,7 +398,7 @@ def main():
                     dur = int(o.get('maxDuration') or 0)
                     exp = int(o.get('expiry') or 0)
                     hd = head()
-                    if me > MINESCROW or dur < MINDUR or (hd and exp and exp < hd + 10):
+                    if me > MINESCROW or dur < MINDUR or (hd and exp and exp < hd + 60):
                         SEEN.add(n)
                         continue
                     dbi = db.get(m) or {}

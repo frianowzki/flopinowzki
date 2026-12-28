@@ -342,7 +342,7 @@ def main():
                     hd = head()
                     if DS_ONLY and str(o.get('modelHash') or '').lower() != DH:
                         continue
-                    if me > 500.0 or dur < 900 or (hd and exp and exp < hd + 10):
+                    if me > 500.0 or dur < 900 or (hd and exp and exp < hd + 60):
                         SEEN.add(n)
                         continue
                     _SEEN_M.add(m)
