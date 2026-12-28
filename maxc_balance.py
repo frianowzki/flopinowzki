@@ -31,8 +31,8 @@ LOG = FLOP + '/logs/maxc_balance.log'
 MEM = STATE + '/maxc_boxes.json'
 MAIN_WALLET = 'walletA'
 
-BASE_MAIN, BASE_BOX = 30, 12
-CAP_MAIN, CAP_BOX = 44, 24
+BASE_MAIN, BASE_BOX = 38, 20
+CAP_MAIN, CAP_BOX = 56, 36
 
 
 def log(msg):
