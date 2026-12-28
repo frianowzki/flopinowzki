@@ -272,7 +272,7 @@ def main():
                 _act_now = _abw.get(name)
                 if _act_now is None and str(name)[:1] != '5':
                     _act_now = _abw.get('5' + str(name))
-                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
                 _bmc = 6
                 try:
                     _bmc = int((json.load(open('/data/workspace/flop/state/maxc_boxes.json')).get(name) or {}).get('maxc') or 6)
@@ -298,7 +298,7 @@ def main():
                     _act = st.get('active_by_wallet', {}).get('5' + str(name)) if str(name)[:1] != '5' else None
                 if _act is not None:
                     _pushed = st.setdefault('active_pushed', {})
-                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
                     _prev_p = _pushed.get(name)
                     _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
                     if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross:
