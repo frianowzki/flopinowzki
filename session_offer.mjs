@@ -512,7 +512,7 @@ async function main() {
         const snap = Number((cs.unwrap().toJSON() || {}).capGflopsPerSec || 0)
         snapRate = snap
         const maxDur = Number(openedCh.maxDuration || 0)
-        const budgetGn = snap > 0 && maxDur > 150 ? snap * (maxDur - 120) : 0
+        const budgetGn = snap > 0 && maxDur > 150 ? Math.floor(snap * (maxDur - 120) * 0.85) : 0  // 15% safety headroom: snap can drop, gN/turn varies, closing needs blocks
         // official gN meter (Dnyelfy/flop-pr-reviewer): linear 30/token + attention quadratic
         const CTR = 3.756, GPT = 30, OUT = 256
         const ATT = MODELN.includes('32b') ? 2250 : 819
