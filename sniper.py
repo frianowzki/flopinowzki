@@ -207,7 +207,7 @@ def main():
     _th.Thread(target=_live_refresh, daemon=True).start()
     _KIND = {}
     MAXC = 12
-    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '60'))
+    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
     def _active_blocked():
         try:
             with open('/data/workspace/flop/state/active_main.txt') as fh:

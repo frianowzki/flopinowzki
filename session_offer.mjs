@@ -7,7 +7,7 @@
  * sends the same text every turn (context resets), max_tokens small, waits for the calibrated
  * allowance (gn <= cap * elapsed blocks) and closes cooperatively.
  */
-import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, renameSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
@@ -294,7 +294,19 @@ async function main() {
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
     openLockDir = `/tmp/flop-openlock-${account.address}`
-    for (let li = 0; li < 600 && !openLockHeld; li++) {
+    // long-haul sessions (>= 80 turns) get priority for the wallet open lock: they mark a
+    // .longwait file; short sessions yield while it is fresh (max 180 s) and long ones wait longer
+    const longWaitFile = openLockDir + '.longwait'
+    const isLong = turns >= 80
+    if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
+    for (let li = 0; li < (isLong ? 1800 : 600) && !openLockHeld; li++) {
+      if (!isLong) {
+        try {
+          if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
+            await new Promise((r) => setTimeout(r, 1000)); continue
+          }
+        } catch {}
+      }
       try {
         mkdirSync(openLockDir)
         try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
@@ -316,7 +328,8 @@ async function main() {
         await new Promise((r) => setTimeout(r, 1000))
       }
     }
-    if (!openLockHeld) throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)')
+    if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
+    try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
     const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
     const recoverOpened = async () => {
       try {
