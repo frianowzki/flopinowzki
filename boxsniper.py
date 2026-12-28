@@ -33,12 +33,12 @@ def mem_available_mb():
     return 99999
 MEM_FLOOR_MB = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200'))
 def _mem_cap():
-    # RAM-aware ceiling: each session_offer node takes ~200-260 MB; keep >=900 MB free
+    # RAM-aware ceiling: each session_offer node (448MB heap) takes ~350-450 MB; keep >=1100 MB free
     try:
         for ln in open('/proc/meminfo'):
             if ln.startswith('MemAvailable:'):
                 avail = int(ln.split()[1]) // 1024
-                return max(2, int((avail - 700) / 180))
+                return max(2, int((avail - 1100) / 450))
     except Exception:
         pass
     return 99
@@ -250,14 +250,40 @@ def _haul():
 
 LOCK_G = [0.0]
 def _open_lock_held():
-    """True while another session holds the wallet open lock (lock dir /tmp/flop-openlock-*)."""
+    """True while another session holds the wallet open lock (lock dir /tmp/flop-openlock-*).
+
+    A leaked lock dir with no live holder would wedge the sniper forever (boxB 2026-12-28:
+    empty pid-less dir from Dec 25 blocked every fire, active stuck at 2). Apply the same
+    staleness rules as farm_watchdog: dead holder pid, no pid file + age>300s, or age>1800s
+    means the lock is stale.
+    """
     try:
         import glob as _g
+        now = time.time()
         for d in _g.glob('/tmp/flop-openlock-*'):
             if d.endswith('.longwait'):
                 continue
-            if os.path.isdir(d):
+            try:
+                if not os.path.isdir(d):
+                    continue
+                age = now - os.stat(d).st_mtime
+                pidf = os.path.join(d, 'pid')
+                dead = False
+                if os.path.exists(pidf):
+                    try:
+                        pid = int(open(pidf).read().strip())
+                        if pid > 0:
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                dead = True
+                    except Exception:
+                        pass
+                if dead or (not os.path.exists(pidf) and age > 300) or age > 1800:
+                    continue
                 return True
+            except Exception:
+                continue
     except Exception:
         pass
     return False
@@ -283,7 +309,7 @@ def fire(h, o, dur, ep, esc, turns=None):
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
         tiptxt = '250000000000000000'
-    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=256').strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
+    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=448').strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
                FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
     cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,

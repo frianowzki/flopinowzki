@@ -268,7 +268,7 @@ def main():
             for ln in open('/proc/meminfo'):
                 if ln.startswith('MemAvailable:'):
                     avail = int(ln.split()[1]) // 1024
-                    return max(2, int((avail - 700) / 180))
+                    return max(2, int((avail - 1100) / 200))
         except Exception:
             pass
         return 99
