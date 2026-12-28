@@ -300,9 +300,12 @@ def main():
                         why = open(lg).read()[-4000:]
                     except Exception:
                         pass
-                    if 'session/info failed' in why:
+                    if 'session/info failed' in why or 'info-proof not ready' in why:
                         BL[mm] = time.time() + 1800
-                        log('blacklist %s 30m (session/info failed)' % mm[:8])
+                        log('blacklist %s 30m (miner not ready / info-proof failed)' % mm[:8])
+                    elif 'turn 1 failed' in why:
+                        BL[mm] = time.time() + 600
+                        log('blacklist %s 10m (turn 1 failed - miner 5xx)' % mm[:8])
                     log('session ended rc=%s' % pp.returncode)
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
@@ -415,7 +418,7 @@ def main():
                     continue
                 # allowance wait = expGn / snapshotCap blocks after turns: skip miners whose snap is too low
                 # (settlement needs gn <= snap * elapsedBlocks; low snap = long idle wait)
-                if sn > 0 and exp_gn / sn > min(1000, max(400, dur - 280)):
+                if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
