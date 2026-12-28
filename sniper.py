@@ -171,6 +171,20 @@ def _haul():
     except Exception:
         return {}
 
+LOCK_G = [0.0]
+def _open_lock_held():
+    """True while another session holds the wallet open lock (lock dir /tmp/flop-openlock-*)."""
+    try:
+        import glob as _g
+        for d in _g.glob('/tmp/flop-openlock-*'):
+            if d.endswith('.longwait'):
+                continue
+            if os.path.isdir(d):
+                return True
+    except Exception:
+        pass
+    return False
+
 def fire(h, o, dur, ep, esc='1.1', turns=None):
     m = o['miner']
     e = ep.get(m)
@@ -326,10 +340,20 @@ def main():
                     sn = snap_live(m, db)
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
-                    cands.append((0 if good else 1, -budget, -sn, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
+                    cands.append((0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -budget, -sn, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
             cands.sort()
             fired = False
-            for pri, _bud, _sn2, _dur2, _exp, n, h, o, dur in cands:
+            # prefer big-turn offers (maxTurns >= 40) when any exist; long slots need maxTurns >= 80
+            _hv0 = _haul()
+            try:
+                _ls0 = int(_hv0.get('long_slots') or 0)
+                _long_open = (_hv0.get('mode') == 'long' and (_hv0.get('volume') or {}).get('enabled') and _ls0 > 0 and sum(1 for x in procs if _KIND.get(x[2]) == 'long') < _ls0)
+                if _long_open:
+                    _lc = [c for c in cands if int(c[8].get('maxTurns') or 0) >= 80]
+                    if _lc: cands = _lc
+            except Exception:
+                pass
+            for _hmt, pri, _bud, _sn2, _dur2, _exp, n, h, o, dur in cands:
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
                     continue
@@ -387,6 +411,11 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
+                if _open_lock_held():
+                    # someone is already opening on this wallet: don't burn a fire on a doomed lock wait
+                    if time.time() - LOCK_G[0] > 60:
+                        LOCK_G[0] = time.time(); log('open lock held -> skip fire (no wasted sessions)')
+                    continue
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2

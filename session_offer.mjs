@@ -224,6 +224,11 @@ async function main() {
       return undefined
     }
     let signed = await pickOffer()
+    for (let _att = 0; !signed && _att < 4; _att++) {
+      log(`pickOffer retry ${_att + 1}/4 in 2.5s (waiting for a fresh signed offer)`)
+      await new Promise((r) => setTimeout(r, 2500))
+      signed = await pickOffer()
+    }
     if (!signed) throw new Error('no live signed offer matches (escrow/duration/model)')
 
     const waitCap = flag('wait-capacity', '0') === '1'
