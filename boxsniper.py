@@ -32,13 +32,25 @@ def mem_available_mb():
         pass
     return 99999
 MEM_FLOOR_MB = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200'))
+def _mem_cap():
+    # RAM-aware ceiling: each session_offer node takes ~200-260 MB; keep >=900 MB free
+    try:
+        for ln in open('/proc/meminfo'):
+            if ln.startswith('MemAvailable:'):
+                avail = int(ln.split()[1]) // 1024
+                return max(2, int((avail - 900) / 260))
+    except Exception:
+        pass
+    return 99
+
 def dyn_maxc():
     try:
         with open('/data/workspace/flop/state/maxc_box.txt') as fh:
-            return max(0, min(44, int(float(fh.read().strip()))))
+            c = max(0, min(44, int(float(fh.read().strip()))))
     except Exception:
-        return MAXC
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+        c = MAXC
+    return max(0, min(c, _mem_cap()))
+ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
 _FIRES = []
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT.

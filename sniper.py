@@ -239,12 +239,24 @@ def main():
             return int(((_haul().get('bypass') or {}).get('slots')) or 0)
         except Exception:
             return 0
+    def _mem_cap():
+        # RAM-aware ceiling: each session_offer node takes ~200-260 MB; keep >=900 MB free for the rest
+        try:
+            for ln in open('/proc/meminfo'):
+                if ln.startswith('MemAvailable:'):
+                    avail = int(ln.split()[1]) // 1024
+                    return max(2, int((avail - 900) / 260))
+        except Exception:
+            pass
+        return 99
+
     def _dyn_maxc():
         try:
             with open('/data/workspace/flop/state/maxc_main.txt') as fh:
-                return max(0, min(44, int(float(fh.read().strip()))))
+                c = max(0, min(44, int(float(fh.read().strip()))))
         except Exception:
-            return MAXC
+            c = MAXC
+        return max(0, min(c, _mem_cap()))
     last_fire = 0.0
     GAP = 6.0
     last_ep = 0
