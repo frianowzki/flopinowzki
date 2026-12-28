@@ -38,7 +38,7 @@ def _mem_cap():
         for ln in open('/proc/meminfo'):
             if ln.startswith('MemAvailable:'):
                 avail = int(ln.split()[1]) // 1024
-                return max(2, int((avail - 1100) / 450))
+                return max(2, int((avail - 1100) / 300))
     except Exception:
         pass
     return 99
