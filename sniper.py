@@ -246,7 +246,8 @@ def main():
     _th.Thread(target=_live_refresh, daemon=True).start()
     _KIND = {}
     MAXC = 12
-    ACTIVE_LIMIT = max(120, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120')))  # never below 120 (env/drop-in kept reverting to 45)
+    # reservation-cap policy (owner): active channels per wallet must stay 30-50, stop firing at >=45
+    ACTIVE_LIMIT = max(120, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120')))  # floor 120 (agent-watch kept clamping to 45)
     def _mem_available_mb():
         try:
             for line in open('/proc/meminfo'):
