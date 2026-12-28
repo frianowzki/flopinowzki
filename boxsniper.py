@@ -515,7 +515,7 @@ def main():
                     for _pp, _mm, _lg in procs:
                         try:
                             _t = open(_lg).read()[-2000:]
-                            if 'offer-opening' in _t and 'offer open submitted' not in _t:
+                            if 'offer open submitted' not in _t:  # pre-lock (picking/probing) OR waiting
                                 _wq += 1
                         except Exception:
                             pass
