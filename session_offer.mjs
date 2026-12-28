@@ -474,6 +474,18 @@ async function main() {
           if (_included) {
             const r2 = await recoverOpened()
             if (r2) { opened = r2; break }
+            // nonce was consumed by an older/stale tx that landed but dispatched-failed
+            // (e.g. leftover immortal-era open, offer expired). Lane is clear now -> fresh offer + retry
+            if (at < 6) {
+              const next = await pickOffer().catch(() => null)
+              if (next) {
+                signed = next
+                accepted = { ...accepted, offer: signed.offer }
+                open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+                log(`nonce consumed by failed tx -> retry ${at + 1}/6 with fresh offer nonce=${signed.offer.nonce}`)
+                continue
+              }
+            }
           }
         }
         throw e
