@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 DH = '0x7cc5e6b564d0c7ab77e8e0dbfe7a9ee7b1cbd70eb861e1f82bfed9ed398920f9'  # deepseek v4.1 flash 763B
-HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com', 'https://flop-miner-doctor.vercel.app']
+HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app']
 
 KEYSTORE = os.environ.get('SNIPER_KEYSTORE', '/data/workspace/flop/wallet.json')
 PASSFILE = os.environ.get('SNIPER_PASSFILE', '/data/workspace/flop/.keypass')
@@ -104,16 +104,25 @@ def endpoints():
     global EP, EP_TS
     if EP and time.time() - EP_TS < 300:
         return EP
-    for u in ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners']:
+    for u in ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners', 'https://api.floprouter.com/v1/miners?limit=1000']:
         try:
             d = get(u, 20)
             for x in d.get('data') or d.get('miners') or []:
-                a = x.get('miner') or x.get('address') or ''
+                a = x.get('miner') or x.get('address') or x.get('account') or ''
                 e = x.get('endpoint')
                 if a and isinstance(e, str) and e:
                     EP[a] = e
         except Exception:
             pass
+    try:
+        rg = get('https://raw.githubusercontent.com/Firstset/flop-registry/data/registry.json', 25)
+        for x in rg.get('miners') or []:
+            a = x.get('account') or ''
+            e = x.get('endpoint')
+            if a and isinstance(e, str) and e and x.get('status') in (None, 'ok', 'ready'):
+                EP[a] = e
+    except Exception:
+        pass
     EP_TS = time.time()
     return EP
 

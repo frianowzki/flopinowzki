@@ -165,7 +165,7 @@ async function main() {
           try {
             const mh = u8aToHex(identity.modelHash)
             const seen = new Set((base || []).map((c) => c && c.offer && String(c.offer.nonce)))
-            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app']) {
+            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app']) {
               try {
                 const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
                 if (!r.ok) continue
