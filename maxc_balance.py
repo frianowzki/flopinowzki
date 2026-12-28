@@ -169,6 +169,15 @@ def main():
         rest = max(0, slack - (t_main - BASE_MAIN))
         t_box = min(CAP_BOX, BASE_BOX + (rest // max(1, nlive)))
 
+    # safety override: if state/maxc_cap_override.txt exists (e.g. TooManyActiveReservations),
+    # cap both targets at that value until the file is removed
+    try:
+        _ov = int(float(open(STATE + '/maxc_cap_override.txt').read().strip()))
+        if _ov > 0:
+            t_main = min(t_main, _ov); t_box = min(t_box, _ov)
+    except Exception:
+        pass
+
     _mc = main_at_cap()
     if _mc == 2:
         try:
