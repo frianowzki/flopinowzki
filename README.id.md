@@ -144,9 +144,14 @@ git clone https://github.com/frianowzki/flopinowzki.git flop_farmOS
 cd flop_farmOS
 npm install
 
-# config.json — wallet, model, rentang escrow
+# config.json — satu wallet, model, rentang escrow
 cp config.example.json config.json
-#   "wallets":[{"name":"main","keystore":"/path/wallet.json","passfile":"/path/.keypass"}]
+#   {
+#     "wallets": [
+#       { "name": "main", "keystore": "/path/wallet.json", "passfile": "/path/.keypass" }
+#     ]
+#   }
+#   hanya satu wallet — satu entri saja di list. keystore + passfile: chmod 600, jangan di-commit.
 #   keystore + passfile chmod 600, jangan pernah di-commit
 
 node claim.mjs --config config.json          # 1 · faucet
