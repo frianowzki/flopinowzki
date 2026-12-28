@@ -145,6 +145,11 @@ async function main() {
       try { await api.disconnect() } catch (e) {}
       api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
       rt = await mkRt()
+      // a fresh runtime has no session-auth challenge until rt.info() runs; without it the
+      // cooperative close throws "miner did not advertise a session authentication challenge"
+      try {
+        if (channelId && key && openedCh) await rt.info(channelId, key, openedCh.enclaveKey)
+      } catch (e) { log('post-reconnect info failed: ' + String(e?.message || e).slice(0, 90)) }
       log('rpc reconnected')
     }
     let identity
