@@ -352,7 +352,7 @@ def main():
                     sn = snap_live(m, db)
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
-                    cands.append((0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -budget, -sn, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
+                    cands.append((0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))  # snap first: voucher/hour per slot is bounded by snap
             cands.sort()
             fired = False
             # prefer big-turn offers (maxTurns >= 40) when any exist; long slots need maxTurns >= 80
@@ -365,7 +365,7 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
-            for _hmt, pri, _bud, _sn2, _dur2, _exp, n, h, o, dur in cands:
+            for pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
                     continue
