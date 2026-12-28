@@ -29,15 +29,38 @@ const conc = Math.max(1, Number(flag('concurrency', '8')))
 
 const profile = getFlopNetworkProfile('testnet')
 
-let api = await connectFlopApi(rpc, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
+// a shared api means an RPC timeout must never take the whole pool down:
+// swallow the ws 'No response received from RPC endpoint in 60s' class of errors and reconnect once
+process.on('uncaughtException', (e) => {
+  console.error(`[pool ${new Date().toISOString().slice(11, 19)}] uncaught: ${String((e && e.message) || e).slice(0, 140)}`)
+})
+process.on('unhandledRejection', (e) => {
+  console.error(`[pool ${new Date().toISOString().slice(11, 19)}] unhandledRejection: ${String((e && e.message) || e).slice(0, 140)}`)
+})
+
+async function connectOnce() {
+  for (let i = 0; ; i++) {
+    try {
+      const p = connectFlopApi(rpc, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
+      return await Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('connect timeout 25s')), 25000))])
+    } catch (e) {
+      console.error(`[pool] connect failed (${i + 1}): ${String((e && e.message) || e).slice(0, 110)}`)
+      if (i >= 30) throw e
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+  }
+}
+
+let api = await connectOnce()
 let reconnecting = null
 const shared = {
   get api() { return api },
+  cache: new Map(),
   async reconnect() {
     if (!reconnecting) {
       reconnecting = (async () => {
         try { await api.disconnect() } catch {}
-        api = await connectFlopApi(rpc, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
+        api = await connectOnce()
         return api
       })().finally(() => { reconnecting = null })
     }
@@ -65,19 +88,20 @@ function loadJobs() {
 }
 
 function pump() {
-  while (running < conc && queue.length) {
-    const job = queue.shift()
-    running++
-    core.runSession(job.args, job.sid || String(done + 1))
-      .then((r) => { if (r) console.log(JSON.stringify({ ...r, sid: job.sid })) })
-      .catch((e) => console.log(JSON.stringify({ ok: false, sid: job.sid, error: String(e && e.message || e).slice(0, 200) })))
-      .finally(() => {
-        running--; done++
-        console.error(`[pool ${new Date().toISOString().slice(11, 19)}] done=${done} running=${running} queue=${queue.length} rss=${Math.round(process.memoryUsage().rss / 1048576)}MB`)
-        pump()
-        maybeExit()
-      })
-  }
+  if (running >= conc || !queue.length) return
+  const job = queue.shift()
+  running++
+  core.runSession(job.args, job.sid || String(done + 1))
+    .then((r) => { if (r) console.log(JSON.stringify({ ...r, sid: job.sid })) })
+    .catch((e) => console.log(JSON.stringify({ ok: false, sid: job.sid, error: String(e && e.message || e).slice(0, 200) })))
+    .finally(() => {
+      running--; done++
+      console.error(`[pool ${new Date().toISOString().slice(11, 19)}] done=${done} running=${running} queue=${queue.length} rss=${Math.round(process.memoryUsage().rss / 1048576)}MB`)
+      pump()
+      maybeExit()
+    })
+  // stagger starts: 32 sessions all doing heavy metadata queries at once choke the single WS
+  if (running < conc && queue.length) setTimeout(pump, 400)
 }
 
 function maybeExit() {

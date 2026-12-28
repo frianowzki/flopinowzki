@@ -159,11 +159,16 @@ async function main(shared) {
       log('rpc reconnected')
     }
     let identity
-    try { identity = await rt.resolveIdentity() } catch (e) {
-      const pi = flag('policy-index', '')
-      if (pi === '') throw e
-      identity = await resolveIdentityManual(api, model, Number(pi))
-      log(`manual identity: policy-index ${pi} prec ${identity.precision} hash ${u8aToHex(identity.modelHash).slice(0, 12)}`)
+    const _idKey = shared && shared.cache ? `id:${model}:${flag('policy-index', '')}` : null
+    if (_idKey && shared.cache.has(_idKey)) identity = shared.cache.get(_idKey)
+    if (!identity) {
+      try { identity = await rt.resolveIdentity() } catch (e) {
+        const pi = flag('policy-index', '')
+        if (pi === '') throw e
+        identity = await resolveIdentityManual(api, model, Number(pi))
+        log(`manual identity: policy-index ${pi} prec ${identity.precision} hash ${u8aToHex(identity.modelHash).slice(0, 12)}`)
+      }
+      if (_idKey) shared.cache.set(_idKey, identity)
     }
     let modelReq = (identity && identity.registryModel) || model
     const request0 = { version: 'flop.chat-turn.v1', model: modelReq, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
