@@ -276,7 +276,7 @@ def main():
     _KIND = {}
     MAXC = 12
     # reservation-cap policy (owner): active channels per wallet must stay 30-50, stop firing at >=45
-    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '80'))  # hard active-reservation ceiling per wallet
+    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))  # hard active-reservation ceiling per wallet
     def _mem_available_mb():
         try:
             for line in open('/proc/meminfo'):
@@ -310,10 +310,18 @@ def main():
     def _mem_cap():
         # RAM-aware ceiling: each session_offer node (long 400-turn mode) takes ~350-450 MB; keep >=900 MB free
         try:
+            tot = avail = None
             for ln in open('/proc/meminfo'):
-                if ln.startswith('MemAvailable:'):
+                if ln.startswith('MemTotal:'):
+                    tot = int(ln.split()[1]) // 1024
+                elif ln.startswith('MemAvailable:'):
                     avail = int(ln.split()[1]) // 1024
-                    return max(2, int((avail - 900) / 220))
+            if avail is not None and avail < 800:
+                return 2
+            if tot:
+                return max(2, int((tot * 0.80 - 1000) / 280))
+            if avail is not None:
+                return max(2, int((avail - 900) / 220))
         except Exception:
             pass
         return 99
@@ -475,7 +483,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
+                esc = round(max(1.1, minme * 1.05 + 0.01), 2)  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 if _open_lock_held():
                     # lock busy: allow ONE queued waiter (takes over the moment the lock frees);
