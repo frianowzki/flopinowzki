@@ -644,6 +644,9 @@ async function main() {
           })
         } catch (e) {
           const m = String(e?.message || e)
+          // miner lost/never advertises the session auth challenge -> cooperative close impossible:
+          // bail immediately so the caller falls through to force close (session.close())
+          if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
