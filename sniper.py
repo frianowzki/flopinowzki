@@ -208,10 +208,20 @@ def main():
     _KIND = {}
     MAXC = 12
     ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+    _FIRES = []
     def _active_blocked():
         try:
-            with open('/data/workspace/flop/state/active_main.txt') as fh:
-                return int(float(fh.read().strip())) >= ACTIVE_LIMIT
+            _f = '/data/workspace/flop/state/active_main.txt'
+            _mt = os.path.getmtime(_f)
+            with open(_f) as fh:
+                _v = int(float(fh.read().strip()))
+            now = time.time()
+            while _FIRES and _FIRES[0] < _mt - 5:
+                _FIRES.pop(0)
+            # the active file only refreshes every ~3 min: add channels this process
+            # fired since it was written so in-flight fires cannot overshoot the cap
+            _n = len(_FIRES) if now - _mt < 240 else 0
+            return _v + _n >= ACTIVE_LIMIT
         except Exception:
             return False
     def _bypass_slots():
@@ -347,7 +357,7 @@ def main():
                     continue
                 # allowance wait = expGn / snapshotCap blocks after turns: skip miners whose snap is too low
                 # (settlement needs gn <= snap * elapsedBlocks; low snap = long idle wait)
-                if sn > 0 and exp_gn / sn > max(400, (dur - 280) * 2.5):
+                if sn > 0 and exp_gn / sn > min(1000, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
@@ -360,6 +370,7 @@ def main():
                     _KIND[lg] = _band
                     if is_d: DS_LGS.add(lg)
                     last_fire = time.time()
+                    _FIRES.append(last_fire)
                     GAP = 3.0 + random.random() * 3.0  # stagger: never fire every box at once
                     fired = True
                     break
