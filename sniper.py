@@ -246,7 +246,7 @@ def main():
     _th.Thread(target=_live_refresh, daemon=True).start()
     _KIND = {}
     MAXC = 12
-    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+    ACTIVE_LIMIT = max(120, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120')))  # never below 120 (env/drop-in kept reverting to 45)
     def _mem_available_mb():
         try:
             for line in open('/proc/meminfo'):

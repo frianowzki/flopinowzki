@@ -50,7 +50,7 @@ def dyn_maxc():
     except Exception:
         c = MAXC
     return max(0, min(c, _mem_cap()))
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+ACTIVE_LIMIT = max(120, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120')))  # never below 120 (env/drop-in kept reverting to 45)
 _FIRES = []
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT.
