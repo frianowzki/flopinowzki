@@ -38,7 +38,7 @@ def dyn_maxc():
             return max(0, min(44, int(float(fh.read().strip()))))
     except Exception:
         return MAXC
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
 _FIRES = []
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT.
@@ -52,7 +52,7 @@ def active_blocked():
         now = time.time()
         while _FIRES and _FIRES[0] < _mt - 5:
             _FIRES.pop(0)
-        _n = len(_FIRES) if now - _mt < 240 else 0
+        _n = len(_FIRES)
         return _v + _n >= ACTIVE_LIMIT
     except Exception:
         return False

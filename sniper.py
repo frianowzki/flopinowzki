@@ -207,7 +207,15 @@ def main():
     _th.Thread(target=_live_refresh, daemon=True).start()
     _KIND = {}
     MAXC = 12
-    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
+    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+    def _mem_available_mb():
+        try:
+            for line in open('/proc/meminfo'):
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) // 1024
+        except Exception:
+            pass
+        return 99999
     _FIRES = []
     def _active_blocked():
         try:
@@ -220,7 +228,7 @@ def main():
                 _FIRES.pop(0)
             # the active file only refreshes every ~3 min: add channels this process
             # fired since it was written so in-flight fires cannot overshoot the cap
-            _n = len(_FIRES) if now - _mt < 240 else 0
+            _n = len(_FIRES)
             return _v + _n >= ACTIVE_LIMIT
         except Exception:
             return False
@@ -263,6 +271,10 @@ def main():
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
             _lim = _bypass_slots() if _active_blocked() else _dyn_maxc()
+            # RAM guard: this 8GB box OOMs / memguard starts TERMing sessions when too many
+            # session_offer.mjs (~300MB each) run at once; do not start new ones when tight
+            if _mem_available_mb() < int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200')):
+                _lim = 0
             if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
