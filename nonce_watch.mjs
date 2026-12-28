@@ -22,7 +22,7 @@ const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const KS = flag('keystore', process.env.SNIPER_KEYSTORE || '/data/workspace/flop/wallet.json')
 const PWF = flag('passfile', process.env.SNIPER_PASSFILE || '/data/workspace/flop/.keypass')
-const TIP_CAP = Number(flag('tip-cap', process.env.NONCE_WATCH_TIP_CAP_FLOP || '0.5'))
+const TIP_CAP = Number(flag('tip-cap', process.env.NONCE_WATCH_TIP_CAP_FLOP || '0.15'))
 const DRY = args.includes('--dry-run')
 const STATE_DIR = process.env.FLOP_STATE || '/data/workspace/flop'
 const RPC = process.env.FLOP_RPC || 'wss://testnet.flop.network'
@@ -38,7 +38,7 @@ let st = {}
 try { st = JSON.parse(readFileSync(stateFile, 'utf8')) } catch {}
 
 const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
-const _locked = existsSync(`/tmp/flop-openlock-${A}`)
+if (existsSync(`/tmp/flop-openlock-${A}`)) { console.log(JSON.stringify({ state: 'open-lock', why: 'session_offer holds the wallet open lock — skip RBF' })); process.exit(0) }
 const cn = (await api.query.system.account(A)).nonce.toNumber()
 let nextIdx = cn
  try { nextIdx = Number((await api.rpc.system.accountNextIndex(A)).toString()) } catch {}
@@ -51,9 +51,6 @@ if (!pend.length) {
 }
 
 const head = pend.find((p) => p.nonce.toNumber() === cn) || pend[0]
-// 2026-12-28 night-watch: an UNTIPPED pending head is a deadlock (priority tie with pool); RBF it
-// even while a session holds the open lock — same call/nonce, only one can land.
-if (_locked && BigInt(head.tip.toString()) > 0n) { console.log(JSON.stringify({ state: 'open-lock', why: 'session_offer holds the wallet open lock — skip RBF' })); process.exit(0) }
 const headTip = BigInt(head.tip.toString())
 const tipCap = BigInt(Math.round(TIP_CAP * 1e6)) * 10n ** 12n
 const dec = Number(headTip / 10n ** 12n) / 1e6

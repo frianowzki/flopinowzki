@@ -14,7 +14,7 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const DRY = args.includes('--dry-run')
 const KS = flag('keystore', '/data/workspace/flop/wallet.json')
 const CHUNK = Number(flag('chunk', '20')) || 20
-const TIP_FLOP = Number(flag('tip-flop', '0.5')) || 0.5
+const TIP_FLOP = Math.min(0.15, Math.max(0, Number(flag('tip-flop', '0.15')) || 0.15))  // hard cap 0.15 FLOP
 const WAIT_MS = Number(flag('wait-ms', '25000')) || 25000
 const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
@@ -76,9 +76,12 @@ if (DRY || !due.length) { await api.disconnect(); process.exit(0) }
 let maxBatch = CHUNK
 try { const m = Number(api.consts.computeChannel.maxCleanupBatch?.toString?.() || 0); if (m > 0) maxBatch = Math.min(CHUNK, m) } catch {}
 const ids = due.map((d) => d.id)
+const ERA_TX = Number(process.env.FLOP_ERA_TX || 64)
+if (ERA_TX !== 64) { out({ skipped: true, code: 'BAD_ERA', era: ERA_TX }); process.exit(3) }
+const chainN = (await api.query.system.account(acc.address)).nonce.toNumber()
 let nonce = Number((await api.rpc.system.accountNextIndex(acc.address)).toString())
 const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === acc.address)
-if (pend.length) nonce = Math.max(nonce, ...pend.map((p) => Number(p.nonce) + 1))
+if (pend.length || nonce > chainN) { out({ skipped: true, code: 'PENDING', pending: pend.length, chainN, next: nonce }); process.exit(3) }
 const tip = BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n
 
 let ok = 0
@@ -88,15 +91,14 @@ for (let i = 0; i < ids.length; i += maxBatch) {
   const tx = api.tx.utility.forceBatch(calls)
   const r = await new Promise((resolve) => {
     const t = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), WAIT_MS)
-    tx.signAndSend(acc, { nonce, era: Number(process.env.FLOP_ERA_TX || 64), tip }, ({ status, dispatchError, txHash }) => {
+    tx.signAndSend(acc, { nonce, era: ERA_TX, tip }, ({ status, dispatchError, txHash }) => {
       if (dispatchError) { clearTimeout(t); resolve({ code: 'DISPATCH_ERROR', message: dispatchError.toString().slice(0, 120) }) }
       else if (status.isInBlock) { clearTimeout(t); resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14) }) }
     }).catch((e) => { clearTimeout(t); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 160) }) })
   })
   out({ batch: chunk.length, nonce, ...r })
   if (r.ok) ok += chunk.length
-  if (r.code === 'TX_FAILED' && /Priority|1014/.test(r.message || '')) break
-  nonce += 1
+  break  // one tx per invocation: never append a second nonce behind a pending waiver
 }
 out({ done: true, okChannels: ok, attempted: ids.length })
 await api.disconnect()

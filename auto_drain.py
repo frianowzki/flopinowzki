@@ -35,18 +35,31 @@ BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_timeout_self.mjs'
 PENDING = os.environ.get('AUTO_DRAIN_PENDING') or _pick('pendingcnt.mjs')
 BASE = os.environ.get('AUTO_DRAIN_BASE', 'http://127.0.0.1:3000')
 TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
-TIP = os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15')
+TIP = str(min(0.15, max(0.0, float(os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15') or 0.15))))  # hard cap 0.15 FLOP
 CHUNK = os.environ.get('AUTO_DRAIN_CHUNK', '32')
 WAIT_MS = os.environ.get('AUTO_DRAIN_WAIT_MS', '120000')
-ERA = os.environ.get('AUTO_DRAIN_ERA', '64')
-MODE = os.environ.get('AUTO_DRAIN_MODE', 'single')
+ERA = '64'  # hard-pinned: never immortal (era 0)
+MODE = 'single'  # hard-pinned: one timeout per nonce
 PENDING_MAX = int(os.environ.get('AUTO_DRAIN_PENDING_MAX', '1'))
 
 
 def pending_count():
     r = subprocess.run(['node', PENDING], cwd=os.path.dirname(PENDING),
                        env=dict(os.environ, KS=KS), capture_output=True, text=True, timeout=90)
-    return json.loads((r.stdout or '{}').strip().splitlines()[-1]).get('pending', 0)
+    if r.returncode != 0:
+        raise RuntimeError('pendingcnt rc=%s' % r.returncode)
+    lines = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]
+    if not lines:
+        raise RuntimeError('pendingcnt empty output')
+    j = json.loads(lines[-1])
+    if 'pending' not in j:
+        raise RuntimeError('pendingcnt no pending field')
+    return int(j['pending'])
+
+
+def open_lock_held():
+    import glob
+    return any(os.path.isdir(d) for d in glob.glob('/tmp/flop-openlock-*') if not d.endswith('.longwait'))
 
 
 def log(msg):
@@ -86,6 +99,14 @@ def main():
     if n <= TARGET:
         return
     try:
+        if os.path.exists(FLOP + '/state/drain_cooldown.txt') and time.time() - os.path.getmtime(FLOP + '/state/drain_cooldown.txt') < 300:
+            return
+    except OSError:
+        pass
+    if open_lock_held():
+        log('active=%d target=%d -> open lock held (session opening) -> skip tick' % (n, TARGET))
+        return
+    try:
         pc = pending_count()
         if pc >= PENDING_MAX:
             log('active=%d target=%d pending=%d -> wait (queue full)' % (n, TARGET, pc))
@@ -108,6 +129,11 @@ def main():
         lines = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]
         tail = ' | '.join(lines[-2:])[:300] if lines else (r.stderr or '')[-200:].replace('\n', ' ')
         log('active=%d target=%d -> %s' % (n, TARGET, tail))
+        if 'WAIT_TIMEOUT' in tail:
+            try:
+                open(FLOP + '/state/drain_cooldown.txt', 'w').write(str(int(time.time())))
+            except OSError:
+                pass
     except Exception as e:
         log('batch_timeout run failed: ' + str(e)[:120])
 

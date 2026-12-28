@@ -61,12 +61,15 @@ def main():
     if gp50 > 0 and out['recommended']['openChannel'] < gp50:
         out['oracle_openChannel'] = out['recommended']['openChannel']
         out['recommended']['openChannel'] = round(gp50, 4)
+    out['recommended']['openChannel'] = min(0.5, out['recommended']['openChannel'])  # hard cap after floor
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
     json.dump(out, open(tmp, 'w'), indent=2)
     os.replace(tmp, STATE)
-    open(FLOP + '/tip_open.txt', 'w').write(planck(out['recommended']['openChannel']))
-    open(FLOP + '/tip_settle.txt', 'w').write(planck(out['recommended']['settle']))
+    for _fn, _v in (('tip_open.txt', out['recommended']['openChannel']), ('tip_settle.txt', out['recommended']['settle'])):
+        _tmp = FLOP + '/' + _fn + '.tmp'
+        open(_tmp, 'w').write(planck(_v))
+        os.replace(_tmp, FLOP + '/' + _fn)
     try:
         sync_rosie()
     except Exception:
