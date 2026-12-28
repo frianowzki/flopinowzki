@@ -114,6 +114,11 @@ Consequences the stack is built around:
 | **RPC failover** | `UnknownBlock` / 4003 → up to 6 retries rotating between RPC endpoints, 6 s apart |
 | **tip policy in the SDK** | `flopTipFor` now also pays a tip for `computeChannel.timeout` (0.05); 30 tip-0 timeouts used to clog the nonce queue permanently |
 | **open lock per keystore** | `mkdir` lock so two sessions never share an account nonce |
+| **pool mode (`pool.mjs` + `session_core.mjs`)** | one process, one @polkadot/api **per shard**, N sessions via `AsyncLocalStorage`: 16 sessions on 4 shards = **452 MB RSS** vs ~4.8 GB standalone |
+| **adaptive memory cap** | `SNIPER_MEM_FLOOR_MB` (1500): full concurrency while MemAvailable ≥ floor+800, linear taper down to 2 near the floor, hard stop below it — no OOM |
+| **32-block tx era** | a Proxy on `api.tx` re-signs mortal calls with `FLOP_TX_ERA=32` (Kriptolia FLOP Agent 0.1.30 finding: the chain includes txs in the last 1–2 blocks of their era, the SDK's 64-block era + 120 s watch gave up too early) |
+| **tx pool watch** | `txpool.mjs` writes `state/txpool.json` every 20 s (pending/cap/block/fee mult/pallet split); Telegram **🌐 Network** card + auto-deleting 🟠/🔴/🟢 pool alerts |
+| **collapsible wallet cards** | per-card ▾/▸ + *Collapse all / Expand all*, state kept in `localStorage` |
 
 ---
 
@@ -122,6 +127,10 @@ Consequences the stack is built around:
 | file | role |
 |---|---|
 | `session_offer.mjs` | the session runner described above (offer → open → turns → settle) |
+| `session_core.mjs` | the same flow as an async-local module: `runSession(args, sid, shared)` — used by the pool |
+| `pool.mjs` | one node process, `--shards N` WS connections, `--jobs jobs.jsonl --concurrency K --watch --logdir logs` |
+| `txpool.mjs` | chain/tx-pool sampler → `state/txpool.json` (pending, cap 8192, block, fee multiplier, pallet split) |
+| `board.html` | live dashboard (wallet cards, collapse/expand, explorer-fed leaderboard, fee/pool KPI) |
 | `claim.mjs`, `claim-until-granted.sh` | faucet claim with stable nonce across 503, rotation on 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | timeout / force-open expiry / refund sweeps |
 | `miners_db.json`, `minerdb.py` | 2,330 miners (1,209 with DeepSeek history): burst cap, endpoint, snapshot max, per-slot rate, free slots, health tag, success stats |
@@ -132,6 +141,36 @@ Consequences the stack is built around:
 | `sync_market.py` | every 10 min: explorer traffic → `lb/market.json` + `lb/coverage.json`; flop-miner-doctor → `lb/doctor.json` + miner health merge |
 | `chain_tracker.mjs` | subscribes `computeChannel.Settled` on-chain and logs settlements (`chain-settles.jsonl`) |
 | `watch.mjs`, `walletwatch.sh` | balance / grant / refund watcher (silent, no chatty notifications) |
+
+---
+
+## Pool mode — one process, many sessions
+
+Each standalone `session_offer.mjs` loads its own `@polkadot/api` metadata (~250–300 MB RSS), so an
+8 GB box tops out around 15–20 sessions. `pool.mjs` loads the metadata once per **shard** (WS
+connection) and runs many sessions inside that process:
+
+```
+  sniper.py ──▶ state/pool_jobs.jsonl        (one JSON line per session: {"sid","args":[…]})
+                    │
+                    ▼
+  pool.mjs  ──┬─ shard 0 ─ api ─┐
+              ├─ shard 1 ─ api ─┤──▶ session_core.runSession(args, sid, shard)   × concurrency
+              ├─ shard 2 ─ api ─┤        (AsyncLocalStorage keeps per-session args/logs)
+              └─ shard 3 ─ api ─┘
+                    │
+                    ├─▶ logs/snipe-<sid>.log   (per-session log, same format as before)
+                    └─▶ stdout JSON            ({"ok":…,"sid":…})
+```
+
+Measured on an 8 GB box (4 shards, 24 sessions): **pool RSS 1.4–1.6 GB** — the same workload
+standalone would take 6–8 GB. With `--shards 7`, `--concurrency 48` it still leaves ~4 GB
+available; the sniper's adaptive cap (`SNIPER_MEM_FLOOR_MB=1500`) tapers concurrency down as
+MemAvailable approaches the floor and stops below it. `flop-memguard` is the second line of
+defence (TERM the fattest worker under 900 MB).
+
+Rule of thumb: **4–6 sessions per shard**; one socket with 16+ concurrent sessions stalls
+(`No response received from RPC endpoint in 60s`). Shard again instead of crowding one socket.
 
 ---
 
