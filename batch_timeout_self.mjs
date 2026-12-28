@@ -111,7 +111,7 @@ try {
   }
 } catch {}
 const pendingHere = pendingAnywhere > 0 || nextIdx > chainNonce
-const lastStillOpen = lastSubmitted != null && chainNonce <= Number(lastSubmitted)
+const lastStillOpen = lastSubmitted != null && chainNonce <= Number(lastSubmitted) && pendingHere
 if (existsSync(`/tmp/flop-openlock-${AGENT}`)) { out({ skipped: true, code: 'OPEN_LOCK', why: 'session_offer holds the wallet open lock' }); await api.disconnect(); process.exit(3) }
 if (pendingHere || lastStillOpen) {
   out({ skipped: true, code: 'PENDING_STUCK', chainNonce, nextIdx, pendingHere: pend.length, pendingAnywhere, samples, lastSubmitted })

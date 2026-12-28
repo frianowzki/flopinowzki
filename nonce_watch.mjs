@@ -38,7 +38,7 @@ let st = {}
 try { st = JSON.parse(readFileSync(stateFile, 'utf8')) } catch {}
 
 const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
-if (existsSync(`/tmp/flop-openlock-${A}`)) { console.log(JSON.stringify({ state: 'open-lock', why: 'session_offer holds the wallet open lock — skip RBF' })); process.exit(0) }
+const _locked = existsSync(`/tmp/flop-openlock-${A}`)
 const cn = (await api.query.system.account(A)).nonce.toNumber()
 let nextIdx = cn
  try { nextIdx = Number((await api.rpc.system.accountNextIndex(A)).toString()) } catch {}
@@ -51,6 +51,9 @@ if (!pend.length) {
 }
 
 const head = pend.find((p) => p.nonce.toNumber() === cn) || pend[0]
+// 2026-12-28 night-watch: an UNTIPPED pending head is a deadlock (priority tie with pool); RBF it
+// even while a session holds the open lock — same call/nonce, only one can land.
+if (_locked && BigInt(head.tip.toString()) > 0n) { console.log(JSON.stringify({ state: 'open-lock', why: 'session_offer holds the wallet open lock — skip RBF' })); process.exit(0) }
 const headTip = BigInt(head.tip.toString())
 const tipCap = BigInt(Math.round(TIP_CAP * 1e6)) * 10n ** 12n
 const dec = Number(headTip / 10n ** 12n) / 1e6

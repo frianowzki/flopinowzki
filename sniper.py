@@ -184,7 +184,7 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     pf = '/data/workspace/flop/prompts/%s-%d.txt' % (_pfx, random.randint(1, 4)) if _pfx != 'prompt-vyn' else '/data/workspace/flop/prompts/prompt-vyn-%d.txt' % random.randint(1, 4)
     lg = '/data/workspace/flop/logs/snipe-%s.log' % time.strftime('%H%M%S')
     env = dict(os.environ, FLOP_KEY_PASSWORD=open('/data/workspace/flop/.keypass').read().strip(),
-               NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=256').strip()),
+               NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=448').strip()),
                FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'),
                FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
     cmd = ['node', '/tmp/v4/session_offer.mjs', '--keystore', '/data/workspace/flop/wallet.json',
@@ -240,12 +240,12 @@ def main():
         except Exception:
             return 0
     def _mem_cap():
-        # RAM-aware ceiling: each session_offer node takes ~200-260 MB; keep >=900 MB free for the rest
+        # RAM-aware ceiling: each session_offer node (long 400-turn mode) takes ~350-450 MB; keep >=900 MB free
         try:
             for ln in open('/proc/meminfo'):
                 if ln.startswith('MemAvailable:'):
                     avail = int(ln.split()[1]) // 1024
-                    return max(2, int((avail - 900) / 260))
+                    return max(2, int((avail - 900) / 450))
         except Exception:
             pass
         return 99
