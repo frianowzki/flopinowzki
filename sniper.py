@@ -465,11 +465,8 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
-                if _open_lock_held():
-                    # someone is already opening on this wallet: don't burn a fire on a doomed lock wait
-                    if time.time() - LOCK_G[0] > 60:
-                        LOCK_G[0] = time.time(); log('open lock held -> skip fire (no wasted sessions)')
-                    continue
+                # (lock gate removed: a session that finds the lock busy waits and retries every second,
+                #  so the wallet no longer idles through the whole open latency while RAM is free)
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
