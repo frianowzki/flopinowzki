@@ -118,7 +118,7 @@ Consequences the stack is built around:
 | **adaptive memory cap** | `SNIPER_MEM_FLOOR_MB` (1500): full concurrency while MemAvailable ≥ floor+800, linear taper down to 2 near the floor, hard stop below it — no OOM |
 | **32-block tx era** | a Proxy on `api.tx` re-signs mortal calls with `FLOP_TX_ERA=32` (Kriptolia FLOP Agent 0.1.30 finding: the chain includes txs in the last 1–2 blocks of their era, the SDK's 64-block era + 120 s watch gave up too early) |
 | **tx pool watch** | `txpool.mjs` writes `state/txpool.json` every 20 s (pending/cap/block/fee mult/pallet split); Telegram **🌐 Network** card + auto-deleting 🟠/🔴/🟢 pool alerts |
-| **collapsible wallet cards** | per-card ▾/▸ + *Collapse all / Expand all*, state kept in `localStorage` |
+| **collapsible wallet card** | ▾/▸ toggle hides the detail rows of the card (state kept in `localStorage`) |
 
 ---
 
@@ -130,7 +130,7 @@ Consequences the stack is built around:
 | `session_core.mjs` | the same flow as an async-local module: `runSession(args, sid, shared)` — used by the pool |
 | `pool.mjs` | one node process, `--shards N` WS connections, `--jobs jobs.jsonl --concurrency K --watch --logdir logs` |
 | `txpool.mjs` | chain/tx-pool sampler → `state/txpool.json` (pending, cap 8192, block, fee multiplier, pallet split) |
-| `board.html` | live dashboard (wallet cards, collapse/expand, explorer-fed leaderboard, fee/pool KPI) |
+| `board.html` | live dashboard (wallet card, collapse/expand, explorer-fed leaderboard, fee/pool KPI) |
 | `claim.mjs`, `claim-until-granted.sh` | faucet claim with stable nonce across 503, rotation on 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | timeout / force-open expiry / refund sweeps |
 | `miners_db.json`, `minerdb.py` | 2,330 miners (1,209 with DeepSeek history): burst cap, endpoint, snapshot max, per-slot rate, free slots, health tag, success stats |
@@ -184,10 +184,14 @@ git clone https://github.com/frianowzki/flopinowzki.git flop_farmOS
 cd flop_farmOS
 npm install
 
-# config.json — wallet, models, escrow range
+# config.json — one wallet, models, escrow range
 cp config.example.json config.json
-#   "wallets":[{"name":"main","keystore":"/path/wallet.json","passfile":"/path/.keypass"}]
-#   keystore + passfile should be chmod 600, never committed
+#   {
+#     "wallets": [
+#       { "name": "main", "keystore": "/path/wallet.json", "passfile": "/path/.keypass" }
+#     ]
+#   }
+#   single wallet only — one entry in the list. keystore + passfile: chmod 600, never committed.
 
 node claim.mjs --config config.json          # 1 · faucet
 node session_offer.mjs \
