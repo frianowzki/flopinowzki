@@ -343,6 +343,7 @@ class PoolProc:
     def __init__(self, lg):
         self.lg = lg
         self.rc = None
+        self.returncode = None
 
     def poll(self):
         if self.rc is not None:
@@ -351,6 +352,7 @@ class PoolProc:
             t = open(self.lg, errors='ignore').read()
             if '"ok":' in t:
                 self.rc = 0
+                self.returncode = 0
         except Exception:
             pass
         return self.rc
@@ -359,12 +361,14 @@ class PoolProc:
 class _ExtProc:
     def __init__(self, pid):
         self.pid = pid
+        self.returncode = None
 
     def poll(self):
         try:
             os.kill(self.pid, 0)
             return None
         except OSError:
+            self.returncode = 1
             return 1
 
 
