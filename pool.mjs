@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 /**
- * flop_pool — ONE node process + ONE polkadot api, N concurrent offer sessions.
+ * flop_pool — ONE node process, SHARDED polkadot api, N concurrent offer sessions.
  *
- * Why: every standalone session_offer.mjs loads its own @polkadot/api metadata (~250-300 MB RSS),
- * so an 8 GB box tops out at ~15-20 sessions. Here the api/metadata is loaded once and the
- * sessions share it (AsyncLocalStorage keeps per-session args): memory per extra session is
- * a few MB instead of ~300 MB.
+ * Every standalone session_offer.mjs loads its own @polkadot/api metadata (~250-300 MB RSS);
+ * here the metadata is loaded once per SHARD (a WS connection) and sessions share it
+ * (AsyncLocalStorage carries per-session args): memory per extra session is a few MB.
+ * Sharding spreads sessions over several WS sockets so one socket is not flooded
+ * (a single socket stalls around 16+ concurrent sessions).
  *
  * Usage:
  *   FLOP_KEY_PASSWORD=... node pool.mjs --rpc wss://testnet.flop.network \
- *        --jobs jobs.jsonl --concurrency 16
- * jobs.jsonl: one JSON object per line  {"sid":"a1","args":["--keystore",...,"--miner",...,"--endpoint",...,"--model",...,
- *             "--turns","20","--duration","2400","--escrow","6.31","--max-tokens","256","--prompt-file",...,"--timeout","4560",
- *             "--fee-ceiling","120","--wait-capacity","1","--indexer","https://mailbox.testnet.flop.network"]}
+ *        --jobs jobs.jsonl --concurrency 32 --shards 4
  */
 import { readFileSync, existsSync, watchFile } from 'node:fs'
 import { connectFlopApi, getFlopNetworkProfile } from '@flop-labs/sdk'
@@ -26,11 +24,10 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const rpc = flag('rpc', 'wss://testnet.flop.network')
 const jobsFile = flag('jobs', '')
 const conc = Math.max(1, Number(flag('concurrency', '8')))
+const nShards = Math.max(1, Number(flag('shards', '1')))
 
 const profile = getFlopNetworkProfile('testnet')
 
-// a shared api means an RPC timeout must never take the whole pool down:
-// swallow the ws 'No response received from RPC endpoint in 60s' class of errors and reconnect once
 process.on('uncaughtException', (e) => {
   console.error(`[pool ${new Date().toISOString().slice(11, 19)}] uncaught: ${String((e && e.message) || e).slice(0, 140)}`)
 })
@@ -51,29 +48,40 @@ async function connectOnce() {
   }
 }
 
-let api = await connectOnce()
-let reconnecting = null
-const shared = {
-  get api() { return api },
-  cache: new Map(),
-  async reconnect() {
-    if (!reconnecting) {
-      reconnecting = (async () => {
-        try { await api.disconnect() } catch {}
-        api = await connectOnce()
-        return api
-      })().finally(() => { reconnecting = null })
-    }
-    return reconnecting
-  },
+function makeShard() {
+  const st = {
+    api: null,
+    cache: new Map(),
+    reconnecting: null,
+    async connect() { st.api = await connectOnce() },
+    async reconnect() {
+      if (!st.reconnecting) {
+        st.reconnecting = (async () => {
+          try { await st.api.disconnect() } catch {}
+          st.api = await connectOnce()
+          return st.api
+        })().finally(() => { st.reconnecting = null })
+      }
+      return st.reconnecting
+    },
+  }
+  return st
 }
-core.setShared(shared)
+
+const shards = []
+for (let i = 0; i < nShards; i++) shards.push(makeShard())
+for (let i = 0; i < shards.length; i++) {
+  await shards[i].connect()
+  if (i + 1 < shards.length) await new Promise((r) => setTimeout(r, 1500))
+}
+console.error(`[pool] ${shards.length} shard(s) connected, concurrency=${conc}`)
 
 const started = Date.now()
 let done = 0
 let running = 0
 let queue = []
 let seenLines = 0
+let rr = 0
 
 function loadJobs() {
   if (!jobsFile || !existsSync(jobsFile)) return
@@ -90,8 +98,9 @@ function loadJobs() {
 function pump() {
   if (running >= conc || !queue.length) return
   const job = queue.shift()
+  const shard = shards[rr++ % shards.length]
   running++
-  core.runSession(job.args, job.sid || String(done + 1))
+  core.runSession(job.args, job.sid || String(done + 1), shard)
     .then((r) => { if (r) console.log(JSON.stringify({ ...r, sid: job.sid })) })
     .catch((e) => console.log(JSON.stringify({ ok: false, sid: job.sid, error: String(e && e.message || e).slice(0, 200) })))
     .finally(() => {
@@ -100,8 +109,8 @@ function pump() {
       pump()
       maybeExit()
     })
-  // stagger starts: 32 sessions all doing heavy metadata queries at once choke the single WS
-  if (running < conc && queue.length) setTimeout(pump, 400)
+  // stagger starts a bit: a burst of 32 sessions all firing metadata queries at once
+  if (running < conc && queue.length) setTimeout(pump, 300)
 }
 
 function maybeExit() {

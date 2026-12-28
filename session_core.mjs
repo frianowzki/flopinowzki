@@ -859,7 +859,7 @@ async function main(shared) {
 
 let _shared = null
 export function setShared(s) { _shared = s }
-export async function runSession(argArr, sid) { if (sid !== undefined) argArr._sid = sid; return _als.run(argArr, () => main(_shared)) }
+export async function runSession(argArr, sid, shardShared) { if (sid !== undefined) argArr._sid = sid; return _als.run(argArr, () => main(shardShared !== undefined ? shardShared : _shared)) }
 
 if (!globalThis.__FLOP_POOL__) {
 let _tries = 0
