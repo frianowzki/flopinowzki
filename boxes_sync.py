@@ -36,6 +36,8 @@ FILES = {
     '/data/workspace/flop/flop_farmOS/session_offer.mjs': FLOP + '/flop_farmOS/session_offer.mjs',
     '/data/workspace/flop/flop_farmOS/livesnap.mjs': FLOP + '/flop_farmOS/livesnap.mjs',
     '/data/workspace/flop/boxsniper.py': FLOP + '/boxsniper.py',
+    '/data/workspace/flop/flop_farmOS/pool.mjs': FLOP + '/flop_farmOS/pool.mjs',
+    '/data/workspace/flop/flop_farmOS/session_core.mjs': FLOP + '/flop_farmOS/session_core.mjs',
     '/data/workspace/flop/state/haul.json': FLOP + '/state/haul.json',
 }
 
@@ -141,8 +143,21 @@ def main():
             if sync:
                 for dst in diff:
                     b64 = base64.b64encode(open(FILES[dst], 'rb').read()).decode()
-                    out = sh(sb, api_key, "printf '%s' " + b64 + " | base64 -d > " + dst + " && echo ok")
-                    if out.strip().splitlines()[-1:] == ['ok']:
+                    if len(b64) <= 8000:
+                        out = sh(sb, api_key, "printf '%s' " + b64 + " | base64 -d > " + dst + " && echo ok")
+                        ok = out.strip().splitlines()[-1:] == ['ok']
+                    else:
+                        # big file (e.g. session_core.mjs 48KB): chunk the base64, the exec command line has a size cap
+                        sh(sb, api_key, "rm -f %s.b64" % dst)
+                        okc = True
+                        for i in range(0, len(b64), 16000):
+                            ch = b64[i:i + 16000]
+                            o2 = sh(sb, api_key, "printf '%%s' '%s' >> %s.b64" % (ch, dst))
+                            if 'ERR' in o2[:40]:
+                                okc = False
+                        out = sh(sb, api_key, "base64 -d %s.b64 > %s && rm -f %s.b64 && echo ok" % (dst, dst, dst)) if okc else 'ERR chunk'
+                        ok = out.strip().splitlines()[-1:] == ['ok']
+                    if ok:
                         row['pushed'].append(os.path.basename(dst))
                     else:
                         row.setdefault('push_failed', []).append(os.path.basename(dst))
