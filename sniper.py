@@ -470,9 +470,20 @@ def main():
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 if _open_lock_held():
-                    if time.time() - LOCK_G[0] > 60:
-                        LOCK_G[0] = time.time(); log('open lock held -> skip fire')
-                    continue
+                    # lock busy: allow ONE queued waiter (takes over the moment the lock frees);
+                    # more than that just burns 120 s and dies with 'open lock busy'
+                    _wq = 0
+                    for _pp, _mm, _lg in procs:
+                        try:
+                            _t = open(_lg).read()[-2000:]
+                            if 'offer-opening' in _t and 'offer open submitted' not in _t:
+                                _wq += 1
+                        except Exception:
+                            pass
+                    if _wq >= 1:
+                        if time.time() - LOCK_G[0] > 60:
+                            LOCK_G[0] = time.time(); log('open lock held -> skip fire (1 waiter queued)')
+                        continue
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
