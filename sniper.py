@@ -373,7 +373,18 @@ def main():
             return 0
     def _mem_cap():
         if os.environ.get('SNIPER_POOL_CONC'):
-            return max(2, int(POOL_CONC))
+            c = max(2, int(POOL_CONC))
+            # adaptive: full concurrency while headroom, taper down as MemAvailable nears the floor
+            try:
+                avail = _mem_available_mb()
+                floor = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1500'))
+                if avail < floor:
+                    return 2
+                if avail < floor + 800:
+                    return max(2, int(c * (avail - floor) / 800))
+            except Exception:
+                pass
+            return c
         # RAM-aware ceiling: each session_offer node (long 400-turn mode) takes ~350-450 MB; keep >=900 MB free
         try:
             tot = avail = None
@@ -476,11 +487,14 @@ def main():
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
                     _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
-                    _fast = 0 if (sn > 0 and (_t_ub * 1.28e6) / sn <= 600) else 1
+                    _ratio = ((_t_ub * 1.28e6) / sn) if sn > 0 else 1e9
+                    _fast = 0 if _ratio <= 300 else (1 if _ratio <= 600 else 2)  # 300 blk=10m wait, 600=20m
                     cands.append((_fast, 0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
             cands.sort()
             if any(c[0] == 0 for c in cands):
                 cands = [c for c in cands if c[0] == 0]
+            elif any(c[0] == 1 for c in cands):
+                cands = [c for c in cands if c[0] == 1]
             fired = False
             # prefer big-turn offers (maxTurns >= 40) when any exist; long slots need maxTurns >= 80
             _hv0 = _haul()

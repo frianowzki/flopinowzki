@@ -85,10 +85,72 @@ async function resolveIdentityManual(api, model, polIdx) {
   return out[0]
 }
 
+// --- short tx lifetime (KFA 0.1.29 idea): the chain includes a tx in the last 1-2 blocks of its era
+// whatever the tip; the SDK signs a 64-block open and watches only 120 s, so on a slow chain it gives up
+// before the channel lands. Re-sign mortal txs with a 32-block era (~1 min) via a tx Proxy.
+async function __shortEra(api, options, blocks) {
+  try {
+    const era = options && options.era
+    if (!(blocks > 0) || era === null || typeof era !== 'object' || era.isMortalEra !== true) return null
+    if (options.blockHash === undefined || options.blockHash === null) return null
+    const period = Number(era.asMortalEra.period.toString())
+    const phase = Number(era.asMortalEra.phase.toString())
+    if (!Number.isSafeInteger(period) || !Number.isSafeInteger(phase) || period <= blocks || period % blocks !== 0) return null
+    const [born, best] = await Promise.all([api.rpc.chain.getHeader(options.blockHash), api.rpc.chain.getHeader()])
+    const birth = Number(born.number.toString()), head = Number(best.number.toString())
+    if (!Number.isSafeInteger(birth) || !Number.isSafeInteger(head) || birth % period !== phase) return null
+    if (head < birth || head - birth >= blocks / 4) return null
+    return api.registry.createType('ExtrinsicEra', { current: birth, period: blocks })
+  } catch { return null }
+}
+
+function __tightApi(api) {
+  const blocks = Number(process.env.FLOP_TX_ERA || 32)
+  if (!(blocks > 0) || !api || !api.tx) return api
+  const wrapTx = (tx) => {
+    if (tx === null || typeof tx !== 'object' || typeof tx.signAsync !== 'function') return tx
+    const signAsync = tx.signAsync.bind(tx)
+    tx.signAsync = async (account, options) => {
+      const short = await __shortEra(api, options, blocks)
+      return signAsync(account, { ...(options || {}), ...(short === null ? {} : { era: short }) })
+    }
+    if (typeof tx.signAndSend === 'function') {
+      const signAndSend = tx.signAndSend.bind(tx)
+      tx.signAndSend = (account, first, second) => (
+        (typeof first === 'function' || first === undefined || first === null)
+          ? signAndSend(account, { era: blocks }, first ?? undefined)
+          : signAndSend(account, { ...first }, second))
+    }
+    return tx
+  }
+  const section = (calls) => new Proxy(calls, {
+    get(target, method) {
+      const make = Reflect.get(target, method)
+      if (typeof make !== 'function') return make
+      return new Proxy(make, { apply: (fn, _self, a) => wrapTx(Reflect.apply(fn, target, a)) })
+    },
+  })
+  const calls = new Proxy(api.tx, {
+    get(target, pallet) {
+      const own = Reflect.get(target, pallet)
+      return own !== null && typeof own === 'object' ? section(own) : own
+    },
+    apply: (fn, _self, a) => Reflect.apply(fn, api, a),
+  })
+  return new Proxy(api, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop)
+      if (prop === 'tx') return calls
+      return typeof value === 'function' ? new Proxy(value, { apply: (fn, _self, a) => Reflect.apply(fn, target, a) }) : value
+    },
+  })
+}
+
 async function main(shared) {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
   let api = shared ? shared.api : await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
+  api = __tightApi(api)
   const started = Date.now()
   let session = null
   let channelId = null
@@ -145,6 +207,7 @@ async function main(shared) {
     const reconnect = async () => {
       log('rpc reconnect: rebuilding provider')
       if (shared) { api = await shared.reconnect() } else { try { await api.disconnect() } catch (e) {} ; api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash }) }
+      api = __tightApi(api)
       rt = await mkRt()
       // a fresh runtime has no session-auth challenge until rt.info() runs; without it the
       // cooperative close throws "miner did not advertise a session authentication challenge"
@@ -320,7 +383,7 @@ async function main(shared) {
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    for (let li = 0; li < (isLong ? 700 : 600) && !openLockHeld; li++) {
+    for (let li = 0; li < (isLong ? 420 : 300) && !openLockHeld; li++) {
       if (!isLong) {
         try {
           if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {

@@ -33,6 +33,18 @@ def mem_available_mb():
     return 99999
 MEM_FLOOR_MB = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200'))
 def _mem_cap():
+    if os.environ.get('SNIPER_POOL_CONC'):
+        c = max(2, int(POOL_CONC))
+        # adaptive: full concurrency while headroom, taper down as MemAvailable nears the floor
+        try:
+            avail = mem_available_mb()
+            if avail < MEM_FLOOR_MB:
+                return 2
+            if avail < MEM_FLOOR_MB + 800:
+                return max(2, int(c * (avail - MEM_FLOOR_MB) / 800))
+        except Exception:
+            pass
+        return c
     # RAM-aware ceiling: each session_offer node (448MB heap) takes ~350-450 MB; keep >=1100 MB free
     try:
         tot = avail = None
@@ -319,6 +331,82 @@ def _open_lock_held():
         pass
     return False
 
+POOL_JOBS = '/data/workspace/flop/state/pool_jobs.jsonl'
+POOL_PID = '/data/workspace/flop/state/pool_box.pid'
+POOL_CONC = os.environ.get('SNIPER_POOL_CONC', '24')
+POOL_SHARDS = os.environ.get('SNIPER_POOL_SHARDS', '4')
+_POOL = {'p': None}
+
+
+class PoolProc:
+    """duck-type Popen: alive until the session's log shows its final JSON result"""
+    def __init__(self, lg):
+        self.lg = lg
+        self.rc = None
+
+    def poll(self):
+        if self.rc is not None:
+            return self.rc
+        try:
+            t = open(self.lg, errors='ignore').read()
+            if '"ok":' in t:
+                self.rc = 0
+        except Exception:
+            pass
+        return self.rc
+
+
+class _ExtProc:
+    def __init__(self, pid):
+        self.pid = pid
+
+    def poll(self):
+        try:
+            os.kill(self.pid, 0)
+            return None
+        except OSError:
+            return 1
+
+
+def ensure_pool():
+    p = _POOL.get('p')
+    if p is not None and p.poll() is None:
+        return p
+    try:
+        _old = int(open(POOL_PID).read().strip())
+        if _old > 0:
+            os.kill(_old, 0)
+            _POOL['p'] = _ExtProc(_old)
+            return _POOL['p']
+    except Exception:
+        pass
+    try:
+        pw = open(PASSFILE).read().strip()
+    except Exception:
+        return None
+    if not pw:
+        return None
+    try:
+        tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
+    except Exception:
+        tiptxt = '250000000000000000'
+    try:
+        tst = open(os.path.join(STATE, 'tip_settle.txt')).read().strip()
+    except Exception:
+        tst = '150000000000000000'
+    env = dict(os.environ, FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE, FLOP_TX_TIP=tiptxt,
+               FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=tst, FLOP_ERA_PERIOD=ERA)
+    os.makedirs(os.path.dirname(POOL_JOBS), exist_ok=True)
+    err = open(os.path.join(LOGDIR, 'pool.err'), 'a')
+    pool_js = os.path.join(os.path.dirname(SESSION_JS), 'pool.mjs')
+    _POOL['p'] = subprocess.Popen(['node', pool_js, '--rpc', RPC, '--jobs', POOL_JOBS,
+                                   '--concurrency', POOL_CONC, '--shards', POOL_SHARDS,
+                                   '--logdir', LOGDIR, '--watch', '1', '--pidfile', POOL_PID],
+                                  cwd=CWD, env=env, stdout=err, stderr=err, start_new_session=True)
+    log('pool started pid=%d conc=%s shards=%s' % (_POOL['p'].pid, POOL_CONC, POOL_SHARDS))
+    return _POOL['p']
+
+
 def fire(h, o, dur, ep, esc, turns=None):
     m = o['miner']
     e = ep.get(m)
@@ -327,7 +415,8 @@ def fire(h, o, dur, ep, esc, turns=None):
     is_deep = str(o.get('modelHash') or '').lower() == DH
     model_arg = DH if is_deep else os.environ.get('SNIPER_MODEL', 'qwen/qwen3-14b')
     pf = os.path.join(PROMPTDIR, 'prompt-vyn-%d.txt' % random.randint(1, 4))
-    lg = os.path.join(LOGDIR, 'snipe-%s.log' % time.strftime('%H%M%S'))
+    sid = time.strftime('%H%M%S')
+    lg = os.path.join(LOGDIR, 'snipe-%s.log' % sid)
     try:
         pw = open(PASSFILE).read().strip()
     except Exception as ex:
@@ -336,25 +425,22 @@ def fire(h, o, dur, ep, esc, turns=None):
     if not pw:
         log('fire %s skipped: empty passfile' % m[:8])
         return None
+    if not ensure_pool():
+        return None
+    args_list = ['--keystore', KEYSTORE,
+                 '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,
+                 '--model', model_arg, '--max-tokens', '256',
+                 '--turns', str(int(turns if turns is not None else (_haul().get('short_turns') or 6))), *(['--policy-index', '1'] if is_deep else []),
+                 '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
+                 '--timeout', str(int(max(3400, min(6600, dur * 1.9)))), '--escrow', str(esc), '--prompt-file', pf]
     try:
-        tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
+        open(lg, 'w').close()
     except Exception:
-        tiptxt = '250000000000000000'
-    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=448').strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
-               FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
-               FLOP_ERA_PERIOD=ERA)
-    cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
-           '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,
-           '--model', model_arg, '--max-tokens', '256',
-           '--turns', str(int(turns if turns is not None else (_haul().get('short_turns') or 6))), *(['--policy-index', '1'] if is_deep else []),
-           '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
-           '--timeout', str(int(max(3400, min(6600, dur * 1.9)))), '--escrow', str(esc), '--prompt-file', pf]
-    log('fire %s dur=%d esc=%.2f%s' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else ''))
-    fh = open(lg, 'w')
-    p = subprocess.Popen(cmd, cwd=CWD, env=env, stdout=fh,
-                         stderr=subprocess.STDOUT, start_new_session=True)
-    fh.close()   # child keeps its duplicated fd
-    return p, lg
+        pass
+    with open(POOL_JOBS, 'a') as _jf:
+        _jf.write(json.dumps({'sid': sid, 'args': args_list}) + '\n')
+    log('fire %s dur=%d esc=%.2f%s (pool sid=%s)' % (m[:8], dur, esc, ' DEEPSEEK' if is_deep else '', sid))
+    return PoolProc(lg), lg
 
 
 def main():
@@ -444,11 +530,14 @@ def main():
                     snap = snap_live(m, db)
                     good = 1 if (m in st or snap >= 7900) else 0
                     _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
-                    _fast = 0 if (snap > 0 and (_t_ub * 1.28e6) / snap <= 600) else 1
+                    _ratio = ((_t_ub * 1.28e6) / snap) if snap > 0 else 1e9
+                    _fast = 0 if _ratio <= 300 else (1 if _ratio <= 600 else 2)  # 300 blk=10m wait, 600=20m
                     cands.append((_fast, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
             cands.sort()
             if any(c[0] == 0 for c in cands):
                 cands = [c for c in cands if c[0] == 0]
+            elif any(c[0] == 1 for c in cands):
+                cands = [c for c in cands if c[0] == 1]
             fired = False
             _hv0 = _haul()
             try:
@@ -527,7 +616,7 @@ def main():
                                 _wq += 1
                         except Exception:
                             pass
-                    if _wq >= 1:
+                    if _wq >= int(os.environ.get('SNIPER_WAITERS', '4')):
                         if time.time() - LOCK_G[0] > 60:
                             LOCK_G[0] = time.time(); log('open lock held -> skip fire (1 waiter queued)')
                         continue
