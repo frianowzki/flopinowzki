@@ -457,10 +457,34 @@ async function main() {
         } catch {}
         await new Promise((r) => setTimeout(r, 1500))
       }
+      // pool gate: a loaded tx pool answers 1016 'Immediately Dropped' — don't submit into it
+      for (let _pg = 0; _pg < 20; _pg++) {
+        try {
+          const _pend = await api.rpc.author.pendingExtrinsics()
+          const _own = _pend.filter((t) => t.isSigned && t.signer.toString() === account.address).length
+          if (_own === 0) break
+          if (_pg === 0) log(`pool gate: ${_own} own tx pending — waiting before submit`)
+        } catch {}
+        await new Promise((r) => setTimeout(r, 3000))
+      }
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
         try { log(`open err detail: status=${e && e.status || ''} code=${e && e.code || ''} cause=${String(e && e.cause && (e.cause.message || e.cause) || '').slice(0, 160)}`) } catch {}
+        const _det = m + ' ' + String(e && e.cause && (e.cause.message || e.cause) || '')
+        if (at < 6 && /1016|Immediately Dropped|couldn't enter the pool|could not enter the pool/i.test(_det)) {
+          log(`pool limit drop (1016) -> backoff + retry ${at + 1}/6`)
+          for (let _w2 = 0; _w2 < 30; _w2++) {
+            try {
+              const _pend = await api.rpc.author.pendingExtrinsics()
+              const _own = _pend.filter((t) => t.isSigned && t.signer.toString() === account.address).length
+              if (_own === 0) break
+            } catch {}
+            await new Promise((r) => setTimeout(r, 2000))
+          }
+          await new Promise((r) => setTimeout(r, 2000 + Math.floor(Math.random() * 5000)))
+          continue
+        }
         // SDK unconfirmed errors say "reconcile finalized state..."; they must reach the recovery branch below.
         if (at < 6 && !/unconfirmed/i.test(m) && /1014|Priority is too low|PriorityTooLow|reconcile/i.test(m)) {
           let nch = '?'
