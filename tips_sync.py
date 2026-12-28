@@ -44,7 +44,7 @@ def main():
     out = {
         'at': int(time.time()),
         'recommended': {
-            'openChannel': min(0.25, float(rec.get('openChannel') or FALLBACK_OPEN) * 2),  # 2x oracle: open tx confirms faster -> shorter open lock
+            'openChannel': min(0.5, float(rec.get('openChannel') or FALLBACK_OPEN) * 4),  # 4x oracle: open tx must confirm fast, lock is the bottleneck
             'settle': float(rec.get('settle') or FALLBACK_SETTLE),
             'timeout': float(rec.get('timeout') or FALLBACK_TIMEOUT),
             'registerEvidence': float(rec.get('registerEvidence') or FALLBACK_EVIDENCE),
@@ -67,8 +67,48 @@ def main():
     os.replace(tmp, STATE)
     open(FLOP + '/tip_open.txt', 'w').write(planck(out['recommended']['openChannel']))
     open(FLOP + '/tip_settle.txt', 'w').write(planck(out['recommended']['settle']))
+    try:
+        sync_rosie()
+    except Exception:
+        pass
     print(json.dumps(out))
 
+
+
+ROSIE = FLOP + '/state/rosie.json'
+
+
+def sync_rosie():
+    """RosieLabs fee clock + miner reliability (best effort, never fails tips sync)."""
+    out = {'at': int(time.time())}
+    try:
+        d = json.loads(urllib.request.urlopen(urllib.request.Request(
+            'https://rosielabs.xyz/tools/api/fees', headers={'user-agent': 'flop-tipsync/1.0'}), timeout=20).read())
+        out['fees'] = d.get('now') or {}
+    except Exception as e:
+        out['fees_error'] = str(e)[:80]
+    try:
+        d = json.loads(urllib.request.urlopen(urllib.request.Request(
+            'https://rosielabs.xyz/tools/api/miners', headers={'user-agent': 'flop-tipsync/1.0'}), timeout=25).read())
+        rows = d.get('rows') or []
+        m = {}
+        for r in rows:
+            a = r.get('miner')
+            rec = r.get('record') or {}
+            if a:
+                m[a] = {'rate': rec.get('rate'), 'settled': rec.get('settled'), 'timeouts': rec.get('timeouts'),
+                        'free': r.get('free'), 'busy': r.get('busy'), 'latency': r.get('latency_ms')}
+        out['miners'] = m
+        out['count'] = len(m)
+    except Exception as e:
+        out['miners_error'] = str(e)[:80]
+    try:
+        tmp = ROSIE + '.tmp'
+        json.dump(out, open(tmp, 'w'))
+        os.replace(tmp, ROSIE)
+    except Exception:
+        pass
+    return out
 
 if __name__ == '__main__':
     main()

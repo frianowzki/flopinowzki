@@ -50,7 +50,7 @@ def dyn_maxc():
     except Exception:
         c = MAXC
     return max(0, min(c, _mem_cap()))
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '45'))
 _FIRES = []
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT.
@@ -168,6 +168,21 @@ def _live_refresh():
         except Exception:
             pass
         time.sleep(60)
+
+
+ROSIE = {'ts': 0.0, 'm': {}}
+
+
+def rosie():
+    if time.time() - ROSIE['ts'] < 300 and ROSIE['m']:
+        return ROSIE['m']
+    try:
+        d = json.load(open('/data/workspace/flop/state/rosie.json'))
+        ROSIE['m'] = d.get('miners') or {}
+        ROSIE['ts'] = time.time()
+    except Exception:
+        pass
+    return ROSIE['m']
 
 def snap_live(m, db):
     v = LIVE_SNAP.get(m)
@@ -396,6 +411,10 @@ def main():
                     m = o.get('miner')
                     n = str(o.get('nonce'))
                     if not m or m not in ep or n in SEEN or (BL.get(m, 0) > time.time()):
+                        continue
+                    _rr = rosie().get(m) or {}
+                    if _rr.get('rate') is not None and ((_rr.get('settled') or 0) + (_rr.get('timeouts') or 0) >= 15) and _rr['rate'] < 0.8:
+                        SEEN.add(n)
                         continue
                     me = int(o.get('minEscrow') or 0) / 1e18
                     dur = int(o.get('maxDuration') or 0)
