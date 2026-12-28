@@ -197,14 +197,35 @@ def _haul():
 
 LOCK_G = [0.0]
 def _open_lock_held():
-    """True while another session holds the wallet open lock (lock dir /tmp/flop-openlock-*)."""
+    """True while a LIVE session holds the wallet open lock (dead-owner / stale locks ignored)."""
     try:
         import glob as _g
+        now = time.time()
         for d in _g.glob('/tmp/flop-openlock-*'):
             if d.endswith('.longwait'):
                 continue
-            if os.path.isdir(d):
+            try:
+                if not os.path.isdir(d):
+                    continue
+                pidf = os.path.join(d, 'pid')
+                has_pid = os.path.exists(pidf)
+                dead = False
+                if has_pid:
+                    try:
+                        pid = int(open(pidf).read().strip())
+                        if pid > 0:
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                dead = True
+                    except Exception:
+                        pass
+                age = now - os.stat(d).st_mtime
+                if dead or (not has_pid and age > 300):
+                    continue
                 return True
+            except Exception:
+                continue
     except Exception:
         pass
     return False
@@ -431,6 +452,7 @@ def main():
                         log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
                         continue
                     if mt: turns_est = min(turns_est, mt)
+                    turns_est = turns_run
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(60.0, want * 30.0):   # miner wants a huge lock for a tiny voucher -> skip

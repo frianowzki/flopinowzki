@@ -149,7 +149,12 @@ async function main() {
       // cooperative close throws "miner did not advertise a session authentication challenge"
       try {
         if (channelId && key && openedCh) await rt.info(channelId, key, openedCh.enclaveKey)
-      } catch (e) { log('post-reconnect info failed: ' + String(e?.message || e).slice(0, 90)) }
+      } catch (e) {
+        log('post-reconnect info failed: ' + String(e?.message || e).slice(0, 90))
+        throw e
+      }
+      // session.cfg.chain still points at the OLD (disconnected) api -> force close would fail
+      try { if (session && session.cfg) session.cfg.chain = rt.chain } catch {}
       log('rpc reconnected')
     }
     let identity
@@ -326,12 +331,18 @@ async function main() {
         // otherwise only after the long safety window
         try {
           let ownerDead = false
+          let hasPid = false
           try {
             const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-            if (_p > 0) { try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true } }
+            if (_p > 0) {
+              hasPid = true
+              try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
+            }
           } catch {}
-          if (ownerDead || Date.now() - statSync(openLockDir).mtimeMs > 900000) {
-            log(`open lock stale (ownerDead=${ownerDead}) — taking over`)
+          // never steal from a LIVE owner just because the dir mtime is old (a live session may
+          // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
+          if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
+            log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
             rmSync(openLockDir, { recursive: true, force: true }); continue
           }
         } catch {}
@@ -340,12 +351,23 @@ async function main() {
     }
     if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
+    // wait for the wallet nonce lane to be clear: a pending tx (e.g. a drainer timeout) at the
+    // chain nonce makes our open collide -> 1014 priority clash / unconfirmed
+    for (let w = 0; w < 40; w++) {
+      try {
+        const _cn = (await api.query.system.account(account.address)).nonce.toNumber()
+        const _nx = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
+        if (_nx <= _cn) break
+        if (w === 0) log(`waiting nonce lane: chain=${_cn} next=${_nx}`)
+      } catch {}
+      await new Promise((r) => setTimeout(r, 3000))
+    }
     const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
     const recoverOpened = async () => {
       try {
         const head = (await api.rpc.chain.getHeader()).number.toNumber()
         const wantModel = u8aToHex(identity.modelHash).toLowerCase()
-        for (let n = head; n >= Math.max(1, headBeforeOpen - 1); n--) {
+        for (let n = head; n >= Math.max(1, headBeforeOpen - 1, head - 120); n--) {
           const bh = await api.rpc.chain.getBlockHash(n)
           const evs = await api.at(bh).then((a) => a.query.system.events())
           for (const rec of evs) {
@@ -669,6 +691,7 @@ async function main() {
 
     const turnStartBlock = (await api.rpc.chain.getHeader()).number.toNumber()
     let _prevHdr = turnStartBlock
+    let _lastSampleTurn = 0
     const _turnBlks = []
     const receipts = []
     for (let i = 0; i < turns; i++) {
@@ -700,7 +723,8 @@ async function main() {
       if (i + 1 < turns && i + 1 >= 40) {   // only after 20 turns: latency samples are meaningful then
         try {
           const hdr = (await api.rpc.chain.getHeader()).number.toNumber()
-          _turnBlks.push(Math.max(1, hdr - _prevHdr)); _prevHdr = hdr
+          const _turnsSince = (i + 1) - _lastSampleTurn
+          _turnBlks.push(Math.max(1, Math.round((hdr - _prevHdr) / Math.max(1, _turnsSince)))); _prevHdr = hdr; _lastSampleTurn = i + 1
           const endBlock = Number(openedCh.openedAt) + Number(openedCh.maxDuration)
           const left = endBlock - hdr
           const sorted = _turnBlks.slice().sort((a, b) => a - b)

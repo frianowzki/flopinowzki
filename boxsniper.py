@@ -294,7 +294,7 @@ def _open_lock_held():
                                 dead = True
                     except Exception:
                         pass
-                if dead or (not os.path.exists(pidf) and age > 300) or age > 1800:
+                if dead or (not os.path.exists(pidf) and age > 300):
                     continue
                 return True
             except Exception:
