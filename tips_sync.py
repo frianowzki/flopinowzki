@@ -72,6 +72,10 @@ def main():
         os.replace(_tmp, FLOP + '/' + _fn)
     try:
         sync_rosie()
+        try:
+            sync_minerwatch()
+        except Exception:
+            pass
     except Exception:
         pass
     print(json.dumps(out))
@@ -112,6 +116,35 @@ def sync_rosie():
     except Exception:
         pass
     return out
+
+
+MINERWATCH = FLOP + '/state/minerwatch.json'
+
+
+def sync_minerwatch():
+    """QuyTu9868/flop-miner-watch miners.csv (333 endpoints + completion rate). Best effort."""
+    try:
+        raw = urllib.request.urlopen(urllib.request.Request(
+            'https://raw.githubusercontent.com/QuyTu9868/flop-miner-watch/main/miners.csv',
+            headers={'user-agent': 'flop-tipsync/1.0'}), timeout=25).read().decode('utf-8', 'replace')
+        rows = raw.strip().splitlines()
+        hdr = rows[0].split(',')
+        out = {}
+        for ln in rows[1:]:
+            parts = ln.split(',')
+            if len(parts) < len(hdr):
+                continue
+            d = dict(zip(hdr, parts))
+            a = d.get('miner_address')
+            if a:
+                out[a] = {'endpoint': d.get('endpoint'), 'rate': d.get('completion_rate_percent'),
+                          'sessions': d.get('sessions')}
+        tmp = MINERWATCH + '.tmp'
+        json.dump({'at': int(time.time()), 'miners': out}, open(tmp, 'w'))
+        os.replace(tmp, MINERWATCH)
+        return len(out)
+    except Exception:
+        return 0
 
 if __name__ == '__main__':
     main()

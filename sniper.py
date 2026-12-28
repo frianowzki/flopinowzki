@@ -137,6 +137,14 @@ def endpoints():
                 EP[a] = v['endpoint']
     except Exception:
         pass
+    try:
+        mw = json.load(open('/data/workspace/flop/state/minerwatch.json')).get('miners', {})
+        for a, v in mw.items():
+            e = (v or {}).get('endpoint')
+            if a and isinstance(e, str) and e and a not in EP:
+                EP[a] = e
+    except Exception:
+        pass
     EP_TS = time.time()
     return EP
 
