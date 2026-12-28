@@ -377,7 +377,7 @@ def main():
                         why = open(lg).read()[-4000:]
                     except Exception:
                         pass
-                    if 'session/info failed' in why or 'info-proof not ready' in why:
+                    if 'session/info failed' in why or 'info-proof not ready' in why or '/session/info → 401' in why:
                         BL[mm] = time.time() + 1800
                         log('blacklist %s 30m (miner not ready / info-proof failed)' % mm[:8])
                     elif 'turn 1 failed' in why:
