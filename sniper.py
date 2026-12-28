@@ -247,7 +247,7 @@ def main():
     _KIND = {}
     MAXC = 12
     # reservation-cap policy (owner): active channels per wallet must stay 30-50, stop firing at >=45
-    ACTIVE_LIMIT = max(120, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120')))  # floor 120 (agent-watch kept clamping to 45)
+    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '80'))  # hard active-reservation ceiling per wallet
     def _mem_available_mb():
         try:
             for line in open('/proc/meminfo'):
