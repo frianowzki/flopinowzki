@@ -25,6 +25,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || join(HERE, 'state')
 import { AsyncLocalStorage } from 'node:async_hooks'
 const _als = new AsyncLocalStorage()
+let _openQueue = Promise.resolve()   // pool mode: in-process FIFO gate for channel opens (replaces the fs lock)
 let args = process.argv.slice(2)
 const flag = (n, d) => { const a = _als.getStore() || args; const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : d }
 const parseFlop = (s) => {
@@ -160,9 +161,11 @@ async function main(shared) {
   let salvageSettle = null
   let openLockDir = null
   let openLockHeld = false
+  let openQueueRelease = null
   // release only a lock this process owns. The old finally removed the directory unconditionally,
   // which deleted the lock of whichever session held it.
   const releaseOpenLock = () => {
+    if (openQueueRelease) { const r = openQueueRelease; openQueueRelease = null; try { r() } catch {} }
     if (!openLockHeld || !openLockDir) return
     openLockHeld = false
     try {
@@ -399,47 +402,59 @@ async function main(shared) {
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    for (let li = 0; li < (isLong ? 420 : 300) && !openLockHeld; li++) {
-      if (!isLong) {
-        try {
-          if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
-            await new Promise((r) => setTimeout(r, 1000)); continue
-          }
-        } catch {}
-      }
-      try {
-        mkdirSync(openLockDir)
-        try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
-        openLockHeld = true; break
-      } catch (e) {
-        // stale lock: owner process is gone (killed / crashed) -> take over at once;
-        // otherwise only after the long safety window
-        try {
-          let ownerDead = false
-          let hasPid = false
+    if (shared) {
+      // pool mode: in-process FIFO gate instead of the filesystem lock — no 'open lock busy':
+      // every session waits its turn in order, and a hung holder is cut by the 150 s submit
+      // timeout + releaseOpenLock() (which wakes the next waiter)
+      const prev = _openQueue
+      let _rel
+      _openQueue = new Promise((r) => { _rel = r })
+      openQueueRelease = _rel
+      await prev.catch(() => {})
+      openLockHeld = true
+    } else {
+      for (let li = 0; li < (isLong ? 420 : 300) && !openLockHeld; li++) {
+        if (!isLong) {
           try {
-            const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-            if (_p > 0) {
-              hasPid = true
-              try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
+            if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
+              await new Promise((r) => setTimeout(r, 1000)); continue
             }
           } catch {}
-          // never steal from a LIVE owner just because the dir mtime is old (a live session may
-          // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
-          let beatStale = false
+        }
+        try {
+          mkdirSync(openLockDir)
+          try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
+          openLockHeld = true; break
+        } catch (e) {
+          // stale lock: owner process is gone (killed / crashed) -> take over at once;
+          // otherwise only after the long safety window
           try {
-            const _b = Number(readFileSync(join(openLockDir, 'beat'), 'utf8').trim())
-            if (_b > 0 && Date.now() - _b > 240000) beatStale = true
+            let ownerDead = false
+            let hasPid = false
+            try {
+              const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+              if (_p > 0) {
+                hasPid = true
+                try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
+              }
+            } catch {}
+            // never steal from a LIVE owner just because the dir mtime is old (a live session may
+            // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
+            let beatStale = false
+            try {
+              const _b = Number(readFileSync(join(openLockDir, 'beat'), 'utf8').trim())
+              if (_b > 0 && Date.now() - _b > 240000) beatStale = true
+            } catch {}
+            if (ownerDead || beatStale || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
+              log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid} beatStale=${beatStale}) — taking over`)
+              rmSync(openLockDir, { recursive: true, force: true }); continue
+            }
           } catch {}
-          if (ownerDead || beatStale || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
-            log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid} beatStale=${beatStale}) — taking over`)
-            rmSync(openLockDir, { recursive: true, force: true }); continue
-          }
-        } catch {}
-        await new Promise((r) => setTimeout(r, 1000))
+          await new Promise((r) => setTimeout(r, 1000))
+        }
       }
+      if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     }
-    if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
     beatLock()
     // wait for the wallet nonce lane to be clear: a pending tx (e.g. a drainer timeout) at the
