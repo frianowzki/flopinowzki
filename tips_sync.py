@@ -44,13 +44,23 @@ def main():
     out = {
         'at': int(time.time()),
         'recommended': {
-            'openChannel': float(rec.get('openChannel') or FALLBACK_OPEN),
+            'openChannel': min(0.25, float(rec.get('openChannel') or FALLBACK_OPEN) * 2),  # 2x oracle: open tx confirms faster -> shorter open lock
             'settle': float(rec.get('settle') or FALLBACK_SETTLE),
             'timeout': float(rec.get('timeout') or FALLBACK_TIMEOUT),
             'registerEvidence': float(rec.get('registerEvidence') or FALLBACK_EVIDENCE),
         },
     }
     out.update(extra)
+    # pool floor: never tip below the pool median (oracle global p50). A tip under the
+    # median gets outbid/evicted when the pool is deep (2026-12-27 22:00 UTC: 0.0625
+    # rejected 1014 in a 4.5k-deep pool at 100x; pending openChannel p50 0.077 p75 0.15)
+    try:
+        gp50 = float((out.get('global') or {}).get('p50') or 0)
+    except Exception:
+        gp50 = 0.0
+    if gp50 > 0 and out['recommended']['openChannel'] < gp50:
+        out['oracle_openChannel'] = out['recommended']['openChannel']
+        out['recommended']['openChannel'] = round(gp50, 4)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
     json.dump(out, open(tmp, 'w'), indent=2)
