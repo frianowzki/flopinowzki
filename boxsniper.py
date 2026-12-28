@@ -427,8 +427,12 @@ def main():
                     _SEEN_M.add(m)
                     snap = snap_live(m, db)
                     good = 1 if (m in st or snap >= 7900) else 0
-                    cands.append((0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
+                    _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
+                    _fast = 0 if (snap > 0 and (_t_ub * 1.28e6) / snap <= 600) else 1
+                    cands.append((_fast, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
             cands.sort()
+            if any(c[0] == 0 for c in cands):
+                cands = [c for c in cands if c[0] == 0]
             fired = False
             _hv0 = _haul()
             try:
@@ -439,7 +443,7 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
-            for _hmt, pri, _, _, _, n, h, o, dur in cands:
+            for _fast, _hmt, pri, _, _, _, n, h, o, dur in cands:
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 1:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
@@ -496,8 +500,10 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
-                # (lock gate removed: a session that finds the lock busy waits and retries every second,
-                #  so the wallet no longer idles through the whole open latency while RAM is free)
+                if _open_lock_held():
+                    if time.time() - LOCK_G[0] > 60:
+                        LOCK_G[0] = time.time(); log('open lock held -> skip fire')
+                    continue
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2

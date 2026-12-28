@@ -314,7 +314,7 @@ async function main() {
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    for (let li = 0; li < (isLong ? 1800 : 600) && !openLockHeld; li++) {
+    for (let li = 0; li < (isLong ? 300 : 120) && !openLockHeld; li++) {
       if (!isLong) {
         try {
           if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
@@ -448,9 +448,19 @@ async function main() {
         releaseOpenLock()
         throw e
       }
+      // re-check the nonce lane right before submitting (the lock wait can be 2 min)
+      for (let _w = 0; _w < 20; _w++) {
+        try {
+          const _cn2 = (await api.query.system.account(account.address)).nonce.toNumber()
+          const _nx2 = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
+          if (_nx2 <= _cn2) break
+        } catch {}
+        await new Promise((r) => setTimeout(r, 1500))
+      }
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
+        try { log(`open err detail: status=${e && e.status || ''} code=${e && e.code || ''} cause=${String(e && e.cause && (e.cause.message || e.cause) || '').slice(0, 160)}`) } catch {}
         // SDK unconfirmed errors say "reconcile finalized state..."; they must reach the recovery branch below.
         if (at < 6 && !/unconfirmed/i.test(m) && /1014|Priority is too low|PriorityTooLow|reconcile/i.test(m)) {
           let nch = '?'

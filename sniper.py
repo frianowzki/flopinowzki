@@ -393,8 +393,12 @@ def main():
                     sn = snap_live(m, db)
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
-                    cands.append((0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))  # snap first: voucher/hour per slot is bounded by snap
+                    _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
+                    _fast = 0 if (sn > 0 and (_t_ub * 1.28e6) / sn <= 600) else 1
+                    cands.append((_fast, 0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
             cands.sort()
+            if any(c[0] == 0 for c in cands):
+                cands = [c for c in cands if c[0] == 0]
             fired = False
             # prefer big-turn offers (maxTurns >= 40) when any exist; long slots need maxTurns >= 80
             _hv0 = _haul()
@@ -406,7 +410,7 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
-            for pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
+            for _fast, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
                     continue
@@ -465,8 +469,10 @@ def main():
                     continue
                 esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # cover the expected voucher (+5%)
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
-                # (lock gate removed: a session that finds the lock busy waits and retries every second,
-                #  so the wallet no longer idles through the whole open latency while RAM is free)
+                if _open_lock_held():
+                    if time.time() - LOCK_G[0] > 60:
+                        LOCK_G[0] = time.time(); log('open lock held -> skip fire')
+                    continue
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
