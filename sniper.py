@@ -244,10 +244,18 @@ POOL_SHARDS = os.environ.get('SNIPER_POOL_SHARDS', '4')
 _POOL = {'p': None}
 
 
+def _cur_pool_pid():
+    try:
+        return int(open('/data/workspace/flop/state/pool.pid').read().strip() or 0)
+    except Exception:
+        return 0
+
+
 class PoolProc:
     """duck-type Popen: alive until the session's log shows its final JSON result"""
-    def __init__(self, lg):
+    def __init__(self, lg, pool_pid=None):
         self.lg = lg
+        self.pool_pid = pool_pid if pool_pid is not None else _cur_pool_pid()
         self.rc = None
         self.returncode = None
 
@@ -260,10 +268,12 @@ class PoolProc:
                 self.rc = 0
                 self.returncode = 0
             elif time.time() - os.path.getmtime(self.lg) > 600:
-                # pool restarted / session died without a final JSON: a stale PoolProc used to
-                # pile up until len(procs) >= limit and the sniper stopped firing for good
-                self.rc = 1
-                self.returncode = 1
+                # silent >10 min: a session waiting the allowance window (up to ~1h) looks like
+                # this, so it stays ALIVE while the same pool pid runs. Dead only when the pool
+                # that fired it is gone (restart) or it has been silent for an hour.
+                if _cur_pool_pid() != self.pool_pid or time.time() - os.path.getmtime(self.lg) > 3600:
+                    self.rc = 1
+                    self.returncode = 1
         except Exception:
             pass
         return self.rc
@@ -338,7 +348,7 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     with open(POOL_JOBS, 'a') as _jf:
         _jf.write(json.dumps({'sid': sid, 'args': args_list}) + '\n')
     log('fire %s dur=%d t=%d%s (pool sid=%s)' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else '', sid))
-    return PoolProc(lg), lg
+    return PoolProc(lg, _cur_pool_pid()), lg
 
 def main():
     log('sniper v2 start')
