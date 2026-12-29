@@ -25,7 +25,6 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || join(HERE, 'state')
 import { AsyncLocalStorage } from 'node:async_hooks'
 const _als = new AsyncLocalStorage()
-let _openQueue = Promise.resolve()   // pool mode: in-process FIFO gate for channel opens (replaces the fs lock)
 let args = process.argv.slice(2)
 const flag = (n, d) => { const a = _als.getStore() || args; const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : d }
 const parseFlop = (s) => {
@@ -86,86 +85,19 @@ async function resolveIdentityManual(api, model, polIdx) {
   return out[0]
 }
 
-// --- short tx lifetime (KFA 0.1.29 idea): the chain includes a tx in the last 1-2 blocks of its era
-// whatever the tip; the SDK signs a 64-block open and watches only 120 s, so on a slow chain it gives up
-// before the channel lands. Re-sign mortal txs with a 32-block era (~1 min) via a tx Proxy.
-async function __shortEra(api, options, blocks) {
-  try {
-    const era = options && options.era
-    if (!(blocks > 0) || era === null || typeof era !== 'object' || era.isMortalEra !== true) return null
-    if (options.blockHash === undefined || options.blockHash === null) return null
-    const period = Number(era.asMortalEra.period.toString())
-    const phase = Number(era.asMortalEra.phase.toString())
-    if (!Number.isSafeInteger(period) || !Number.isSafeInteger(phase) || period <= blocks || period % blocks !== 0) return null
-    const [born, best] = await Promise.all([api.rpc.chain.getHeader(options.blockHash), api.rpc.chain.getHeader()])
-    const birth = Number(born.number.toString()), head = Number(best.number.toString())
-    if (!Number.isSafeInteger(birth) || !Number.isSafeInteger(head) || birth % period !== phase) return null
-    if (head < birth || head - birth >= blocks / 4) return null
-    return blocks  // number era: polkadot-js builds ExtrinsicEra + blockHash itself (an ExtrinsicEra object without blockHash throws)
-  } catch { return null }
-}
-
-function __tightApi(api) {
-  const blocks = Number(process.env.FLOP_TX_ERA || 32)
-  if (!(blocks > 0) || !api || !api.tx) return api
-  const wrapTx = (tx) => {
-    if (tx === null || typeof tx !== 'object' || typeof tx.signAsync !== 'function') return tx
-    const signAsync = tx.signAsync.bind(tx)
-    tx.signAsync = async (account, options) => {
-      const short = await __shortEra(api, options, blocks)
-      return signAsync(account, { ...(options || {}), ...(short === null ? {} : { era: short }) })
-    }
-    if (typeof tx.signAndSend === 'function') {
-      const signAndSend = tx.signAndSend.bind(tx)
-      tx.signAndSend = async (account, first, second) => {
-        let opts = {}, cb
-        if (typeof first === 'function' || first === undefined || first === null) cb = (typeof first === 'function' ? first : second)
-        else { opts = { ...first }; cb = second }
-        if (opts.era === undefined) opts.era = blocks  // mortal era (number): polkadot-js derives header/hash
-        return signAndSend(account, opts, cb)
-      }
-    }
-    return tx
-  }
-  const section = (calls) => new Proxy(calls, {
-    get(target, method) {
-      const make = Reflect.get(target, method)
-      if (typeof make !== 'function') return make
-      return new Proxy(make, { apply: (fn, _self, a) => wrapTx(Reflect.apply(fn, target, a)) })
-    },
-  })
-  const calls = new Proxy(api.tx, {
-    get(target, pallet) {
-      const own = Reflect.get(target, pallet)
-      return own !== null && typeof own === 'object' ? section(own) : own
-    },
-    apply: (fn, _self, a) => Reflect.apply(fn, api, a),
-  })
-  return new Proxy(api, {
-    get(target, prop) {
-      const value = Reflect.get(target, prop)
-      if (prop === 'tx') return calls
-      return typeof value === 'function' ? new Proxy(value, { apply: (fn, _self, a) => Reflect.apply(fn, target, a) }) : value
-    },
-  })
-}
-
 async function main(shared) {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
   let api = shared ? shared.api : await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
-  api = __tightApi(api)
   const started = Date.now()
   let session = null
   let channelId = null
   let salvageSettle = null
   let openLockDir = null
   let openLockHeld = false
-  let openQueueRelease = null
   // release only a lock this process owns. The old finally removed the directory unconditionally,
   // which deleted the lock of whichever session held it.
   const releaseOpenLock = () => {
-    if (openQueueRelease) { const r = openQueueRelease; openQueueRelease = null; try { r() } catch {} }
     if (!openLockHeld || !openLockDir) return
     openLockHeld = false
     try {
@@ -213,7 +145,6 @@ async function main(shared) {
     const reconnect = async () => {
       log('rpc reconnect: rebuilding provider')
       if (shared) { api = await shared.reconnect() } else { try { await api.disconnect() } catch (e) {} ; api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash }) }
-      api = __tightApi(api)
       rt = await mkRt()
       // a fresh runtime has no session-auth challenge until rt.info() runs; without it the
       // cooperative close throws "miner did not advertise a session authentication challenge"
@@ -226,14 +157,6 @@ async function main(shared) {
       // session.cfg.chain still points at the OLD (disconnected) api -> force close would fail
       try { if (session && session.cfg) session.cfg.chain = rt.chain } catch {}
       log('rpc reconnected')
-    }
-    // every chain submission of this wallet (open / settle / force close) takes the same in-process
-    // FIFO gate, so two txs never read the same accountNextIndex and replace each other
-    const withNonceGate = async (fn) => {
-      const prev = _openQueue
-      let _rel
-      _openQueue = new Promise((r) => { _rel = r })
-      try { await prev.catch(() => {}); return await fn() } finally { try { _rel() } catch {} }
     }
     let identity
     const _idKey = shared && shared.cache ? `id:${model}:${flag('policy-index', '')}` : null
@@ -391,94 +314,59 @@ async function main(shared) {
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
-    // wait for the wallet nonce lane BEFORE taking the open lock: a pending tx at the chain nonce
-    // (drainer timeout / CLI finalize) used to be waited out while HOLDING the lock -> every other
-    // session timed out with 'open lock busy' after 300 s
-    for (let wp = 0; wp < 40; wp++) {
-      try {
-        const _cn = (await api.query.system.account(account.address)).nonce.toNumber()
-        const _nx = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
-        if (_nx <= _cn) break
-        if (wp === 0) log(`waiting nonce lane (pre-lock): chain=${_cn} next=${_nx}`)
-      } catch {}
-      await new Promise((r) => setTimeout(r, 3000))
-    }
     openLockDir = `/tmp/flop-openlock-${account.address}`
-    const beatLock = () => { try { writeFileSync(join(openLockDir, 'beat'), String(Date.now())) } catch {} }
     // long-haul sessions (>= 80 turns) get priority for the wallet open lock: they mark a
     // .longwait file; short sessions yield while it is fresh (max 180 s) and long ones wait longer
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    if (shared) {
-      // pool mode: in-process FIFO gate instead of the filesystem lock — no 'open lock busy':
-      // every session waits its turn in order, and a hung holder is cut by the 150 s submit
-      // timeout + releaseOpenLock() (which wakes the next waiter)
-      const prev = _openQueue
-      let _rel
-      _openQueue = new Promise((r) => { _rel = r })
-      openQueueRelease = _rel
-      await prev.catch(() => {})
-      openLockHeld = true
-    } else {
-      for (let li = 0; li < (isLong ? 420 : 300) && !openLockHeld; li++) {
-        if (!isLong) {
-          try {
-            if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
-              await new Promise((r) => setTimeout(r, 1000)); continue
-            }
-          } catch {}
-        }
+    for (let li = 0; li < (isLong ? 700 : 600) && !openLockHeld; li++) {
+      if (!isLong) {
         try {
-          mkdirSync(openLockDir)
-          try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
-          openLockHeld = true; break
-        } catch (e) {
-          // stale lock: owner process is gone (killed / crashed) -> take over at once;
-          // otherwise only after the long safety window
+          if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
+            await new Promise((r) => setTimeout(r, 1000)); continue
+          }
+        } catch {}
+      }
+      try {
+        mkdirSync(openLockDir)
+        try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
+        openLockHeld = true; break
+      } catch (e) {
+        // stale lock: owner process is gone (killed / crashed) -> take over at once;
+        // otherwise only after the long safety window
+        try {
+          let ownerDead = false
+          let hasPid = false
           try {
-            let ownerDead = false
-            let hasPid = false
-            try {
-              const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-              if (_p > 0) {
-                hasPid = true
-                try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
-              }
-            } catch {}
-            // never steal from a LIVE owner just because the dir mtime is old (a live session may
-            // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
-            let beatStale = false
-            try {
-              const _b = Number(readFileSync(join(openLockDir, 'beat'), 'utf8').trim())
-              if (_b > 0 && Date.now() - _b > 240000) beatStale = true
-            } catch {}
-            if (ownerDead || beatStale || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
-              log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid} beatStale=${beatStale}) — taking over`)
-              // atomic stale reclaim: rename the old dir away; only the winner of the rename proceeds
-              const _q = openLockDir + '.stale.' + process.pid + '.' + Date.now()
-              try { renameSync(openLockDir, _q) } catch { await new Promise((r) => setTimeout(r, 500)); continue }
-              try { rmSync(_q, { recursive: true, force: true }) } catch {}
-              continue
+            const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+            if (_p > 0) {
+              hasPid = true
+              try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
             }
           } catch {}
-          await new Promise((r) => setTimeout(r, 1000))
-        }
+          // never steal from a LIVE owner just because the dir mtime is old (a live session may
+          // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
+          if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
+            log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
+            rmSync(openLockDir, { recursive: true, force: true }); continue
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 1000))
       }
-      if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     }
+    if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
-    beatLock()
     // wait for the wallet nonce lane to be clear: a pending tx (e.g. a drainer timeout) at the
     // chain nonce makes our open collide -> 1014 priority clash / unconfirmed
-    for (let w = 0; w < 15; w++) {
+    for (let w = 0; w < 40; w++) {
       try {
         const _cn = (await api.query.system.account(account.address)).nonce.toNumber()
         const _nx = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
         if (_nx <= _cn) break
-        if (w === 0) log(`waiting nonce lane (locked): chain=${_cn} next=${_nx}`)
+        if (w === 0) log(`waiting nonce lane: chain=${_cn} next=${_nx}`)
       } catch {}
-      await new Promise((r) => setTimeout(r, 2000))
+      await new Promise((r) => setTimeout(r, 3000))
     }
     const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
     const recoverOpened = async () => {
@@ -592,16 +480,7 @@ async function main(shared) {
         } catch {}
         await new Promise((r) => setTimeout(r, 3000))
       }
-      beatLock()
-      try {
-        let _to
-        opened = await Promise.race([
-          rt.chain.openChannelWithOffer(open),
-          new Promise((_, rej) => { _to = setTimeout(() => rej(new Error('open submit hung >150s (subscription died)')), 150000) }),
-        ])
-        clearTimeout(_to)
-        break
-      }
+      try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
         try { log(`open err detail: status=${e && e.status || ''} code=${e && e.code || ''} cause=${String(e && e.cause && (e.cause.message || e.cause) || '').slice(0, 160)}`) } catch {}
@@ -650,7 +529,6 @@ async function main(shared) {
         }
         if (/unconfirmed/i.test(m)) {
           log(`open unconfirmed -> scanning blocks for ChannelOpened (${m.slice(0, 60)})`)
-          beatLock()
           const r = await recoverOpened()
           if (r) { opened = r; break }
           // 4.3 settle outcome: wait until nonce advances, pending disappears, or ~60s
@@ -658,7 +536,6 @@ async function main(shared) {
           for (let w = 0; w < 50; w++) {
             await new Promise((rr) => setTimeout(rr, 5000))
             try { writeFileSync(join(openLockDir, 'alive'), String(Date.now())) } catch {}
-            beatLock()
             let nnow = _baseNonce
             try { nnow = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
             if (nnow > _baseNonce) { _included = true; log(`open tx landed at nonce ${_baseNonce} but no ChannelOpened (failed on-chain, fee paid)`); break }
@@ -833,42 +710,18 @@ async function main(shared) {
       }
       let closeTries = 0
       for (;;) {
-        let _cto
         try {
-          const _res = await Promise.race([
-            session.closeCooperative(async (claim) => {
-              const result = await withNonceGate(() => rt.close(claim, key, scanFrom))
-              if (!result) throw new Error('miner has no cooperative chain submitter')
-              return result
-            }),
-            new Promise((_, rej) => { _cto = setTimeout(() => rej(new Error('cooperative close timed out after 150s')), 150000) }),
-          ])
-          clearTimeout(_cto)
-          return _res
+          return await session.closeCooperative(async (claim) => {
+            const result = await rt.close(claim, key, scanFrom)
+            if (!result) throw new Error('miner has no cooperative chain submitter')
+            return result
+          })
         } catch (e) {
-          clearTimeout(_cto)
           const m = String(e?.message || e)
-          // WS dropped while waiting for the close tx: the settle may have LANDED (SubmissionError
-          // just means we lost the subscription). Reconcile with on-chain channel state before
-          // retrying, otherwise the session dies even though the voucher is already minted.
-          if (/unconfirmed/i.test(m)) {
-            try {
-              const sj = (await api.query.computeChannel.channels(channelId)).toJSON() || {}
-              const stt = sj.state
-              const sname = typeof stt === 'string' ? stt : (stt && typeof stt === 'object' ? Object.keys(stt)[0] : '')
-              if (sname && sname.toLowerCase() !== 'open') {
-                log(`close reconciled on-chain: channel state=${sname} -> settled (tx landed during the WS drop)`)
-                return { reconciled: true, state: sname }
-              }
-            } catch (e2) {}
-          }
           // miner lost/never advertises the session auth challenge -> cooperative close impossible:
           // bail immediately so the caller falls through to force close (session.close())
           if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
-          // miner answers 401 for /session/close when its session state is gone (miner restart / WS drop):
-          // cooperative close is impossible — bail now so the caller does the on-chain force close
-          if (/→\s*401|session\/close[^\n]{0,80}401/i.test(m)) throw e
-          if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout|fetch failed|ECONN/i.test(m)) {
+          if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
               try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
@@ -906,22 +759,13 @@ async function main(shared) {
             && / 5\d\d |Timeout|deadline|timeout|WebSocket|ECONN|fetch failed/i.test(m)
           log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 500)}`)
           if (!retriable) throw e
-          if (/WebSocket|not connected|disconnected|Failed WS|socket/i.test(m)) {
-            try { await reconnect() } catch (e2) { log('turn-reconnect failed: ' + String(e2?.message || e2).slice(0, 120)) }
-          }
           await sleepMs(6000)
         }
       }
       if (!receipt) throw new Error(`turn ${i + 1} failed after 10 attempts`)
       receipts.push(receipt)
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
-      if (Date.now() - started > timeoutMs) {
-        if (session.turnsVerified() >= 2) {
-          log(`session timeout ${timeoutMs / 1000}s after turn ${i + 1} — stopping early, settling ${session.turnsVerified()} verified turns`)
-          break
-        }
-        throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
-      }
+      if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
       // adaptive: keep enough blocks to finish the remaining turns, wait the allowance and close
       if (i + 1 < turns && i + 1 >= 40) {   // only after 20 turns: latency samples are meaningful then
         try {
@@ -965,7 +809,7 @@ async function main(shared) {
         }
         log(`cooperative close failed (${cm.slice(0, 160)}) — trying force close`)
         try { await reconnect() } catch (e) { log('reconnect before force close failed: ' + String(e?.message || e).slice(0, 100)) }
-        settlement = await withNonceGate(() => session.close())
+        settlement = await session.close()
         break
       }
     }
@@ -997,7 +841,7 @@ async function main(shared) {
         recoveredFrom: String(err?.message || err).slice(0, 200),
       })
     } else {
-      try { if (session && session.turnsVerified() > 0) await withNonceGate(() => session.close()) } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
+      try { if (session && session.turnsVerified() > 0) await session.close() } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
       out({
         ok: false, code: err?.code || err?.name || 'ERROR', message: String(err?.message || err).slice(0, 400),
         ms: Date.now() - started, channelId: channelId ? u8aToHex(channelId) : null,

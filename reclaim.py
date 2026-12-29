@@ -107,31 +107,6 @@ def wants(row):
     return False
 
 
-
-
-# finalize fee scales with the runtime fee multiplier: measured 0.0742 FLOP at 1x,
-# 7.4244 FLOP at 100x. At a surge a 1-4 FLOP escrow channel costs more to finalize
-# than it returns, so skip it until the multiplier comes back down.
-FINALIZE_BASE_FLOP = 0.07425
-def fee_multiplier():
-    try:
-        p = subprocess.run(["node", os.path.join(WORK, "node", "fees.mjs")],
-                           capture_output=True, text=True, timeout=60)
-        return float(json.loads((p.stdout or "{}").strip().splitlines()[-1]).get("multiplier") or 0)
-    except Exception:
-        return 0.0
-
-def pending_count():
-    """own pending txs in the node pool - a pending tx blocks the wallet nonce lane
-    (sessions waiting for the lane stall and the CLI finalize just stacks more)."""
-    try:
-        p = subprocess.run(["node", os.path.join(WORK, "node", "pendingcnt.mjs")],
-                           capture_output=True, text=True, timeout=60)
-        return int(json.loads((p.stdout or "{}").strip().splitlines()[-1]).get("pending") or 0)
-    except Exception:
-        return -1
-
-
 def finalize(channel_id, dry_run):
     if dry_run:
         return {"dryRun": True, "channel": channel_id}
@@ -139,7 +114,7 @@ def finalize(channel_id, dry_run):
            "--password-env", "FLOP_KEY_PASSWORD", "--output", "agent",
            "channel", "finalize", channel_id, "--json"]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return {"exitCode": 124, "timeout": True, "channel": channel_id}
     out = (p.stdout or "").strip()
@@ -149,35 +124,6 @@ def finalize(channel_id, dry_run):
         data = {"raw": (out + (p.stderr or ""))[:600]}
     data["exitCode"] = p.returncode
     return data
-
-
-def finalization_window(c):
-    """Skip early finalization. Return None when this channel may proceed."""
-    status = (c.get("status") or "").lower()
-    if status != "settling":
-        return None
-    import urllib.request
-    try:
-        # The public voucher endpoint returns the explorer's finalized block.
-        url = ("https://testnet.flopscan.io/api/accounts/" + ADDRESS + "/vouchers")
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=25) as fh:
-            head = json.loads(fh.read().decode()).get("finalizedBlock")
-        req = urllib.request.Request(
-            EXPLORER + "/" + c["channelId"], headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=25) as fh:
-            live = json.loads(fh.read().decode())
-        end = live.get("challengeEnd")
-        if (type(head) is not int or type(end) is not int
-                or head < 0 or end < 0 or live.get("status") != "settling"):
-            raise ValueError("missing or inconsistent finalized settlement data")
-        if head < end:
-            return {"skipped": True, "code": "NOT_DUE", "channel": c["channelId"],
-                    "head": head, "challengeEnd": end, "blocksLeft": end - head}
-        return None
-    except Exception as exc:
-        return {"skipped": True, "code": "FINALIZE_STATE_UNCONFIRMED",
-                "channel": c["channelId"], "error": str(exc)}
 
 
 def main():
@@ -195,48 +141,11 @@ def main():
     todo = [c for c in rows if wants(c)]
     results = []
     failed = 0
-    skipped_fee = 0
-    mult = fee_multiplier()
-    timeouts_in_row = 0
-    started = time.time()
-    deadline = float(os.environ.get("RECLAIM_DEADLINE_S", "420"))
     for c in todo:
-        if time.time() - started > deadline:
-            print("  deadline %ds reached - %d of %d channels left for next pass"
-                  % (int(deadline), len(todo) - len(results), len(todo)))
-            break
         cid = c["channelId"]
-        try:
-            esc_flop = float(c.get("escrow") or 0) / 1e18
-        except Exception:
-            esc_flop = 0.0
-        window = finalization_window(c)
-        if window is not None:
-            print(f"finalize {cid[:18]} skip: {json.dumps(window)}")
-            skipped = window["code"] == "NOT_DUE"
-            if not skipped:
-                failed += 1
-            results.append({"channel": cid, "status": c.get("status"), "ok": skipped, "result": window})
-            continue
-        if mult > 5 and esc_flop > 0 and esc_flop < FINALIZE_BASE_FLOP * mult * 1.05:
-            print(f"finalize {cid[:18]}… skip: escrow {esc_flop:.2f} FLOP < fee {FINALIZE_BASE_FLOP*mult:.2f} FLOP (mult {mult:.0f}x)")
-            skipped_fee += 1
-            continue
-        if not a.dry_run:
-            pc = pending_count()
-            if pc > 0:
-                print(f"pending tx on wallet ({pc}) - stop this pass (nonce lane busy)")
-                break
         print(f"finalize {cid[:18]}… status={c.get('status')} payment={c.get('paymentStatus')}")
         r = finalize(cid, a.dry_run)
         ok = r.get("exitCode", 1) == 0 or r.get("dryRun")
-        if r.get("timeout"):
-            timeouts_in_row += 1
-            if timeouts_in_row >= 3:
-                print("  3 finalize CLI timeouts in a row (pool congested / window pending) - stopping this pass so the timeout sweep can run")
-                break
-        else:
-            timeouts_in_row = 0
         if not ok:
             failed += 1
         results.append({"channel": cid, "status": c.get("status"), "ok": ok, "result": r})
@@ -252,7 +161,7 @@ def main():
         print(json.dumps(rec, indent=2))
     else:
         note = f" (BLIND on: {','.join(blind)})" if blind else ""
-        print(f"channels seen: {len(rows)}, needed finalize: {len(todo)}, failed: {failed}, skipped_fee: {skipped_fee}, mult: {mult:.0f}x{note}")
+        print(f"channels seen: {len(rows)}, needed finalize: {len(todo)}, failed: {failed}{note}")
     if failed:
         return 1
     return 2 if blind else 0

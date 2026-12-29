@@ -244,20 +244,11 @@ POOL_SHARDS = os.environ.get('SNIPER_POOL_SHARDS', '4')
 _POOL = {'p': None}
 
 
-def _cur_pool_pid():
-    try:
-        return int(open('/data/workspace/flop/state/pool.pid').read().strip() or 0)
-    except Exception:
-        return 0
-
-
 class PoolProc:
     """duck-type Popen: alive until the session's log shows its final JSON result"""
-    def __init__(self, lg, pool_pid=None):
+    def __init__(self, lg):
         self.lg = lg
-        self.pool_pid = pool_pid if pool_pid is not None else _cur_pool_pid()
         self.rc = None
-        self.returncode = None
 
     def poll(self):
         if self.rc is not None:
@@ -266,14 +257,6 @@ class PoolProc:
             t = open(self.lg, errors='ignore').read()
             if '"ok":' in t:
                 self.rc = 0
-                self.returncode = 0
-            elif time.time() - os.path.getmtime(self.lg) > 600:
-                # silent >10 min: a session waiting the allowance window (up to ~1h) looks like
-                # this, so it stays ALIVE while the same pool pid runs. Dead only when the pool
-                # that fired it is gone (restart) or it has been silent for an hour.
-                if _cur_pool_pid() != self.pool_pid or time.time() - os.path.getmtime(self.lg) > 3600:
-                    self.rc = 1
-                    self.returncode = 1
         except Exception:
             pass
         return self.rc
@@ -282,14 +265,12 @@ class PoolProc:
 class _ExtProc:
     def __init__(self, pid):
         self.pid = pid
-        self.returncode = None
 
     def poll(self):
         try:
             os.kill(self.pid, 0)
             return None
         except OSError:
-            self.returncode = 1
             return 1
 
 
@@ -303,32 +284,6 @@ def ensure_pool():
             os.kill(_old, 0)
             _POOL['p'] = _ExtProc(_old)
             return _POOL['p']
-    except Exception:
-        pass
-    # adopt a leaked pool: pool.pid can be missing while an old pool.mjs is still alive
-    # (flop-sniper unit uses KillMode=process, so a restart leaves the old node running)
-    try:
-        import glob as _glob
-        for _cd in _glob.glob('/proc/[0-9]*/cmdline'):
-            try:
-                _cl = open(_cd, 'rb').read().decode('utf-8', 'ignore').replace('\x00', ' ')
-            except Exception:
-                continue
-            if 'flop_farmOS/pool.mjs' in _cl and POOL_JOBS in _cl:
-                _pid = int(_cd.split('/')[2])
-                if _pid == os.getpid():
-                    continue
-                try:
-                    os.kill(_pid, 0)
-                except OSError:
-                    continue
-                _POOL['p'] = _ExtProc(_pid)
-                try:
-                    open('/data/workspace/flop/state/pool.pid', 'w').write(str(_pid))
-                except Exception:
-                    pass
-                log('pool adopted pid=%d (leaked from a previous sniper)' % _pid)
-                return _POOL['p']
     except Exception:
         pass
     _to = open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'
@@ -374,7 +329,7 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     with open(POOL_JOBS, 'a') as _jf:
         _jf.write(json.dumps({'sid': sid, 'args': args_list}) + '\n')
     log('fire %s dur=%d t=%d%s (pool sid=%s)' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else '', sid))
-    return PoolProc(lg, _cur_pool_pid()), lg
+    return PoolProc(lg), lg
 
 def main():
     log('sniper v2 start')
@@ -418,18 +373,7 @@ def main():
             return 0
     def _mem_cap():
         if os.environ.get('SNIPER_POOL_CONC'):
-            c = max(2, int(POOL_CONC))
-            # adaptive: full concurrency while headroom, taper down as MemAvailable nears the floor
-            try:
-                avail = _mem_available_mb()
-                floor = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1500'))
-                if avail < floor:
-                    return 2
-                if avail < floor + 800:
-                    return max(2, int(c * (avail - floor) / 800))
-            except Exception:
-                pass
-            return c
+            return max(2, int(POOL_CONC))
         # RAM-aware ceiling: each session_offer node (long 400-turn mode) takes ~350-450 MB; keep >=900 MB free
         try:
             tot = avail = None
@@ -532,14 +476,11 @@ def main():
                     good = 1 if (m in st or m in hc or sn >= 7900) else 0
                     budget = sn * max(0, int(dur) - 280)
                     _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
-                    _ratio = ((_t_ub * 1.28e6) / sn) if sn > 0 else 1e9
-                    _fast = 0 if _ratio <= 300 else (1 if _ratio <= 600 else 2)  # 300 blk=10m wait, 600=20m
+                    _fast = 0 if (sn > 0 and (_t_ub * 1.28e6) / sn <= 600) else 1
                     cands.append((_fast, 0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
             cands.sort()
             if any(c[0] == 0 for c in cands):
                 cands = [c for c in cands if c[0] == 0]
-            elif any(c[0] == 1 for c in cands):
-                cands = [c for c in cands if c[0] == 1]
             fired = False
             # prefer big-turn offers (maxTurns >= 40) when any exist; long slots need maxTurns >= 80
             _hv0 = _haul()

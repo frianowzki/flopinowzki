@@ -64,7 +64,6 @@ const body = {
   text: html ? text : escape(text),
   parse_mode: 'HTML',
   disable_web_page_preview: true,
-  disable_notification: true,
   ...(buttons ? { reply_markup: KEYBOARD } : {}),
 }
 

@@ -111,28 +111,6 @@ async function main() {
       if (!call || typeof api.tx.computeChannel[call] !== 'function') {
         out({ ok: false, channel: id, state, code: 'NOT_TIMEOUTABLE' }); continue
       }
-      // A settling channel cannot be finalized until its challenge window ends.
-      // Read both the channel and the block at the same finalized head.
-      if (call === 'finalize') {
-        const finalHash = await api.rpc.chain.getFinalizedHead()
-        const finalHead = (await api.rpc.chain.getHeader(finalHash)).number.toNumber()
-        const finalApi = await api.at(finalHash)
-        const finalChannel = await finalApi.query.computeChannel.channels(id)
-        const fj = finalChannel && !finalChannel.isNone ? finalChannel.toJSON() : null
-        const endRaw = fj && fj.state && typeof fj.state === 'object' && fj.state.settling
-          ? fj.state.settling.challengeEnd : null
-        const challengeEnd = endRaw == null || endRaw === '' ? NaN : Number(String(endRaw).replace(/,/g, ''))
-        if (!Number.isSafeInteger(challengeEnd) || challengeEnd < 0) {
-          out({ ok: false, dryRun: DRY, channel: id, state, call, code: 'FINALIZE_STATE_UNCONFIRMED',
-                head: finalHead, message: 'finalized channel has no confirmed settling challengeEnd' })
-          continue
-        }
-        if (finalHead < challengeEnd) {
-          out({ ok: false, dryRun: DRY, channel: id, state, call, code: 'NOT_DUE',
-                head: finalHead, challengeEnd, blocksLeft: challengeEnd - finalHead })
-          continue
-        }
-      }
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const openedAt = Number(j.openedAt ?? j.opened_at ?? 0)
       const maxDuration = Number((j.sla && j.sla.maxDuration) ?? j.maxDuration ?? j.max_duration ?? 0)

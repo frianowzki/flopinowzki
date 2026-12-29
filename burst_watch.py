@@ -73,7 +73,7 @@ def main():
         cur['burst_at'] = int(time.time())
         _pend = p.get('pending')
         log('NONCE MOVED %d -> %d (+%d), pending %s -> starting emitters' % (prev, n, delta, '?' if _pend is None else _pend))
-        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch'],
+        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
                        capture_output=True)
     cur['at'] = int(time.time())
     cur['pending'] = p['pending']

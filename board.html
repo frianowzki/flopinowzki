@@ -83,10 +83,6 @@
   .wcard:hover{border-color:rgba(132,195,65,.45);transform:translateY(-1px);box-shadow:0 12px 26px rgba(0,0,0,.3)}
   .wcard:hover{border-color:var(--line2)}
   .wcard.sel{border-color:var(--line2)}
-  .wcard.col .wrows,.wcard.col svg,.wcard.col .wtrend{display:none}
-  .wcard.col .big{margin-top:2px}
-  .wcolall{grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px}
-  .wcolall button{cursor:pointer;background:var(--panel);color:var(--dim,#8fa3b8);border:1px solid var(--line2,#2b3a4c);border-radius:6px;font-size:10px;padding:3px 8px}
   .wcard .weyebrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .wcard .weyebrow .wname{display:none}
 
@@ -736,9 +732,6 @@ const PAL = ['#2dd4a7','#5aa9ff','#f5b942','#a78bfa','#fb7185','#38bdf8','#f9731
 const NS = 'http://www.w3.org/2000/svg';
 let DATA = null, SEL = 'ALL', TAB = 'agents', COLOR = {};
 const WKEY='flop_wallet_labels_v1';
-let WCOL={}; try{ WCOL=JSON.parse(localStorage.getItem('flop_wcol')||'{}')||{}; }catch(e){ WCOL={}; }
-function toggleWCol(name,ev){ if(ev){ev.stopPropagation();} WCOL[name]=!WCOL[name]; try{localStorage.setItem('flop_wcol',JSON.stringify(WCOL));}catch(e){} wallets(); }
-function setAllWCol(v){ (DATA.wallets||[]).forEach(w=>{ WCOL[w.name]=!!v; }); try{localStorage.setItem('flop_wcol',JSON.stringify(WCOL));}catch(e){} wallets(); }
 let WLBL={}; try{ WLBL=JSON.parse(localStorage.getItem(WKEY)||'{}')||{} }catch(e){ WLBL={}; }
 const wLabel=(w)=> (w && (WLBL[w.addr]||WLBL[w.name])) || (w?w.name:'');
 function selName(){ if(SEL==='ALL') return 'ALL'; const w=(DATA&&DATA.wallets||[]).find(x=>x.name===SEL); return w? wLabel(w): SEL; }
@@ -848,21 +841,18 @@ function kpi(){
 
 function wallets(){
   const el = $('wallets'); el.innerHTML='';
-  if(SEL==='ALL'){ const h=document.createElement('div'); h.className='wcolall';
-    h.innerHTML='<button type="button" onclick="setAllWCol(true)">Collapse all</button><button type="button" onclick="setAllWCol(false)">Expand all</button>';
-    el.appendChild(h); }
   // single-wallet view shows only that wallet's card
   const sup=Number((((DATA.leaderboard||{}).supply||{}).agents))||0;
   (selWs()).forEach(w=>{
     const c = COLOR[w.name];
     const d = document.createElement('div');
-    d.className = 'wcard'+(SEL===w.name?' sel':'')+(WCOL[w.name]?' col':'');
+    d.className = 'wcard'+(SEL===w.name?' sel':'');
     d.style.setProperty('--c', c);
     d.onclick = ()=>{ SEL = (SEL===w.name) ? 'ALL' : w.name; buildSel(); renderAll(); };
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
     const acctUrl='https://testnet.flopscan.io/account/'+encodeURIComponent(w.addr||'');
-    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><span style="margin-left:auto"></span><button class="wedit" type="button" title="rename label" onclick="renameWallet('${esc(w.addr)}', event)">✎</button><button class="wedit" type="button" title="collapse / expand" onclick="toggleWCol('${esc(w.name)}', event)">${WCOL[w.name]?'▸':'▾'}</button></div>
+    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><button class="wedit" type="button" title="rename label" onclick="renameWallet('${esc(w.addr)}', event)">✎</button></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wrows">

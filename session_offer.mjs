@@ -314,7 +314,7 @@ async function main() {
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    for (let li = 0; li < (isLong ? 420 : 300) && !openLockHeld; li++) {
+    for (let li = 0; li < (isLong ? 700 : 600) && !openLockHeld; li++) {
       if (!isLong) {
         try {
           if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
@@ -343,11 +343,7 @@ async function main() {
           // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
           if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
             log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
-            // atomic stale reclaim: rename the old dir away; only the winner of the rename proceeds
-            const _q = openLockDir + '.stale.' + process.pid + '.' + Date.now()
-            try { renameSync(openLockDir, _q) } catch { await new Promise((r) => setTimeout(r, 500)); continue }
-            try { rmSync(_q, { recursive: true, force: true }) } catch {}
-            continue
+            rmSync(openLockDir, { recursive: true, force: true }); continue
           }
         } catch {}
         await new Promise((r) => setTimeout(r, 1000))
