@@ -154,8 +154,9 @@ async function main() {
       try {
         if (channelId && key && openedCh) await rt.info(channelId, key, openedCh.enclaveKey)
       } catch (e) {
+        // chain reconnect itself succeeded; a miner-side 401 here must NOT abort the reconnect,
+        // otherwise the force-close path has no working chain link (deep audit close-401 loop)
         log('post-reconnect info failed: ' + String(e?.message || e).slice(0, 90))
-        throw e
       }
       // session.cfg.chain still points at the OLD (disconnected) api -> force close would fail
       try { if (session && session.cfg) session.cfg.chain = rt.chain } catch {}
@@ -717,9 +718,12 @@ async function main() {
           })
         } catch (e) {
           const m = String(e?.message || e)
+          const _erotext = ((e && e.errors) || []).map((x) => String((x && x.message) || x)).join(' ; ')
           // miner lost/never advertises the session auth challenge -> cooperative close impossible:
           // bail immediately so the caller falls through to force close (session.close())
           if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
+          // miner rejects our session auth (401 unauthorized): retrying the same handshake is useless
+          if (/401|unauthorized/i.test(m + ' ' + _erotext)) { log('cooperative close auth rejected (401) — forcing close'); throw e }
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
