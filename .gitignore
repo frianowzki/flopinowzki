@@ -32,3 +32,33 @@ state/haul.json
 instabox-keys.json
 
 **/sdk-intent*.json
+
+# secrets by shape (audit C2 — do not rely on remembered filenames)
+*.key
+*.pem
+id_rsa*
+.env*
+!*.env.example
+*keystore*.json
+wallet*.json
+.keypass*
+*seed*.txt
+*mnemonic*
+# runtime state wherever FLOP_STATE points
+lb/
+board_last.json
+chain_tracker_state.json
+stage.json
+daily-budget.json
+step-pending.json
+miner-*.json
+ready-miners.json
+cap_scan.json
+snap_stats.json
+bad_miners.json
+.fundwatch.state
+.vou-cache
+.bal-*.cache
+*.tmp
+prompt-long.txt
+active_*.txt

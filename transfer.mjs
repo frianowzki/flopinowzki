@@ -65,13 +65,17 @@ try {
   } else {
     // a send can hang forever on a half-open socket: race it against a timer, and always unsubscribe
     let unsub = null
+    let sentHash = null, sentNonce = null
     const hash = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`no finalisation within ${TX_TIMEOUT_MS / 1000}s`)), TX_TIMEOUT_MS)
+      // C7: on timeout report the SIGNED hash+nonce and call it UNKNOWN — never silently retry
+      const timer = setTimeout(() => reject(new Error(`UNKNOWN: no finalisation within ${TX_TIMEOUT_MS / 1000}s — tx=${sentHash || '?'} nonce=${sentNonce ?? '?'}; reconcile before retrying`)), TX_TIMEOUT_MS)
       // sign explicitly, then broadcast: signing and sending in one call is rejected by some
       // runtimes as a bad signature (see reclaim_extra.mjs)
       ;(async () => {
         const tx = api.tx.balances.transferKeepAlive(to, value)
         await tx.signAsync(pair)
+        sentHash = tx.hash?.toHex?.() || null
+        sentNonce = tx.nonce ? Number(tx.nonce.toString()) : null
         return await tx.send((result) => {
           if (result.dispatchError) {
             clearTimeout(timer)

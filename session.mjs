@@ -64,7 +64,8 @@ const saveReply = (model, channelId, reply) => {
 const channelIdOf = (result, channel, prepared) => result?.channelId || channel?.id || channel?.channelId || prepared?.channelId || null
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const STATE = process.env.FLOP_STATE || join(HERE, 'state')
+const _SROOT = process.env.FLOP_STATE || HERE
+const STATE = /\/state\/?$/.test(_SROOT) ? _SROOT.replace(/\/$/, '') : join(_SROOT, 'state')  // C1: FLOP_STATE is the root; state lives in <root>/state
 const keystore = flag('keystore', 'my-wallet.json')
 const escrow = Number(flag('escrow', '2'))
 const maxTokens = Number(flag('max-tokens', '1024'))   // 1024 is the network ceiling; more stalls the worker

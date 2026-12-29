@@ -117,6 +117,7 @@ try {
       lastFeeCheck = Date.now()
     }
     let executed = 0
+    let submitted = 0
     const fails = []
     let queue = plan.slice()
 
@@ -133,12 +134,18 @@ try {
           pair.decodePkcs8(process.env.FLOP_KEY_PASSWORD || '')
         }
         if (pair.address !== p.address) throw new Error('seed does not match the address')
-        const send = Math.max(0, p.balance - feeNow - ed)
+        // C5: refresh the balance for this wallet — p.balance is stale on retry passes
+        let _bal = p.balance
+        try { const _acc = await api.query.system.account(p.address); _bal = Number(_acc.data.free.toString()) / 1e18 } catch {}
+        const send = Math.max(0, _bal - feeNow - ed)
         if (send < 1e-6) throw new Error('below fee after refresh')
         const tx = api.tx.balances.transferKeepAlive(to, BigInt(Math.round(send * 1e6)) * 1000000000000n)
         if (HTTPMODE) {
-          // no subscriptions over HTTP: submitExtrinsic returns the hash and we move on
+          // no subscriptions over HTTP: submitExtrinsic returns the hash and we move on — this is a
+          // SUBMISSION, not a confirmed transfer (C5): count it separately
           await tx.signAndSend(pair)
+          submitted++
+          return true
         } else {
           await new Promise((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error('timeout')), 240000)
@@ -181,7 +188,7 @@ try {
     }
     const why = {}
     for (const f of fails) why[f.error] = (why[f.error] || 0) + 1
-    out({ executed, failed: queue.length, total: plan.length, feeNow, reasons: why, failedSample: fails.slice(0, 10) })
+    out({ executed, submittedHttp: submitted, failed: queue.length, total: plan.length, feeNow, reasons: why, failedSample: fails.slice(0, 10) })
 
   }
 } catch (e) {

@@ -96,13 +96,20 @@ async function main() {
 
   let mult = 0
   try { mult = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18 } catch {}
-  const feeEst = BASE_OPEN_FLOP * (mult || 1)
+  // C3: fail-closed — an unreadable multiplier must NOT default to 1 (would skip/lose fees blindly)
+  if (!Number.isFinite(mult) || mult <= 0) {
+    out({ ok: false, code: 'FEE_MULT_UNKNOWN', message: 'nextFeeMultiplier unreadable — refusing to reclaim' })
+    process.exit(3)
+  }
+  let feeEst = BASE_OPEN_FLOP * mult
 
   const ids = CHANNEL ? [CHANNEL] : (ALL ? (await openChannels()).map(c => c.channelId) : [])
   if (!ids.length) { out({ ok: false, code: 'ARGS', message: 'need --channel or --all' }); process.exit(2) }
 
   for (const id of ids) {
     try {
+      // refresh the multiplier per channel (it moves with congestion)
+      try { const _m = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18; if (Number.isFinite(_m) && _m > 0) { mult = _m; feeEst = BASE_OPEN_FLOP * _m } } catch {}
       const raw = await api.query.computeChannel.channels(id)
       if (!raw || raw.isNone) { out({ ok: false, channel: id, code: 'NOT_FOUND' }); continue }
       const j = raw.toJSON()

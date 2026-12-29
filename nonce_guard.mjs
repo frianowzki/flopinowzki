@@ -52,13 +52,26 @@ async function main() {
         if (existsSync('/tmp/flop-openlock-' + account.address)) { log('open lock held by a session -> skip flush'); await sleep(120000); continue }
       const nonce = (await api.query.system.account(account.address)).nonce.toNumber()
         const pend = await api.rpc.author.pendingExtrinsics()
-        const mine = pend.filter((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === nonce)
+        const mineAll = pend.filter((t) => t.isSigned && t.signer.toString() === account.address)
+        const mine = mineAll.filter((t) => t.nonce.toNumber() === nonce)
+        // C6: a pending tx ABOVE the chain nonce (gap) is invisible to the check below — report it
+        let nextIdx = nonce
+        try { nextIdx = Number((await api.rpc.system.accountNextIndex(account.address)).toString()) } catch {}
+        if (mine.length === 0 && nextIdx > nonce + 1) {
+          log(`nonce GAP: chain=${nonce} next=${nextIdx} pending=${mineAll.length} — report only (no flush)`)
+          streak = 0
+          await sleep(120000)
+          continue
+        }
         if (mine.length === 0) { streak = 0; }
         else {
           streak++
           log(`${account.address.slice(0, 8)} pending at nonce ${nonce} (${mine[0].method.section}.${mine[0].method.method}) streak=${streak}`)
           const isOpen = mine.some((t) => String(t.method.section) === 'computeChannel' && /^openChannel/.test(String(t.method.method)))
           if (isOpen) { log(`skip flush: pending tx at nonce ${nonce} is ${mine[0].method.method} — let it land/expire`); }
+          else if (streak >= 2 && Date.now() - lastFlush > 8 * 60000 && process.env.NONCE_GUARD_FLUSH !== '1') {
+            log(`flush DISABLED (report-only) — set NONCE_GUARD_FLUSH=1 to let the guard replace pending non-open txs`)
+          }
           else if (streak >= 2 && Date.now() - lastFlush > 8 * 60000) {
             const tx = api.tx.balances.transferKeepAlive(account.address, 1000000)
             const info = await tx.paymentInfo(account.address)

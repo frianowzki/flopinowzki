@@ -8,8 +8,8 @@
   },
   "short_turns": 6,
   "bypass": {
-    "active": true,
-    "slots": 8,
+    "active": false,
+    "slots": 0,
     "note": "emergency: let sniper open while drain clears the pile"
   },
   "volume": {

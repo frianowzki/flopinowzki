@@ -23,7 +23,8 @@ const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, 
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const STATE = process.env.FLOP_STATE || join(HERE, 'state')
+const _SROOT = process.env.FLOP_STATE || HERE
+const STATE = /\/state\/?$/.test(_SROOT) ? _SROOT.replace(/\/$/, '') : join(_SROOT, 'state')  // C1: FLOP_STATE is the root; state lives in <root>/state
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const parseFlop = (s) => {
