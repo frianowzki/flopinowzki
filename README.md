@@ -204,8 +204,7 @@ with its age; nothing is hardcoded.
 
 ## Money rules that are not obvious
 
-**The refill is 2× your gross compute-channel spend**, minimum 10 FLOP, capped at 100 FLOP per
-account per rolling 24 h. Spend half the balance then claim and `10 → 5 spent → +10 back → 15`.
+**Refill terms come from the live faucet** (2× your gross compute-channel spend plus per-account caps; the exact grant and cap change — always read https://faucet.flop.network/limits). Spend half the balance then claim and `10 → 5 spent → +10 back → 15`.
 
 **A high fee multiplier makes every session a loss.** Every transaction is multiplied by
 `transactionPayment.nextFeeMultiplier` (1× on empty blocks, 50–60× when they are full; runtime

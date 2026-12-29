@@ -38,7 +38,7 @@ const CLIENT_HEADERS = {
 }
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
-// agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
+// agent_daily_cap, and those are the only real limits (refill = 2x spend; exact caps move — see /limits).
 // a burst of parallel claims from one IP is what triggered Cloudflare 1015; sequential by default
 const _numOr = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d }
 const CLAIM_CONC = Math.max(1, _numOr(cfg.claimConcurrency, 1))
