@@ -9,6 +9,7 @@ Config via env (defaults are for the main wallet):
 """
 import json, time, urllib.request, subprocess, os, random
 from concurrent.futures import ThreadPoolExecutor
+os.environ.pop('FLOP_KEY_PASSWORD', None)  # password goes via --passfile, never env
 
 MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 DH = '0x7cc5e6b564d0c7ab77e8e0dbfe7a9ee7b1cbd70eb861e1f82bfed9ed398920f9'  # deepseek v4.1 flash 763B

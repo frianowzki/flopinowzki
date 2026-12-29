@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import shutil
 import time
 import urllib.error
 import urllib.request
@@ -160,8 +161,10 @@ def main():
                             dead = True
                 except Exception:
                     pass
-            if dead or (not os.path.exists(pidf) and age > 300) or age > 1800:
-                sh('rm -rf ' + p)
+            if not re.match(r'^/tmp/flop-openlock-[1-9A-HJ-NP-Za-km-z]+$', p):
+                continue
+            if dead or (not os.path.exists(pidf) and age > 300):
+                shutil.rmtree(p, ignore_errors=True)
                 log('LOCK stale removed %s (dead=%s age=%ds)' % (d, dead, age))
                 acts.append('lock')
         except FileNotFoundError:
@@ -181,16 +184,27 @@ def main():
                 held = now - os.stat(pidf).st_mtime
             except Exception:
                 continue
-            if held < 900:
+            # never kill a live holder just because the lock is old: the lock wait is 1200s and a
+            # legit open can take ~1000s. Only a holder that is still the session_offer process AND
+            # held past the wait budget (1500s) is stuck; then SIGTERM (no shell rm, no blind SIGKILL)
+            if held < 1500:
+                continue
+            if not re.match(r'^/tmp/flop-openlock-[1-9A-HJ-NP-Za-km-z]+$', p):
+                continue
+            try:
+                cmd = open('/proc/%d/cmdline' % hp, 'rb').read().replace(b'\0', b' ').decode('utf8', 'ignore')
+            except Exception:
+                continue
+            if 'session_offer.mjs' not in cmd:
+                log('LOCK-HOLDER pid=%s held=%ds is not session_offer — report only' % (hp, held))
                 continue
             try:
                 os.kill(hp, 15)
                 time.sleep(1)
-                os.kill(hp, 9)
             except Exception:
                 pass
-            sh('rm -rf ' + p)
-            log('LOCK-HOLDER stuck pid=%s held=%ds -> killed, lock freed' % (hp, held))
+            shutil.rmtree(p, ignore_errors=True)
+            log('LOCK-HOLDER stuck pid=%s held=%ds -> SIGTERM, lock freed' % (hp, held))
             acts.append('lockstuck')
     except Exception:
         pass

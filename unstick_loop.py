@@ -7,7 +7,17 @@ import json, os, subprocess, time, urllib.request
 FLOP = '/data/workspace/flop'
 STATE = FLOP + '/state/burst_watch.json'
 LOG = FLOP + '/logs/burst_watch.log'
-ADDR = '5ExampleWallet1111111111111111111111111111111'
+def _main_addr():
+    a = os.environ.get('BURST_ADDR', '')
+    if a:
+        return a
+    try:
+        return json.load(open('/data/workspace/flop/wallet.json')).get('address', '')
+    except Exception:
+        return ''
+
+
+ADDR = _main_addr()
 NODE = FLOP + '/node'
 
 
@@ -33,7 +43,7 @@ def pending_count():
             return int(json.loads(lines[-1]).get('pending', 0))
     except Exception:
         pass
-    return 0
+    return None  # unknown -> caller must fail closed (skip spray)
 
 
 def chain_nonce():
@@ -62,8 +72,11 @@ def main():
         log('UNSTICK: NONCE MOVED %s -> %d (+%d) — starting emitters' % (cur['nonce'], n, n - cur['nonce']))
         cur['nonce'] = n
         json.dump(cur, open(STATE, 'w'), indent=2)
-        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
-                       capture_output=True)
+        if os.environ.get('UNSTICK_AUTOSTART') == '1':
+            subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
+                           capture_output=True)
+        else:
+            log('unstick: auto-start skipped (report-only)')
         return
     cid = pick_cid()
     if not cid:
@@ -72,8 +85,15 @@ def main():
         if open_lock_held():
             log('unstick: open lock held by a session -> skip timeout spray')
             return
-        if pending_count() > 0:
+        _pc = pending_count()
+        if _pc is None:
+            log('unstick: pending count unavailable -> skip timeout spray (fail-closed)')
+            return
+        if _pc > 0:
             log('unstick: pending tx in pool -> skip timeout spray')
+            return
+        if os.environ.get('UNSTICK_SPRAY') != '1':
+            log('unstick: spray disabled (report-only; set UNSTICK_SPRAY=1 to enable) cid=%s' % str(cid)[:14])
             return
         r = subprocess.run(['node', NODE + '/spray_submit.mjs', cid, os.environ.get('UNSTICK_N', '8')],
                            cwd=NODE, capture_output=True, text=True, timeout=300)

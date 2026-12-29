@@ -30,7 +30,17 @@ def log(msg):
 
 
 EXPLORER = 'https://testnet.flopscan.io/api/accounts/'
-MAIN_ADDR = '5ExampleWallet1111111111111111111111111111111'
+def _main_addr():
+    a = os.environ.get('BURST_ADDR', '')
+    if a:
+        return a
+    try:
+        return json.load(open('/data/workspace/flop/wallet.json')).get('address', '')
+    except Exception:
+        return ''
+
+
+MAIN_ADDR = _main_addr()
 
 
 def probe_http():
@@ -73,8 +83,11 @@ def main():
         cur['burst_at'] = int(time.time())
         _pend = p.get('pending')
         log('NONCE MOVED %d -> %d (+%d), pending %s -> starting emitters' % (prev, n, delta, '?' if _pend is None else _pend))
-        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
-                       capture_output=True)
+        if os.environ.get('BURST_AUTOSTART') == '1':
+            subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
+                           capture_output=True)
+        else:
+            log('auto-start skipped (report-only; set BURST_AUTOSTART=1 to enable)')
     cur['at'] = int(time.time())
     cur['pending'] = p['pending']
     cur['head'] = p['head']
