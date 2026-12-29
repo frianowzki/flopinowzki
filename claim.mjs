@@ -213,6 +213,16 @@ async function claimOnce(w) {
   }
   // a nonce that already produced a final result is dead: rotating is the only way forward
   if (r.status === 409 || /nonce_reused/i.test(text)) {
+    // C9: before burning the nonce, see whether the 409 carries the receipt of the earlier claim
+    const _rc = j.receipt || j.receiptId
+    if (_rc) {
+      st.receipt = _rc
+      writeState(w, 'claim', st)
+      log(w, 'claim', '409 carried a receipt — polling it before rotating the nonce')
+      const res = await pollReceipt(w, st)
+      if (res === 'granted') return { r: 'granted' }
+      if (res === 'pending') return { r: 'pending' }
+    }
     st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
     writeState(w, 'claim', st)
     log(w, 'claim', '409 nonce_reused — rotated to a fresh nonce')
@@ -263,8 +273,8 @@ do {
     if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); return }
     let out
     try {
-      if (!takeLock(w, 'claim')) { log(w, 'claim', 'another claim is running for this wallet — skip'); return }
-      try { out = await claimOnce(w) } finally { dropLock(w, 'claim') }
+      if (!takeLock(w, 'wallet')) { log(w, 'claim', 'another claim is running for this wallet — skip'); return }
+      try { out = await claimOnce(w) } finally { dropLock(w, 'wallet') }
     } catch (e) {
       log(w, 'claim', `unexpected: ${String(e && e.message || e).slice(0, 120)}`)
       out = { r: 'error' }

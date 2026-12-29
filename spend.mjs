@@ -279,7 +279,7 @@ do {
   n++
   for (const w of wallets) {
     if (!existsSync(w.keystore)) { log(w, 'spend', `keystore missing: ${w.keystore}`); continue }
-    if (!takeLock(w, 'spend')) { log(w, 'spend', 'another instance is running for this wallet — skip'); continue }
+    if (!takeLock(w, 'wallet')) { log(w, 'spend', 'another instance is running for this wallet — skip'); continue }
     try {
       // the pre-flight balance check protects a wallet from opening a session it cannot pay for;
       // set "requireBalance": false only when something outside this script funds the wallet
@@ -289,7 +289,7 @@ do {
       }
       await spendOne(w)
     } finally {
-      dropLock(w, 'spend')
+      dropLock(w, 'wallet')
     }
   }
   if (rounds && n >= rounds) break
