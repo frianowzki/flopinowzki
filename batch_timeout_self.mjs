@@ -53,7 +53,7 @@ const api = await connectFlopApi(prof.rpc, undefined, { expectedGenesisHash: pro
 const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
 const acc = kr.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
 const AGENT = acc.address
-if (!DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
+if (!DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD || readFileSync(flag('passfile', process.env.FLOP_PASSFILE || ''), 'utf8').trim())
 
 const open = await explorerAll('open')
 const head = (await api.rpc.chain.getHeader()).number.toNumber()

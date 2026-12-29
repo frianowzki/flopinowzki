@@ -22,7 +22,9 @@ const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const KS = flag('keystore', process.env.SNIPER_KEYSTORE || '/data/workspace/flop/wallet.json')
 const PWF = flag('passfile', process.env.SNIPER_PASSFILE || '/data/workspace/flop/.keypass')
-const TIP_CAP = Number(flag('tip-cap', process.env.NONCE_WATCH_TIP_CAP_FLOP || '0.15'))
+const _rawCap = Number(flag('tip-cap', process.env.NONCE_WATCH_TIP_CAP_FLOP || '0.15'))
+// A-H9: hard cap — a bad/negative/NaN env must not raise the cap or crash BigInt()
+const TIP_CAP = Number.isFinite(_rawCap) && _rawCap > 0 ? Math.min(0.15, Math.max(0.001, _rawCap)) : 0.15
 const DRY = args.includes('--dry-run')
 const STATE_DIR = process.env.FLOP_STATE || '/data/workspace/flop'
 const RPC = process.env.FLOP_RPC || 'wss://testnet.flop.network'

@@ -861,7 +861,7 @@ function wallets(){
         <div class="wrow"><span>Balance</span><b><i class="tn" data-tk="${w.balance}" data-dec="0" data-f="bal">0</i> FLOP</b></div>
         <div class="wrow"><span>Est. airdrop</span><b><i class="tn" data-tk="${est}" data-dec="0" data-f="est">0</i> FLOP</b></div>
       </div>
-      <svg viewBox="0 0 200 30" preserveAspectRatio="none" data-spark="${w.name}"></svg>`;
+      <svg viewBox="0 0 200 30" preserveAspectRatio="none" data-spark="${esc(w.name)}"></svg>`;
     d.querySelectorAll('[data-tk]').forEach(e=> tickEl(e, Number(e.dataset.tk)||0, Number(e.dataset.dec)||0, w.name+'|'+e.dataset.f));
     el.appendChild(d);
   });
@@ -957,17 +957,17 @@ function lineChart(svgId, getVal, opts){
 function drawHist(){
   lineChart('hist', w=>w.spark, {H:310, Hm:330, useAll:true, dec:1});
   const ws=DATA.wallets||[];
-  legendMarquee('legend', (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join(''));
+  legendMarquee('legend', (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join(''));
 }
 function drawGnHist(){ lineChart('gnhist', w=>w.gspark, {H:230, Hm:250, fmtY:fmtShort, fmtV:v=>fmt0(v)});
-  legendMarquee('gn-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
+  legendMarquee('gn-legend', selWs().map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join(''));
   $('gn-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 function drawCnt(){ lineChart('cnt', w=>w.cspark, {H:230, Hm:250, dec:0});
   const ws=selWs();
   const tot=ws.reduce((a,w)=>a+Number((w.cspark||[]).slice(-1)[0]||0),0);
   const d24=delta(ws,'cspark');
   $('cnt-note').textContent = fmt0(tot)+' settled · 24h +'+fmt0(Math.max(d24,0));
-  legendMarquee('cnt-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
+  legendMarquee('cnt-legend', selWs().map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join(''));
   $('cnt-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 
 function drawGain(){
@@ -1021,7 +1021,7 @@ function drawGain(){
   svg.onpointermove = ev=>{ if(dragging) scrub(ev); };
   svg.onpointerup = ev=>{ dragging=false; };
   svg.onpointerleave = ()=>{ if(!dragging){ hl.setAttribute('visibility','hidden'); hideTip(); } };
-  $('gain-legend').innerHTML = ws.map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join('');
+  $('gain-legend').innerHTML = ws.map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join('');
   $('gain-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); });
 }
 
@@ -1125,7 +1125,7 @@ function drawAirdrop(){
     const v=Number(w.vouchers||0); const frac=tot? Math.max(0,v/tot) : 0;
     const len=frac*C; const gap=len>2? 1.6 : 0;
     const col=COLOR[w.name]||'#84C341';
-    const seg=`<circle class="seg" cx="100" cy="100" r="${R}" stroke="${col}" stroke-width="${SW}" stroke-dasharray="${Math.max(0,len-gap).toFixed(2)} ${(C-Math.max(0,len-gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 100 100)"><title>${w.name} · ${fmt(v,2)} v · ${fmt(POOL*v/supply*TF,0)} FLOP</title></circle>`;
+    const seg=`<circle class="seg" cx="100" cy="100" r="${R}" stroke="${col}" stroke-width="${SW}" stroke-dasharray="${Math.max(0,len-gap).toFixed(2)} ${(C-Math.max(0,len-gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 100 100)"><title>${esc(w.name)} · ${fmt(v,2)} v · ${fmt(POOL*v/supply*TF,0)} FLOP</title></circle>`;
     off+=len;
     return seg;
   }).join('');
@@ -1331,7 +1331,7 @@ function drawTop10(){
 
 function drawSplit(){
   const ws=DATA.wallets||[]; const el=$('split');
-  const row=(name, v, max, color, txt)=>`<div class="sp-row"><span class="sp-n">${name}</span>`+
+  const row=(name, v, max, color, txt)=>`<div class="sp-row"><span class="sp-n">${esc(name)}</span>`+
     `<div class="sp-t"><i style="width:${(max? Math.min(100,v/max*100):0).toFixed(1)}%;background:linear-gradient(90deg,${shade(color,-28)},${color})"></i></div>`+
     `<span class="sp-v">${txt}</span></div>`;
   if(SEL!=='ALL'){

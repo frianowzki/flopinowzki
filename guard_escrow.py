@@ -22,6 +22,7 @@ def main():
     now = time.time()
     hits = 0
     files = sorted(glob.glob(LOGS + '/snipe-*.log'), key=os.path.getmtime, reverse=True)[:25]
+    files += [f for f in (LOGS + '/boxsniper.log', LOGS + '/snipe_box.log') if os.path.exists(f)]
     for f in files:
         try:
             if now - os.path.getmtime(f) > WINDOW:
@@ -39,13 +40,18 @@ def main():
             cur = ''
         if cur != '12':
             open(OV, 'w').write('12')
+            try:
+                open(OV + '.owner', 'w').write('guard')
+            except Exception:
+                pass
             log('TooManyActiveReservations x%d in 5m -> set maxc override 12 (main/box capped)' % hits)
     else:
-        # clean logs: release the manual cap after 30 minutes without the error
+        # A-H10: only clear an override the GUARD installed — a manual operator override stays
         try:
-            if os.path.exists(OV) and time.time() - os.path.getmtime(OV) > 1800:
-                os.remove(OV)
-                log('override cleared: 30 min without TooManyActiveReservations')
+            owned = os.path.exists(OV + '.owner') and open(OV + '.owner').read().strip() == 'guard'
+            if os.path.exists(OV) and owned and time.time() - os.path.getmtime(OV) > 1800:
+                os.remove(OV); os.remove(OV + '.owner')
+                log('override cleared: 30 min without TooManyActiveReservations (guard-owned)')
         except Exception:
             pass
 

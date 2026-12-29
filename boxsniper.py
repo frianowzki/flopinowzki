@@ -302,17 +302,20 @@ def _open_lock_held():
                 age = now - os.stat(d).st_mtime
                 pidf = os.path.join(d, 'pid')
                 dead = False
+                pid_ok = False
                 if os.path.exists(pidf):
                     try:
                         pid = int(open(pidf).read().strip())
                         if pid > 0:
+                            pid_ok = True
                             try:
                                 os.kill(pid, 0)
                             except ProcessLookupError:
                                 dead = True
                     except Exception:
-                        pass
-                if dead or (not os.path.exists(pidf) and age > 300):
+                        pid_ok = False
+                # A-H8: garbage/unreadable pid file is not a live owner — stale after 600s
+                if dead or (not pid_ok and age > 600):
                     continue
                 return True
             except Exception:

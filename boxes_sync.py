@@ -92,7 +92,14 @@ def sh(sb, api_key, cmd, timeout=90):
 
 
 def local_md5s():
-    return {dst: hashlib.md5(open(src, 'rb').read()).hexdigest() for dst, src in FILES.items()}
+    out = {}
+    for dst, src in FILES.items():
+        try:
+            out[dst] = hashlib.md5(open(src, 'rb').read()).hexdigest()
+        except FileNotFoundError:
+            # A-H11: a fresh clone has no state/haul.json — skip that file instead of crashing
+            print('WARN: local source missing, skipped: %s' % src, file=sys.stderr)
+    return out
 
 
 def inspect(sb, api_key):
@@ -137,17 +144,25 @@ def main():
             api_key = keys[sb]['instabox_api_key']
             mds, snipers = inspect(sb, api_key)
             row['sniper'] = snipers
-            diff = [d for d in FILES if mds.get(d) != lmd5[d]]
+            diff = [d for d in FILES if d in lmd5 and mds.get(d) != lmd5[d]]
             row['diff'] = diff
             if sync:
                 for dst in diff:
                     b64 = base64.b64encode(open(FILES[dst], 'rb').read()).decode()
-                    out = sh(sb, api_key, "printf '%s' " + b64 + " | base64 -d > " + dst + " && echo ok")
+                    # chunk the payload: instabox exec rejects commands > 65536 bytes (session_offer.mjs is 48 KB -> 65 KB b64)
+                    _tmp = dst + '.b64'
+                    sh(sb, api_key, 'rm -f ' + _tmp)
+                    for _i in range(0, len(b64), 30000):
+                        sh(sb, api_key, "printf '%s' " + b64[_i:_i + 30000] + " >> " + _tmp)
+                    out = sh(sb, api_key, 'base64 -d ' + _tmp + ' > ' + dst + ' && rm -f ' + _tmp + ' && echo ok')
                     if out.strip().splitlines()[-1:] == ['ok']:
                         row['pushed'].append(os.path.basename(dst))
                     else:
                         row.setdefault('push_failed', []).append(os.path.basename(dst))
-                if row['pushed'] or force or snipers != 1:
+                if row.get('push_failed'):
+                    # A-H11: never restart a box on a partial/failed push
+                    row['restart'] = 'skipped-push-failed'
+                elif row['pushed'] or force or snipers != 1:
                     out = sh(sb, api_key, "bash /data/workspace/flop/restart_bs.sh")
                     row['restart'] = out.strip().splitlines()[-1][:40] if out.strip() else '?'
         rows.append(row)

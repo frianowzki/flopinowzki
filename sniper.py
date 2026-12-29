@@ -257,27 +257,35 @@ def _open_lock_held():
     try:
         import glob as _g
         now = time.time()
+        _own = ''
+        try: _own = json.load(open('/data/workspace/flop/wallet.json')).get('address', '')
+        except Exception: pass
         for d in _g.glob('/tmp/flop-openlock-*'):
             if d.endswith('.longwait'):
                 continue
+            if _own and not d.endswith(_own):
+                continue  # A-H8: another wallet's lock must not block this wallet
             try:
                 if not os.path.isdir(d):
                     continue
                 pidf = os.path.join(d, 'pid')
                 has_pid = os.path.exists(pidf)
+                pid_ok = False
                 dead = False
                 if has_pid:
                     try:
                         pid = int(open(pidf).read().strip())
                         if pid > 0:
+                            pid_ok = True
                             try:
                                 os.kill(pid, 0)
                             except ProcessLookupError:
                                 dead = True
                     except Exception:
-                        pass
+                        pid_ok = False
                 age = now - os.stat(d).st_mtime
-                if dead or (not has_pid and age > 300):
+                # A-H8: an unreadable/garbage pid file is NOT a live owner — stale after 600s
+                if dead or (not pid_ok and age > 600):
                     continue
                 return True
             except Exception:
