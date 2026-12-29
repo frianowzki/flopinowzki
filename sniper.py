@@ -145,6 +145,11 @@ def endpoints():
                 EP[a] = e
     except Exception:
         pass
+    try:
+        for _a, _e in extra_endpoints().items():
+            EP[_a] = _e
+    except Exception:
+        pass
     EP_TS = time.time()
     return EP
 
@@ -168,6 +173,31 @@ def ds_direct():
             pass
     return out
 
+
+
+def extra_endpoints():
+    try:
+        d = json.load(open('/data/workspace/flop/state/extra_endpoints.json'))
+        return {str(k): str(v) for k, v in d.items() if k and v}
+    except Exception:
+        return {}
+
+
+def extra_direct():
+    """Ask manually listed miner endpoints for a fresh signed offer (indexers don't list them)."""
+    out = []
+    for _a, _ep in extra_endpoints().items():
+        try:
+            req = urllib.request.Request(_ep.rstrip('/') + '/session/offer', data=b'{}',
+                                         headers={'content-type': 'application/json', 'user-agent': 'flopsniper'})
+            d = json.loads(urllib.request.urlopen(req, timeout=6).read())
+            o = d.get('offer')
+            if o:
+                out.append({'offer': o, 'minerSignature': d.get('minerSignature'),
+                            '_mh': str(o.get('modelHash') or MH)})
+        except Exception:
+            pass
+    return out
 
 def poll_host(h):
     rows = []
@@ -380,6 +410,11 @@ def main():
                 if _dd: results.append((HOSTS[0], _dd))
             except Exception:
                 pass
+            try:
+                _ex = extra_direct()
+                if _ex: results.append((HOSTS[0], _ex))
+            except Exception:
+                pass
             ep = endpoints()
             hc = highcap()
             st = settlers()
@@ -473,6 +508,15 @@ def main():
                         continue
                     if mt: turns_est = min(turns_est, mt)
                     turns_est = turns_run
+                # allowance-aware shrink: fit the session into the snapshot window instead of skipping
+                if sn > 0:
+                    _maxt = int(min(1500, max(400, dur - 280)) * sn // gnt)
+                    if turns_est > _maxt:
+                        _tmin = int((_hv.get('volume') or {}).get('min_turns') or 20) if _band != 'long' else int((_hv.get('volume') or {}).get('min_turns') or 20)
+                        if _maxt < _tmin:
+                            log('skip %s snap=%d turns=%d > allowance cap %d' % (str(o.get('miner'))[:8], sn, turns_est, _maxt))
+                            continue
+                        turns_est = turns_run = _maxt
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(60.0, want * 30.0):   # miner wants a huge lock for a tiny voucher -> skip
