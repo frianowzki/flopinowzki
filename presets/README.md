@@ -44,6 +44,21 @@ export FLOP_MAX_ESCROW=80
 The presets deliberately do **not** contain a keystore path, an address or a password file: those
 belong to you and stay in `config.json`.
 
+## Seeding a new box
+
+A fresh wallet only receives the 1 FLOP starter, and the session open fee alone is larger than
+that, so a new wallet cannot spend its way to a refund on its own. Send it a little from a wallet
+that already has balance:
+
+```bash
+FLOP_PASSFILE=wallet.pass \
+node transfer.mjs --keystore wallet.json --to <new-address> --amount 25
+```
+
+25 FLOP is enough to open a ~12 FLOP session, which settles, which earns a 24 FLOP refill — the
+loop then grows on the faucet's 2x instead of on your balance.
+
+
 ## Why `gn-max` asks for 32B and 1024 tokens
 
 `G_n = effective-FLOPs / 1e9` is the network's work unit, and it follows the model and the tokens
