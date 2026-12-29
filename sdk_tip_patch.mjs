@@ -22,7 +22,7 @@ const neu = `export function signAndSend(tx, account, callback) {
             ? (process.env.FLOP_TIP_OPEN || process.env.FLOP_TX_TIP)
             : (process.env.FLOP_TIP_SETTLE || process.env.FLOP_TX_TIP || process.env.FLOP_TIP_OPEN);
         const era = Number(isOpen
-            ? (process.env.FLOP_ERA_OPEN || 32)
+            ? (process.env.FLOP_ERA_OPEN || 16)
             : (process.env.FLOP_ERA || 32));
         opts = {};
         if (t && t !== "0") opts.tip = BigInt(t);
