@@ -81,4 +81,10 @@ def main():
 
 
 if __name__ == '__main__':
+    # C3-H3: this script edits files outside the repo, kills shooters and re-runs a cron job.
+    # It must be an explicit operator decision, never a silent background one-shot.
+    import sys as _sys
+    if '--execute' not in _sys.argv:
+        print('autobump disabled (C3-H3): pass --execute to actually bump')
+        raise SystemExit(0)
     main()

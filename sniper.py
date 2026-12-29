@@ -1,7 +1,20 @@
 #!/usr/bin/env python3
 """Fast offer sniper v2: poll 3 indexers in parallel every ~0.4s; fire a session the moment a new
 eligible offer appears (high-cap miners first). One session at a time (clean wallet nonce)."""
-import json, time, urllib.request, urllib.parse, subprocess, os, random
+import ipaddress, json, time, urllib.request, urllib.parse, subprocess, os, random
+
+def _max_escrow_cap():
+    # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
+    try:
+        v = MAX_ESCROW_FLOP
+    except (TypeError, ValueError):
+        return 50.0
+    if v != v or v in (float('inf'), float('-inf')) or v <= 0:
+        return 50.0
+    return min(v, 1000.0)
+
+
+MAX_ESCROW_FLOP = _max_escrow_cap()
 from concurrent.futures import ThreadPoolExecutor
 os.environ.pop('FLOP_KEY_PASSWORD', None)  # password goes via --passfile, never env
 
@@ -177,6 +190,26 @@ def ds_direct():
 
 
 
+def _ep_ok(ep):
+    """H-11: https-only, public host, no creds, no custom port."""
+    try:
+        u = urllib.parse.urlparse(ep)
+        if u.scheme != 'https' or not u.hostname or u.username or u.password or u.port not in (None, 443):
+            return False
+        h = u.hostname.lower()
+        if h == 'localhost' or h.endswith('.local') or h.endswith('.internal'):
+            return False
+        try:
+            ip = ipaddress.ip_address(h)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def extra_endpoints():
     try:
         d = json.load(open('/data/workspace/flop/state/extra_endpoints.json'))
@@ -197,17 +230,15 @@ def extra_direct():
             if o and str(o.get('modelHash') or '').lower() not in (MH.lower(), DH.lower(), MH32.lower()):
                 o = None
             # binding: https-only endpoint, offer must belong to the keyed miner, numeric fields sane
-            try:
-                _epu = urllib.parse.urlparse(_ep)
-                _epok = _epu.scheme == 'https' and bool(_epu.hostname) and _epu.hostname not in ('localhost',) and not _epu.username
-            except Exception:
-                _epok = False
+            _epok = _ep_ok(_ep)
             if o and (not _epok or str(o.get('miner') or '') != _a):
                 o = None
             if o:
                 for _k in ('minEscrow', 'maxDuration', 'maxTurns'):
                     try:
-                        int(o.get(_k) or 0)
+                        _v = int(o.get(_k) or 0)
+                        if _v <= 0 or _v > 10000000:
+                            o = None; break
                     except Exception:
                         o = None; break
             if o:
@@ -359,9 +390,13 @@ def main():
         except Exception:
             return False
     def _bypass_slots():
-        # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit
+        # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit.
+        # H-9: an inactive bypass (active:false) must count as 0 whatever slots says
         try:
-            return int(((_haul().get('bypass') or {}).get('slots')) or 0)
+            b = _haul().get('bypass') or {}
+            if not b.get('active'):
+                return 0
+            return int(b.get('slots') or 0)
         except Exception:
             return 0
     def _mem_cap():
@@ -554,7 +589,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(float(os.environ.get('SNIPER_MAX_ESCROW_FLOP', '50')), max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))

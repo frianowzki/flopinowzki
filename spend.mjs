@@ -225,6 +225,12 @@ async function tryModel(w, model, usable, fails) {
       ? `SETTLED (${st.settled}/${st.sessions})`
       : `no settle (${st.settled}/${st.sessions}) — strike ${fails[key]}/2 for ${m.miner.slice(0, 8)}`)
     if (settled) return true
+    // C-2: UNKNOWN means the channel may be open and the nonce spent — do NOT move on to another
+    // miner/escrow until the intent is reconciled; stop this round instead
+    if (result && (result.code === 'UNKNOWN' || result.state === 'UNKNOWN_TIMEOUT')) {
+      log(w, 'spend', 'UNKNOWN outcome — stopping the round to reconcile before spending again')
+      return false
+    }
   }
   return false
 }

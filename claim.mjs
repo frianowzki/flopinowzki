@@ -180,10 +180,12 @@ async function claimOnce(w) {
     if (r.status === 200 && !j.receipt && !j.receiptId) {
       // F-03: a plain-text / unexpected 200 is NOT proof of a grant — keep the nonce and retry
       const _tx = j.txHash || j.tx_hash
+      // H-6: exact word match — /grant|ok/ matched "not_ok"/"unclaimed"; and a flag alone is not
+      // a grant: without a txHash the faucet has not moved funds, so keep the nonce and retry
       const _okFlag = j.success === true || j.granted === true || j.ok === true
-        || (typeof j.status === 'string' && /grant|success|ok|claimed/i.test(j.status))
-      if (!_tx && !_okFlag) {
-        log(w, 'claim', `200 without receipt/txHash/success marker (ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
+        || (typeof j.status === 'string' && /^(granted?|success|ok|claimed)$/i.test(j.status.trim()))
+      if (!_tx) {
+        log(w, 'claim', `200 without txHash (okFlag=${_okFlag} ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
         return { r: 'retry' }
       }
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null

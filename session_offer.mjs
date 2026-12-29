@@ -104,6 +104,13 @@ async function main() {
   const releaseOpenLock = () => {
     if (!openLockHeld || !openLockDir) return
     openLockHeld = false
+    // C-4: remove the marker while we still hold the kernel lock (after release another process
+    // could grab the flock and create its own marker — deleting it then would hand the wallet
+    // to a second session). Only delete a marker that carries our pid.
+    try {
+      const _owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+      if (!(_owner > 0) || _owner === process.pid) rmSync(openLockDir, { recursive: true, force: true })
+    } catch {}
     try { if (openFlock) openFlock.release() } catch {}
     openFlock = null
     try {
@@ -369,7 +376,10 @@ async function main() {
       try {
         const head = (await api.rpc.chain.getHeader()).number.toNumber()
         const wantModel = u8aToHex(identity.modelHash).toLowerCase()
-        for (let n = head; n >= Math.max(1, headBeforeOpen - 1); n--) {
+        // H-15: cap the recovery scan — a missing headBeforeOpen used to walk back to block 1
+        const _floor = Math.max(1, head - 80)
+        const _lo = headBeforeOpen > 0 ? Math.max(_floor, headBeforeOpen - 1) : _floor
+        for (let n = head; n >= _lo; n--) {
           const bh = await api.rpc.chain.getBlockHash(n)
           const evs = await api.at(bh).then((a) => a.query.system.events())
           for (const rec of evs) {
@@ -454,6 +464,11 @@ async function main() {
     let opened
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
+      // C-4: the kernel flock is held by a helper process; if it exited we no longer own the wallet
+      if (!openFlock || !openFlock.isAlive()) {
+        log('open lock lost (flock helper exited) — aborting before submit')
+        throw new Error('open lock lost: flock helper exited')
+      }
       let _pt = null
       if (!process.env.FLOP_TIP_OPEN) { try { _pt = await poolTipFor(); if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString() } catch {} }
       let _baseNonce = 0
@@ -463,24 +478,29 @@ async function main() {
         throw e
       }
       // re-check the nonce lane right before submitting (the lock wait can be 2 min)
+      let _laneOk = false
       for (let _w = 0; _w < 20; _w++) {
         try {
           const _cn2 = (await api.query.system.account(account.address)).nonce.toNumber()
           const _nx2 = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
-          if (_nx2 <= _cn2) break
+          if (_nx2 <= _cn2) { _laneOk = true; break }
         } catch {}
         await new Promise((r) => setTimeout(r, 1500))
       }
+      // H-15: fail CLOSED — a lane that never cleared must not reach the submit
+      if (!_laneOk) throw new Error('nonce lane still busy after wait — aborting before submit')
       // pool gate: a loaded tx pool answers 1016 'Immediately Dropped' — don't submit into it
+      let _poolOk = false
       for (let _pg = 0; _pg < 20; _pg++) {
         try {
           const _pend = await api.rpc.author.pendingExtrinsics()
           const _own = _pend.filter((t) => t.isSigned && t.signer.toString() === account.address).length
-          if (_own === 0) break
+          if (_own === 0) { _poolOk = true; break }
           if (_pg === 0) log(`pool gate: ${_own} own tx pending — waiting before submit`)
         } catch {}
         await new Promise((r) => setTimeout(r, 3000))
       }
+      if (!_poolOk) throw new Error('own pending tx still in pool after wait — aborting before submit')
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
@@ -499,6 +519,16 @@ async function main() {
             await new Promise((r) => setTimeout(r, 2000))
           }
           await new Promise((r) => setTimeout(r, 2000 + Math.floor(Math.random() * 5000)))
+          // C-1: if the chain nonce moved past the submit nonce, the tx may have landed after our
+          // first scan — re-scan with the fresh head; never resubmit on an advanced nonce
+          try {
+            const _nNow = (await api.query.system.account(account.address)).nonce.toNumber()
+            if (_nNow > _baseNonce) {
+              const _r2 = await recoverOpened()
+              if (_r2) { opened = _r2; break }
+              throw new Error(`nonce advanced ${_baseNonce}->${_nNow} after 1016 drop without ChannelOpened — refusing resubmit`)
+            }
+          } catch (e3) { if (/refusing resubmit/.test(String(e3?.message || e3))) throw e3 }
           continue
         }
         // SDK unconfirmed errors say "reconcile finalized state..."; they must reach the recovery branch below.
@@ -834,14 +864,21 @@ async function main() {
       }
     }
     const after = (await api.query.system.account(account.address)).data.free.toBigInt()
-    // C06: ok:true needs a settle proof — a finalized Closed channel state, or a settle txHash
-    let _proof = null
-    try {
-      const _raw = await api.query.computeChannel.channels(channelId)
-      const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
-      const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
-      _proof = { state: _st, closed: /closed|settled/i.test(_st) }
-    } catch (e) { log('settle proof query failed: ' + String(e?.message || e).slice(0, 80)) }
+    // C06/C-3: ok:true needs a settle proof read at the FINALIZED head (best-chain state can be
+    // reorged away), or a settle txHash
+    const _settleProof = async (cid) => {
+      try {
+        const _fh = await api.rpc.chain.getFinalizedHead()
+        const _raw = await api.at(_fh).then((a) => a.query.computeChannel.channels(cid))
+        const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
+        const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
+        return { state: _st, closed: /closed|settled/i.test(_st), finalized: true }
+      } catch (e) {
+        log('settle proof query failed: ' + String(e?.message || e).slice(0, 80))
+        return null
+      }
+    }
+    const _proof = await _settleProof(channelId)
     const _hasTx = settlement && typeof settlement.txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(settlement.txHash)
     const _settledOk = Boolean((_proof && _proof.closed) || _hasTx)
     if (!_settledOk) {
@@ -871,11 +908,17 @@ async function main() {
         log(`salvage failed: ${String(e3?.message || e3).slice(0, 160)}`)
       }
     }
-    if (salvaged) {
+    let _salvageProof = null
+    if (salvaged && channelId) _salvageProof = await _settleProof(channelId)
+    const _salvageOk = Boolean(salvaged && ((_salvageProof && _salvageProof.closed) ||
+      (salvaged && typeof salvaged.txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(salvaged.txHash))))
+    if (salvaged && !_salvageOk) log('salvage returned without a finalized Closed state / txHash — not counting as ok')
+    if (_salvageOk) {
       out({
         ok: true, mode: 'offer-session-salvage', ms: Date.now() - started,
         gn: String(session.aggregateGn()), turnsVerified: session.turnsVerified(),
         channelId: channelId ? u8aToHex(channelId) : null, settlement: salvaged,
+        settleProof: _salvageProof,
         recoveredFrom: String(err?.message || err).slice(0, 200),
       })
     } else {

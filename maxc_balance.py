@@ -29,7 +29,21 @@ BOXES = FLOP + '/boxes.json'
 KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
 LOG = FLOP + '/logs/maxc_balance.log'
 MEM = STATE + '/maxc_boxes.json'
-MAIN_WALLET = (os.environ.get('FLOP_MAIN_NAME') or ((json.load(open('/data/workspace/flop/boxes.json'))[0] or {}).get('name') if os.path.exists('/data/workspace/flop/boxes.json') else '') or 'walletA')
+def _main_wallet_name():
+    """H-10: safe read — bad/missing boxes.json must not crash nor fall back to a placeholder."""
+    n = os.environ.get('FLOP_MAIN_NAME') or ''
+    if n:
+        return str(n)
+    try:
+        b = json.load(open('/data/workspace/flop/boxes.json'))
+        if isinstance(b, list) and b and (b[0] or {}).get('name'):
+            return str(b[0]['name'])
+    except Exception:
+        pass
+    return ''
+
+
+MAIN_WALLET = _main_wallet_name()
 
 BASE_MAIN, BASE_BOX = 50, 30
 CAP_MAIN, CAP_BOX = 70, 48

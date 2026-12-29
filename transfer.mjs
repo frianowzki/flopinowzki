@@ -24,7 +24,9 @@ const keystorePath = flag('keystore', 'wallets/my-wallet.json')
 const to = flag('to')
 const amountRaw = flag('amount', '0')
 const rpc = process.env.FLOP_RPC || 'wss://testnet.flop.network'
-const TX_TIMEOUT_MS = Number(process.env.FLOP_TX_TIMEOUT_SECONDS || 180) * 1000
+// H-13: a bad env (abc / 0 / negative) must not create a 0ms race timer
+const _tts = Number(process.env.FLOP_TX_TIMEOUT_SECONDS || 180)
+const TX_TIMEOUT_MS = (Number.isFinite(_tts) && _tts > 0 ? Math.min(3600, Math.max(10, _tts)) : 180) * 1000
 
 if (!to || !(Number(amountRaw) > 0)) {
   console.error('usage: node transfer.mjs --keystore K --to ADDRESS --amount FLOP [--dry-run]')
@@ -94,7 +96,7 @@ try {
   }
 } catch (e) {
   // a throw inside try used to skip the disconnect; now the socket is closed after the report
-  console.error(`transfer: ${String(e.message).slice(0, 120)}`)
+  console.error(`transfer: ${String(e.message).slice(0, 300)}`)
   code = 1
 } finally {
   try { await api?.disconnect() } catch {}

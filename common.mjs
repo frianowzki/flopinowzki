@@ -157,8 +157,16 @@ function readLock(file) {
 
 const HELD_TOKENS = new Map()   // lock file -> owner token (F-01: token, not just pid)
 
+// H-5: key the lock on the wallet's KEYSTORE, not the config label — two configs naming the same
+// keystore differently (or one config with a renamed label) must share one lock
+function lockKey(w) {
+  const ks = String(w.keystore || w.keystorePath || '')
+  const base = ks ? ks.split(/[\\/]/).pop() : ''
+  return base || w.name
+}
+
 export function takeLock(w, name) {
-  const file = join(w.dir, `.${name}-${w.name}.lock`)
+  const file = join(w.dir, `.${name}-${lockKey(w)}.lock`)
   const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 10)}`
   const create = () => { writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now(), token }), { flag: 'wx' }); HELD_TOKENS.set(file, token) }
 
@@ -197,7 +205,7 @@ export function dropLock(w, name) {
   // only the owner may delete the lock: a non-owner dropping it would hand the wallet to a
   // second process while the first is still working. F-01: match the owner token when the lock
   // carries one (a recycled pid cannot pass the token check).
-  const file = join(w.dir, `.${name}-${w.name}.lock`)
+  const file = join(w.dir, `.${name}-${lockKey(w)}.lock`)
   try {
     const token = HELD_TOKENS.get(file)
     if (token) {

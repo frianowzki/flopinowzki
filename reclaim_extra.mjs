@@ -111,7 +111,12 @@ async function main() {
   for (const id of ids) {
     try {
       // refresh the multiplier per channel (it moves with congestion)
-      try { const _m = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18; if (Number.isFinite(_m) && _m > 0) { mult = _m; feeEst = BASE_OPEN_FLOP * _m } } catch {}
+      // H-12: a failed multiplier refresh must not silently keep the stale value
+      try {
+        const _m = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18
+        if (!Number.isFinite(_m) || _m <= 0) throw new Error('bad mult')
+        mult = _m; feeEst = BASE_OPEN_FLOP * _m
+      } catch { out({ ok: false, channel: id, code: 'FEE_MULT_STALE', message: 'multiplier refresh failed — skipping channel' }); continue }
       const raw = await api.query.computeChannel.channels(id)
       if (!raw || raw.isNone) { out({ ok: false, channel: id, code: 'NOT_FOUND' }); continue }
       const j = raw.toJSON()
@@ -209,6 +214,7 @@ async function main() {
         res.retried = true
       }
       out({ channel: id, state, call, escrowFlop, ...res })
+      if (res && res.code === 'IN_BLOCK_UNFINALIZED') process.exitCode = 3
     } catch (e) {
       out({ ok: false, channel: id, code: 'ERR', message: String(e?.message || e).slice(0, 180) })
     }

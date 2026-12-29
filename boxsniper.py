@@ -8,6 +8,19 @@ Config via env (defaults are for the main wallet):
   SNIPER_MODEL (default qwen/qwen3-14b), SNIPER_RPC.
 """
 import json, time, urllib.request, subprocess, os, random
+
+def _max_escrow_cap():
+    # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
+    try:
+        v = MAX_ESCROW_FLOP
+    except (TypeError, ValueError):
+        return 50.0
+    if v != v or v in (float('inf'), float('-inf')) or v <= 0:
+        return 50.0
+    return min(v, 1000.0)
+
+
+MAX_ESCROW_FLOP = _max_escrow_cap()
 from concurrent.futures import ThreadPoolExecutor
 os.environ.pop('FLOP_KEY_PASSWORD', None)  # password goes via --passfile, never env
 
@@ -79,9 +92,13 @@ def active_blocked():
     except Exception:
         return False
 def bypass_slots():
-    # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit
+    # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit.
+    # H-9: an inactive bypass (active:false) counts as 0 whatever slots says
     try:
-        return int(((_haul().get('bypass') or {}).get('slots')) or 0)
+        b = _haul().get('bypass') or {}
+        if not b.get('active'):
+            return 0
+        return int(b.get('slots') or 0)
     except Exception:
         return 0
 MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
@@ -521,7 +538,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(float(os.environ.get('SNIPER_MAX_ESCROW_FLOP', '50')), max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))

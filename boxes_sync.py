@@ -153,14 +153,19 @@ def main():
                 for dst in diff:
                     b64 = base64.b64encode(open(FILES[dst], 'rb').read()).decode()
                     # chunk the payload: instabox exec rejects commands > 65536 bytes (session_offer.mjs is 48 KB -> 65 KB b64)
-                    _tmp = dst + '.b64'
-                    sh(sb, api_key, 'rm -f ' + _tmp)
+                    _tmp = '%s.b64.%d' % (dst, os.getpid())
+                    _new = dst + '.new'
+                    sh(sb, api_key, 'rm -f ' + _tmp + ' ' + _new)
                     for _i in range(0, len(b64), 30000):
                         sh(sb, api_key, "printf '%s' " + b64[_i:_i + 30000] + " >> " + _tmp)
-                    out = sh(sb, api_key, 'base64 -d ' + _tmp + ' > ' + dst + ' && rm -f ' + _tmp + ' && echo ok')
-                    if out.strip().splitlines()[-1:] == ['ok']:
+                    # H-1: decode to a NEW file, verify its md5 before touching dst, then atomic mv.
+                    # (the old code wrote `> dst` in place: a partial/truncated b64 left a broken file)
+                    out = sh(sb, api_key, 'base64 -d ' + _tmp + ' > ' + _new + ' ; md5sum ' + _new + " 2>/dev/null | cut -d' ' -f1")
+                    got = out.strip().splitlines()[-1].strip() if out.strip() else ''
+                    if got == lmd5[dst] and sh(sb, api_key, 'mv -f ' + _new + ' ' + dst + ' && rm -f ' + _tmp + ' && echo ok').strip().splitlines()[-1:] == ['ok']:
                         row['pushed'].append(os.path.basename(dst))
                     else:
+                        sh(sb, api_key, 'rm -f ' + _tmp + ' ' + _new)
                         row.setdefault('push_failed', []).append(os.path.basename(dst))
                 if row.get('push_failed'):
                     # A-H11: never restart a box on a partial/failed push

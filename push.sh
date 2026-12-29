@@ -62,7 +62,12 @@ if [ ! -f ready-miners.json ] || [ "$(find ready-miners.json -mmin +10 2>/dev/nu
   node scan.mjs --config "$CFG" >/dev/null 2>&1 || echo "  scan failed, using the old list"
 fi
 
+# C-H2: the fee floor used to overwrite ESCROW permanently and ignore the cap. Keep the caller's
+# escrow as the base, reset every round, and let the floor only lift it up to ESCROW_CAP.
+ESCROW0=$ESCROW
+ESCROW_CAP=${FLOP_MAX_ESCROW:-$ESCROW0}
 for i in $(seq 1 "$ROUNDS"); do
+  ESCROW=$ESCROW0
   # The chain multiplies every fee by transactionPayment.nextFeeMultiplier. At 58x a small channel
   # costs almost its escrow to open and miners stop serving small escrows at all, so the cheapest
   # move is to wait: a failed session costs about one successful one. fees.mjs also reports the
@@ -71,11 +76,20 @@ for i in $(seq 1 "$ROUNDS"); do
   feemult=$(printf '%s' "$feeinfo" | awk '{print $1}')
   feemode=$(printf '%s' "$feeinfo" | awk '{print $2}')
   feefloor=$(printf '%s' "$feeinfo" | awk '{print $3}')
-  if [ "${feemode:-unknown}" = "wait" ]; then
-    echo "fee gate: multiplier ${feemult}x is above ${FLOP_MAX_FEE_MULT:-30}x - no new session this round"
-    break
-  fi
+  case "${feemode:-unknown}" in
+    wait)
+      echo "fee gate: multiplier ${feemult}x is above the fee limit - no new session this round"
+      break;;
+    unknown)
+      # C-H2: an unreadable multiplier is fail-CLOSED (fees.mjs --gate does the same)
+      echo "fee gate: fee multiplier unknown - no new session this round"
+      break;;
+  esac
   if [ -n "${feefloor:-}" ] && awk "BEGIN{exit !($feefloor > $ESCROW)}"; then
+    if awk "BEGIN{exit !($feefloor > $ESCROW_CAP)}"; then
+      echo "fee floor $feefloor is above the escrow cap $ESCROW_CAP - no new session this round"
+      break
+    fi
     echo "escrow $ESCROW is below the ${feemode} fee floor - raising to $feefloor"
     ESCROW=$feefloor
   fi
@@ -105,6 +119,8 @@ for i in $(seq 1 "$ROUNDS"); do
 
   settled=0
   case "$out" in *'"ok":true'*) settled=1;; esac
+  # C-2: an UNKNOWN outcome may still have opened a channel — stop the rounds and reconcile
+  case "$out" in *'"code":"UNKNOWN"'*) echo "  UNKNOWN outcome — stopping rounds to reconcile"; break;; esac
 
   # "cooperative settlement outcome unknown" describes the client's confirmation, not the chain:
   # the payment and the voucher mint have been observed to land anyway. Ask the chain before

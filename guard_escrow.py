@@ -38,13 +38,20 @@ def main():
             cur = open(OV).read().strip()
         except Exception:
             cur = ''
-        if cur != '12':
+        # H-8: never overwrite a MANUAL override (one not owned by the guard)
+        try:
+            owned = (not os.path.exists(OV)) or (os.path.exists(OV + '.owner') and open(OV + '.owner').read().strip() == 'guard')
+        except Exception:
+            owned = False
+        if cur != '12' and owned:
             open(OV, 'w').write('12')
             try:
                 open(OV + '.owner', 'w').write('guard')
             except Exception:
                 pass
             log('TooManyActiveReservations x%d in 5m -> set maxc override 12 (main/box capped)' % hits)
+        elif cur and cur != '12':
+            log('TooManyActiveReservations x%d in 5m -> manual override %s kept (not touched)' % (hits, cur))
     else:
         # A-H10: only clear an override the GUARD installed — a manual operator override stays
         try:

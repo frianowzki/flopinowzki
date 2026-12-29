@@ -25,13 +25,21 @@ export function acquireWalletFlock(address, timeoutMs = 3000) {
     let done = false
     const finish = (v) => { if (!done) { done = true; clearTimeout(t); resolve(v) } }
     const t = setTimeout(() => { try { cp.kill('SIGKILL') } catch {} ; finish(null) }, timeoutMs)
+    let released = false
+    let exited = false
+    cp.on('exit', () => { exited = true })
     cp.stdout.on('data', (d) => {
       buf += d.toString()
       if (buf.includes('READY')) {
         try { writeFileSync(path + '.pid', String(process.pid)) } catch {}
         finish({
           path,
+          // C-4: the kernel lock lives exactly as long as this helper process. If it dies (OOM,
+          // kill), we no longer hold the lock — callers must be able to tell.
+          isAlive: () => !released && !exited && cp.exitCode === null,
           release: () => {
+            if (released) return
+            released = true
             try { cp.stdin.end() } catch {}
             try { cp.kill('SIGTERM') } catch {}
           },

@@ -852,7 +852,7 @@ function wallets(){
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
     const acctUrl='https://testnet.flopscan.io/account/'+encodeURIComponent(w.addr||'');
-    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><button class="wedit" type="button" title="rename label" onclick="renameWallet('${esc(w.addr)}', event)">✎</button></div>
+    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><button class="wedit" type="button" title="rename label" data-addr="${esc(w.addr)}" onclick="renameWallet(this.dataset.addr, event)">✎</button></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wrows">
@@ -1375,7 +1375,7 @@ function renderBoard(){
     if (lb.rate) info += ` · ${lb.rate} p/s`;
     if (lb.etaMin!=null) info += lb.etaMin>=60 ? ` · ETA ~${(lb.etaMin/60).toFixed(1)}h` : ` · ETA ~${lb.etaMin}m`;
     sb.innerHTML=`<div class="scan"><span>${info}</span><div class="track"><i style="width:${lb.progress}%"></i></div></div>`;
-  } else if (lb.partial && lb.note) sb.innerHTML=`<div class="scan"><span>⚠ ${lb.note}</span></div>`;
+  } else if (lb.partial && lb.note) sb.innerHTML=`<div class="scan"><span>⚠ ${esc(lb.note)}</span></div>`;
   else sb.innerHTML='';
   const tb=$('lbody');
   if(!rows.length){ tb.innerHTML='<tr><td colspan="5" class="empty">top 1000 builds when the full-chain scan finishes</td></tr>'; return; }

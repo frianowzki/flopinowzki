@@ -118,6 +118,7 @@ try {
     }
     let executed = 0
     let submitted = 0
+    let unknowns = 0
     const fails = []
     let queue = plan.slice()
 
@@ -158,7 +159,10 @@ try {
         executed++
         return true
       } catch (e) {
-        fails.push({ address: p && p.address ? p.address : '?', error: String(e.message).slice(0, 90) })
+        const _m = String(e && e.message || e)
+        fails.push({ address: p && p.address ? p.address : '?', error: _m.slice(0, 90) })
+        // H-13: a TIMEOUT means the tx may still be in flight — never retry it (double send)
+        if (/_?timeout/i.test(_m)) return 'unknown'
         return false
       }
     }
@@ -174,8 +178,9 @@ try {
           if (Date.now() - lastFeeCheck > 30000) await refreshFee()
           const ok = await sendOne(p)
           if (HTTPMODE) await new Promise((r) => setTimeout(r, 1000)) // ~4 tx/s: a burst gets evicted from the pool
-          if (!ok) retry.push(p)
-          const done = executed + retry.length
+          if (ok === 'unknown') unknowns++
+          else if (!ok) retry.push(p)
+          const done = executed + submitted + unknowns + retry.length
           if (done % 500 === 0) console.error(`pass ${pass}: ${done}/${plan.length} ok=${executed} retry=${retry.length} fee=${feeNow.toFixed(4)}`)
         }
       }))
@@ -188,7 +193,7 @@ try {
     }
     const why = {}
     for (const f of fails) why[f.error] = (why[f.error] || 0) + 1
-    out({ executed, submittedHttp: submitted, failed: queue.length, total: plan.length, feeNow, reasons: why, failedSample: fails.slice(0, 10) })
+    out({ executed, submittedHttp: submitted, unknown: unknowns, failed: queue.length, total: plan.length, feeNow, reasons: why, failedSample: fails.slice(0, 10) })
 
   }
 } catch (e) {
