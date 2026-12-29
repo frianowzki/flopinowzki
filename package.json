@@ -11,7 +11,7 @@
     "spend": "node spend.mjs --config config.json",
     "reclaim": "node reclaim.mjs --config config.json",
     "farm": "node farm.mjs --config config.json",
-    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs",
+    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs && node tests/sdk-tip-patch.test.mjs",
     "test:state": "node tests/state-lock.test.mjs",
     "test:proof": "node tests/proof.diff.test.mjs",
     "test:money": "node tests/money.test.mjs",
@@ -20,7 +20,8 @@
     "cycle": "./cycle.sh",
     "daily": "./dailyclaim.sh",
     "watch": "./walletwatch.sh",
-    "postinstall": "node sdk_tip_patch.mjs ./node_modules/@flop-labs/sdk/dist/transaction-signer.js"
+    "postinstall": "node sdk_tip_patch.mjs ./node_modules/@flop-labs/sdk/dist/transaction-signer.js",
+    "test:tip": "node tests/sdk-tip-patch.test.mjs"
   },
   "dependencies": {
     "@flop-labs/sdk": "^0.18.0",
