@@ -40,9 +40,10 @@ const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
 // agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
 // a burst of parallel claims from one IP is what triggered Cloudflare 1015; sequential by default
-const CLAIM_CONC = Math.max(1, Number(cfg.claimConcurrency || 1))
+const _numOr = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d }
+const CLAIM_CONC = Math.max(1, _numOr(cfg.claimConcurrency, 1))
 // and a floor between requests, because 503s count against the edge budget too
-const MIN_GAP_MS = Math.max(5, Number(cfg.claimGapSeconds || 20)) * 1000
+const MIN_GAP_MS = Math.max(5, _numOr(cfg.claimGapSeconds, 20)) * 1000  // F-04: NaN gap used to disable spacing
 let lastRequestAt = 0
 
 const MIN_HOURS = Number.isFinite(Number(cfg.claimMinHours)) ? Math.max(0, Number(cfg.claimMinHours)) : 0

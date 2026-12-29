@@ -98,7 +98,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r))
 base = `http://127.0.0.1:${server.address().port}`
 
 // ---------- 1. spend: a settled session ----------
-writeFileSync(join(dir, 'session.mjs'), `console.log(JSON.stringify({ok:true,channelId:'0x'+'ab'.repeat(32),state:'cooperative',settlement:{aggregateGn:'1000'}}))\n`)
+writeFileSync(join(dir, 'session.mjs'), `console.log(JSON.stringify({ok:true,channelId:'0x'+'ab'.repeat(32),state:'cooperative',settlement:{aggregateGn:'1000',txHash:'0x'+'cd'.repeat(32)}}))\n`)
 const cfg = {
   rpc: 'wss://testnet.flop.network', models: ['qwen/qwen3-14b'], escrow: 1, escrowMax: 1,
   tokens: 32, sessionTimeout: 30, pauseSeconds: 1, maxTriesPerRound: 1, requireBalance: false,

@@ -33,13 +33,15 @@ const MODEL_CFG = Array.isArray(cfg.models) && cfg.models.length
 // "auto" = ask the directories which models have a live worker right now, best score first
 const AUTO = MODEL_CFG.length === 1 && /^auto$/i.test(String(MODEL_CFG[0]))
 const MODEL_RANK = cfg.modelRank || ['32b', '14b', '8b', '4b']
-const ESCROW = Number(cfg.escrow || 10)
-const FEE_CEILING = Number(cfg.feeCeiling || 100)
-const ESCROW_MAX = Number(cfg.escrowMax || 10)
-const TOKENS = Number(cfg.tokens || 1024)
-const TIMEOUT = Number(cfg.sessionTimeout || 1800)
+// C8 (audit 26-P1B): a non-numeric config value must fall back to the safe default, never NaN
+const numOr = (v, d) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d }
+const ESCROW = numOr(cfg.escrow, 10)
+const FEE_CEILING = numOr(cfg.feeCeiling, 100)
+const ESCROW_MAX = numOr(cfg.escrowMax, 10)
+const TOKENS = numOr(cfg.tokens, 1024)
+const TIMEOUT = numOr(cfg.sessionTimeout, 1800)
 const RPC = cfg.rpc || 'wss://testnet.flop.network'
-const PAUSE = Number(cfg.pauseSeconds || 30)
+const PAUSE = numOr(cfg.pauseSeconds, 30)
 // one round must NOT keep opening sessions until the pool is exhausted: every attempt pays a fee
 // even when the miner never produces compute, so a round is capped (default 3 tries)
 const MAX_TRIES = Math.max(1, Number(cfg.maxTriesPerRound || 3))
@@ -185,6 +187,9 @@ async function tryModel(w, model, usable, fails) {
     const escrow = Math.min(ESCROW_MAX, Math.max(ESCROW, Number.isFinite(m.floor) ? m.floor : ESCROW))
     log(w, 'spend', `session on ${m.endpoint} escrow ${escrow} (floor ${m.floor}) tokens ${TOKENS}`)
     const prompt = cfg.prompt || PROMPTS[Math.floor(Math.random() * PROMPTS.length)]
+    // C2: persist the intent BEFORE paying, so a crash mid-session is reconcilable
+    const _intent = { at: Date.now(), miner: m.miner, endpoint: m.endpoint, model: m.model || model, escrow, state: 'INTENT' }
+    writeState(w, 'intent', _intent)
     const r = await run(process.execPath, [join(HERE, 'session.mjs'),
       '--keystore', w.keystore, '--miner', m.miner, '--endpoint', m.endpoint,
       '--model', m.model || model, '--escrow', String(escrow), '--max-tokens', String(TOKENS),
@@ -203,7 +208,11 @@ async function tryModel(w, model, usable, fails) {
       if (!t.startsWith('{')) continue
       try { result = JSON.parse(t); break } catch { /* keep looking */ }
     }
-    const settled = Boolean(result && result.ok && (result.settlement || /cooperative|settled/i.test(String(result.state || ''))))
+    const _sh = result && result.settlement && result.settlement.txHash
+    const settled = Boolean(result && result.ok && typeof _sh === 'string' && /^0x[0-9a-f]{64}$/i.test(_sh))
+    writeState(w, 'intent', { ..._intent, state: settled ? 'SETTLED' : 'UNKNOWN', txHash: settled ? _sh : null,
+      channelId: (result && result.channelId) || null, at: Date.now() })
+    if (result && result.ok && !settled) log(w, 'spend', 'ok:true without a settle txHash — counted as NOT settled (C1)')
     const key = `${model}:${m.miner}`
     fails[key] = settled ? 0 : (fails[key] || 0) + 1
     st.fails = fails
