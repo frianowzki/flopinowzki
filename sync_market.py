@@ -21,7 +21,7 @@ DOCTOR = 'https://flop-miner-doctor.vercel.app'
 WALLET = os.environ.get('FLOP_WALLET', '')
 if not WALLET:
     try:
-        WALLET = json.load(open(FLOP + '/wallet.json')).get('address', '')
+        WALLET = json.load(open(FLOP + '/boxes.json'))[0].get('address', '')
     except Exception:
         pass
 UA = {'user-agent': 'flopsync/1.0'}

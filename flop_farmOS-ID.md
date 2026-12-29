@@ -679,6 +679,7 @@ saldo sisa            : ~200 FLOP
 | 37 | Setelah `transfer_failed`, claim macet selamanya | receipt mati disimpan dan di-poll ulang terus | receipt dihapus + nonce dirotasi |
 | 38 | Claim yang sudah di-`202` hilang saat restart | receipt tidak di-resume di awal siklus | receipt tersimpan di-poll lebih dulu |
 | 39 | Claim tanpa lock: dua claimer menabrak nonce yang sama | tidak ada `takeLock` di `claim.mjs` | lock per wallet, `dropLock` hanya oleh pemilik |
+| 40 | Multi-wallet di satu folder berbagi state/log/lock | identitas wallet = folder keystore | nama file memuat nama wallet |
 | 41 | Body response timeout → seluruh proses mati | `r.text()` di luar `try` | dibungkus |
 | 42 | `Retry-After` berupa tanggal → `NaN` → poll tiap 1 ms | `Number(header)` | parser detik/tanggal + lantai 5 s |
 | 43 | Proxy bisa terlewat saat dua request bersamaan | flag "tried" di-set sebelum `await import` | promise dibagi + agent di-cache per URL |

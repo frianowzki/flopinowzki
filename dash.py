@@ -955,17 +955,15 @@ JOB_LOG = {"job": LOGS + "/spend-sdk.log", "cli": LOGS + "/spend-run.log",
 
 BOARD_HTML = WORK + "/board.html"
 LEADERBOARD_FILE = WORK + "/leaderboard.json"
+BOXES_FILE = WORK + "/boxes.json"
 
 
 def _board_boxes():
-    """Single wallet: the local /api/status server is the only box."""
-    tok = ""
     try:
-        with open(WORK + "/dash.token", "r", encoding="utf-8") as fh:
-            tok = fh.read().strip()
+        with open(BOXES_FILE, "r", encoding="utf-8") as fh:
+            return json.load(fh)
     except Exception:
-        pass
-    return [{"name": "main", "url": "http://127.0.0.1:3000", "token": tok}]
+        return []
 
 
 def _board_name(box):
@@ -1016,7 +1014,7 @@ def _ingest_rows():
 
 
 def _board_collect():
-    """One round-trip to the local wallet host: /api/status + /api/settled."""
+    """One round-trip to the 4 boxes (parallel): /api/status + /api/settled (they cache internally)."""
     boxes = _board_boxes()
     ing = _ingest_rows()
     now_ms = int(time.time() * 1000)
@@ -1238,7 +1236,10 @@ def _traffic_leaderboard(our):
                 out.append(row)
                 seen.add(a)
             # our live overlay
-            bx = _board_boxes()
+            try:
+                bx = json.load(open(WORK + "/boxes.json"))
+            except Exception:
+                bx = []
             _ov = {}
             def _grab(item):
                 a2, n2 = item
@@ -1321,7 +1322,7 @@ def _top100_leaderboard(our):
     miners = conv(mn)
     # live overlay for our wallets (the scan db lags behind settled log numbers)
     try:
-        bx = _board_boxes()
+        bx = json.load(open(WORK + "/boxes.json"))
         live = {}
         for b2 in bx:
             try:
@@ -1382,15 +1383,18 @@ def _board_leaderboard(our):
     try:
         if True:
             _tk = ""
-            _tk = _board_boxes()[0].get("token", "") or ""
+            try:
+                _tk = json.load(open(BOXES_FILE))[0].get("token", "") or ""
+            except Exception:
+                pass
             st = json.load(urllib.request.urlopen("http://127.0.0.1:3000/api/status" + ("?t=" + urllib.parse.quote(_tk) if _tk else ""), timeout=8))
             lv = float(st.get("vouchers") or 0)
             if lv > 0:
                 for r in lb.get("agents") or []:
-                    if r.get("ours"):
+                    if r.get("ours") == "walletA":
                         r["voucher_scan"] = r.get("voucher")
                         r["voucher"] = round(lv, 2)
-                lb["note"] = "scan partial — wallet live %.2f vouchers" % lv
+                lb["note"] = "scan partial — walletA live %.2f vouchers" % lv
     except Exception:
         pass
     sp = _board_scan_progress()

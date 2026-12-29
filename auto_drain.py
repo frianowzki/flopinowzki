@@ -18,6 +18,7 @@ import time
 import urllib.request
 
 FLOP = '/data/workspace/flop'
+BOXES = FLOP + '/boxes.json'
 LOG = FLOP + '/logs/auto_drain.log'
 TARGET = int(os.environ.get('AUTO_DRAIN_TARGET', '45'))
 KS = os.environ.get('AUTO_DRAIN_KS', FLOP + '/wallet.json')
