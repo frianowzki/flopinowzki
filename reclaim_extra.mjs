@@ -153,7 +153,8 @@ async function main() {
         const tx = api.tx.computeChannel[call](id)
         const tipNow = TIP_FLOP > 0 ? tipPlanck(TIP_FLOP * attempt) : 0n
         res = await new Promise((resolve) => {
-          const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), 30000)
+          let inBlock = null
+          const timer = setTimeout(() => resolve(inBlock ? { code: 'IN_BLOCK_UNFINALIZED', txHash: inBlock.hash, block: inBlock.block } : { code: 'WAIT_TIMEOUT' }), 30000)
           const onEvent = ({ status, dispatchError, txHash }) => {
             if (dispatchError) {
               let msg = dispatchError.toString()
@@ -163,9 +164,11 @@ async function main() {
               }
               clearTimeout(timer)
               resolve({ code: msg.includes('SessionNotExpired') ? 'NOT_EXPIRED' : 'DISPATCH_ERROR', message: msg, txHash: txHash.toHex() })
-            } else if (status.isInBlock || status.isFinalized) {
+            } else if (status.isInBlock) {
+              inBlock = { hash: txHash.toHex(), block: status.asInBlock.toHex() }
+            } else if (status.isFinalized) {
               clearTimeout(timer)
-              resolve({ ok: true, txHash: txHash.toHex(), block: status.isInBlock ? status.asInBlock.toHex() : status.asFinalized.toHex() })
+              resolve({ ok: true, txHash: txHash.toHex(), block: status.asFinalized.toHex() })
             }
           }
           // always the SDK signer (no tip juggling: a same-nonce priority war only makes the pool worse)

@@ -299,7 +299,7 @@ bentuk valid, sepuluh pemalsuan, dan tiga kasus salah target.
 
 `tests/money.test.mjs` menjalankan script asli terhadap faucet dan miner lokal: sesi settle,
 sesi gagal (strike + cap putaran), endpoint palsu, penanganan claim 503/409/202, dan sapuan
-reclaim. `.github/workflows/test.yml` menjalankan suite di Node 20 dan 22 setiap push.
+reclaim. `.github/workflows/test.yml` menjalankan suite di Node 22 dan 24 setiap push.
 
 ---
 

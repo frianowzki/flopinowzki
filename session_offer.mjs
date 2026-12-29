@@ -121,8 +121,12 @@ async function main() {
     const durationSec = Number(flag('duration', '1200'))
     const feeCeiling = Number(flag('fee-ceiling', '120'))
     const timeoutMs = Number(flag('timeout', '2100')) * 1000
-    const password = process.env.FLOP_KEY_PASSWORD
-    if (!password) throw new Error('FLOP_KEY_PASSWORD missing')
+    let password = process.env.FLOP_KEY_PASSWORD
+    const _pf = flag('passfile', process.env.FLOP_PASSFILE || '')
+    if (!password && _pf) {
+      try { password = readFileSync(_pf, 'utf8').trim() } catch (e) { throw new Error('cannot read --passfile: ' + _pf) }
+    }
+    if (!password) throw new Error('FLOP_KEY_PASSWORD missing (or pass --passfile)')
 
     const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
     const account = keyring.addFromJson(JSON.parse(readFileSync(flag('keystore', 'my-wallet.json'), 'utf8')))
@@ -402,7 +406,7 @@ async function main() {
       const base = full ? tips[tips.length - 1] : tips[Math.min(tips.length - 1, Math.floor(0.90 * tips.length))]
       let tip = base + base / 20n + 1n
       const floor = 56000000000000000n
-      const _capFlop = Number(process.env.FLOP_TIP_CAP_OPEN || '0.15')
+      const _capFlop = Number(process.env.FLOP_TIP_CAP_OPEN || '0.06')
       const _capBase = BigInt(Math.max(1, Math.round(_capFlop * 1e6))) * 10n ** 12n
       const cap = full ? _capBase * 4n : _capBase
       if (tip < floor) tip = floor

@@ -49,5 +49,8 @@
     "compute",
     "voucher",
     "reclaim"
-  ]
+  ],
+  "engines": {
+    "node": ">=22"
+  }
 }

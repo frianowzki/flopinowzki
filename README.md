@@ -301,7 +301,7 @@ eight valid shapes, ten tamperings and three expected-mismatch cases.
 
 `tests/money.test.mjs` drives the real scripts against a local faucet and miner: a settled
 session, a failed session (strike + round cap), a forged endpoint, 503/409/202 claim handling,
-and a reclaim sweep. `.github/workflows/test.yml` runs the suite on Node 20 and 22 per push.
+and a reclaim sweep. `.github/workflows/test.yml` runs the suite on Node 22 and 24 per push.
 
 ---
 
