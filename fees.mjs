@@ -16,7 +16,7 @@
 //   node fees.mjs --json     -> {"multiplier":52.31,"mode":"high","floorFlop":3.3,"reserveFrac":0.4,...}
 //   node fees.mjs --gate     -> exit 0 when a session may open, exit 3 when it should wait
 //
-// Settings (all optional): FLOP_MAX_FEE_MULT=30 FLOP_HIGH_FEE=45 FLOP_LOW_FEE=20
+// Settings (all optional): FLOP_MAX_FEE_MULT=50 FLOP_HIGH_FEE=45 FLOP_LOW_FEE=20
 //                          FLOP_FLOOR_HIGH=3.3 FLOP_FLOOR_MID=1.5 FLOP_FLOOR_LOW=0.5
 
 import { connectFlopApi, getFlopNetworkProfile } from '@flop-labs/sdk'

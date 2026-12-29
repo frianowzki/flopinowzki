@@ -62,3 +62,17 @@ bad_miners.json
 *.tmp
 prompt-long.txt
 active_*.txt
+# C-M6 runtime files that are written next to the repo and must never be committed
+turn_alert_state.json
+turn_alert_pending.json
+highcap_miners.json
+spend.py
+spend_sdk.py
+claim_job.py
+shoot_loop.sh
+tip_open.txt
+tip_settle.txt
+era_period.txt
+spend-journal.jsonl
+pass.txt
+prompt-vyn*.txt
