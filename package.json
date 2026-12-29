@@ -11,7 +11,7 @@
     "spend": "node spend.mjs --config config.json",
     "reclaim": "node reclaim.mjs --config config.json",
     "farm": "node farm.mjs --config config.json",
-    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs && node tests/session-rules.test.mjs && node tests/sdk-tip-patch.test.mjs && node tests/wallet-lock.test.mjs",
+    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs && node tests/session-rules.test.mjs && node tests/sdk-tip-patch.test.mjs && node tests/wallet-lock.test.mjs && node tests/lock-reclaim.test.mjs && node tests/tips-sync.test.mjs",
     "test:state": "node tests/state-lock.test.mjs",
     "test:proof": "node tests/proof.diff.test.mjs",
     "test:money": "node tests/money.test.mjs",

@@ -145,8 +145,14 @@ except Exception:
     raise SystemExit
 print(d.get("gn") if d.get("gn") is not None else "")' 2>/dev/null)
     mkdir -p "${FLOP_STATE:-.}/logs" 2>/dev/null || true
-    printf '%s gn=%s escrow=%s miner=%s model=%s voucher=%s\n' \
-      "$(date -u +%FT%TZ)" "${gn:-?}" "$ESCROW" "$miner" "$model" "${v0:-?}->${v1:-?}" \
+    chid=$(printf '%s' "$out" | python3 -c 'import sys,json
+try:
+    d = json.load(sys.stdin)
+    print(d.get("channelId") or "")
+except Exception:
+    print("")' 2>/dev/null)
+    printf '%s gn=%s escrow=%s miner=%s model=%s voucher=%s channel=%s\n' \
+      "$(date -u +%FT%TZ)" "${gn:-?}" "$ESCROW" "$miner" "$model" "${v0:-?}->${v1:-?}" "${chid:-?}" \
       >> "${FLOP_STATE:-.}/logs/settlements.log" 2>/dev/null || true
   fi
   if [ "$settled" = "1" ]; then

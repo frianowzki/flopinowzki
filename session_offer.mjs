@@ -17,7 +17,9 @@ import { connectFlopApi, getFlopNetworkProfile, computeChannel } from '@flop-lab
 import { createDirectSessionRuntime } from './node_modules/@flop-labs/sdk/dist/compute-channel/direct-session-chain.js'
 import { requestSessionInfoProof } from './node_modules/@flop-labs/sdk/dist/compute-channel/peer-info.js'
 import { offerFromRow } from './node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js'
-import { isAuthRejected, isPoolDrop1016 } from './session_rules.mjs'
+import { isAuthRejected, isPoolDrop1016, tipCapFlop, TIP_HARD_CAP_FLOP } from './session_rules.mjs'
+import { writeSecretAtomic } from './secure_fs.mjs'
+import { verifyInfoProof } from './proof.mjs'
 import { acquireWalletFlock } from './wallet_lock.mjs'
 
 const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, signOfferAcceptance } = computeChannel
@@ -290,14 +292,12 @@ async function main() {
     // C03: one intent file per (account, offerNonce) so a concurrent session cannot overwrite it
     let intentFile = join(STATE, `sdk-intent-${account.address}-${String(signed.offer.nonce)}.json`)
     {
-      // tmp + rename: writeFileSync mode is ignored when the file already exists
-      const _ip = intentFile
-      writeFileSync(_ip + '.tmp', JSON.stringify({
+      // F-01: unique tmp + O_EXCL + 0600 + fchmod — a pre-existing loose tmp cannot leak the seed
+      writeSecretAtomic(intentFile, JSON.stringify({
         version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
         sessionSeed: u8aToHex(seed), offerNonce: String(signed.offer.nonce), escrow: maxFlop.toString(),
         maxDuration: rt.maxDuration.toString(), turns,
-      }, null, 2), { mode: 0o600 })
-      renameSync(_ip + '.tmp', _ip)
+      }, null, 2))
     }
 
     // pre-open readiness probe (strong): the miner's signed info proof must say ready + same model
@@ -305,13 +305,12 @@ async function main() {
       let okProbe = false, lastErr = ''
       for (let pr = 0; pr < 3 && !okProbe; pr++) {
         try {
-          const { proof } = await requestSessionInfoProof(endpoint, fetch, AbortSignal.timeout(12000), 2)
+          // F-03: the pre-open gate must be the same cryptographic check spend.mjs uses —
+          // ready+hash alone let a static/spoofed JSON pass and opened a channel first
+          const { proof, challenge } = await requestSessionInfoProof(endpoint, fetch, AbortSignal.timeout(12000), 2)
           if (!proof || proof.ready !== true) throw new Error('miner not ready (proof.ready!=true)')
-          const md = proof.model_identity && (proof.model_identity.modelHash || proof.model_identity.model_hash)
-          if (identity && identity.modelHash && md) {
-            const hx = (v) => (typeof v === 'string' ? v : Buffer.from(v).toString('hex')).replace(/^0x/, '').toLowerCase()
-            if (hx(md) !== hx(identity.modelHash)) throw new Error(`proof model mismatch ${hx(md).slice(0,8)} vs ${hx(identity.modelHash).slice(0,8)}`)
-          }
+          const v = await verifyInfoProof(proof, { challenge, miner, model, genesis: u8aToHex(rt.genesisHash) })
+          if (!v.ok) throw new Error(`proof invalid: ${v.reason}`)
           okProbe = true
         } catch (e) { lastErr = String(e?.message || e).slice(0, 90) }
         if (!okProbe) await new Promise((rr) => setTimeout(rr, 2000 * (pr + 1)))
@@ -405,9 +404,13 @@ async function main() {
       const base = full ? tips[tips.length - 1] : tips[Math.min(tips.length - 1, Math.floor(0.90 * tips.length))]
       let tip = base + base / 20n + 1n
       const floor = 56000000000000000n
-      const _capFlop = Number(process.env.FLOP_TIP_CAP_OPEN || '0.06')
+      // A-H2: validated clamp (bad env -> fallback), and the x4 pool-full multiplier is bounded by
+      // the same hard ceiling (before: FLOP_TIP_CAP_OPEN=20 -> 80 FLOP per open)
+      const _capFlop = tipCapFlop(process.env.FLOP_TIP_CAP_OPEN, TIP_HARD_CAP_FLOP)
       const _capBase = BigInt(Math.max(1, Math.round(_capFlop * 1e6))) * 10n ** 12n
-      const cap = full ? _capBase * 4n : _capBase
+      const _hardCap = BigInt(Math.round(TIP_HARD_CAP_FLOP * 1e6)) * 10n ** 12n
+      const _wantCap = full ? _capBase * 4n : _capBase
+      const cap = _wantCap > _hardCap ? _hardCap : _wantCap
       if (tip < floor) tip = floor
       if (tip > cap) tip = cap
       if (full) log(`pool full (${pend.length}) -> top tip ${Number(tip) / 1e18} FLOP`)
@@ -878,6 +881,20 @@ async function main() {
     } else {
       // C04: close the channel even with 0 verified turns so the escrow is not orphaned
       try { if (session && (session.turnsVerified() > 0 || channelId)) await session.close() } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
+      // R-02: channel is open but `session` was never built (info/identity failure) — record it so
+      // the reclaim/drain worker acts on it deterministically instead of relying on a later scan
+      if (!session && channelId) {
+        try {
+          const _f = join(STATE, 'orphan-channels.json')
+          let _l = []
+          try { _l = JSON.parse(readFileSync(_f, 'utf8')) } catch {}
+          if (!Array.isArray(_l)) _l = []
+          _l.push({ channelId: u8aToHex(channelId), at: Date.now(), reason: String(err?.message || err).slice(0, 120) })
+          writeFileSync(_f + '.tmp', JSON.stringify(_l.slice(-200)))
+          renameSync(_f + '.tmp', _f)
+        } catch {}
+        log(`orphan channel ${u8aToHex(channelId).slice(0, 10)} — open without a session, queued for reclaim`)
+      }
       out({
         ok: false, code: err?.code || err?.name || 'ERROR', message: String(err?.message || err).slice(0, 400),
         ms: Date.now() - started, channelId: channelId ? u8aToHex(channelId) : null,

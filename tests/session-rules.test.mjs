@@ -32,7 +32,8 @@ check('dur shortens the window below 1500', allowanceTurnCap(1000, 1200, 1000) =
 // --- tipCapFlop: clamp env ---
 check('default on NaN', tipCapFlop('abc') === 0.06)
 check('default on missing', tipCapFlop(undefined) === 0.06)
-check('clamp above 0.15', tipCapFlop('20') === 0.15)
+check('clamp above 0.25 (hard cap)', tipCapFlop('20') === 0.25)
+check('0.25 kept', tipCapFlop('0.25') === 0.25)
 check('clamp below 0.001', tipCapFlop('-1') === 0.06)
 check('valid 0.06 kept', tipCapFlop('0.06') === 0.06)
 

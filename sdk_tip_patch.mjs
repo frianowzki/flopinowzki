@@ -20,13 +20,18 @@ const neu = `export function signAndSend(tx, account, callback) {
         const isOpen = m.indexOf("openChannel") === 0;
         const t = isOpen
             ? (process.env.FLOP_TIP_OPEN || process.env.FLOP_TX_TIP)
-            : (process.env.FLOP_TIP_SETTLE || process.env.FLOP_TX_TIP || process.env.FLOP_TIP_OPEN);
+            : (process.env.FLOP_TIP_SETTLE || process.env.FLOP_TX_TIP);
         // era whitelist: only power-of-two 4..128 are valid; anything else falls back (never 12)
         const _eraw = Number(isOpen ? (process.env.FLOP_ERA_OPEN || 16) : (process.env.FLOP_ERA || 32));
         const era = [4, 8, 16, 32, 64, 128].includes(_eraw) ? _eraw : (isOpen ? 16 : 32);
         opts = { era };
         try {
-            if (t && String(t).trim() !== "0" && /^[0-9]+$/.test(String(t).trim())) opts.tip = BigInt(String(t).trim());
+            if (t && String(t).trim() !== "0" && /^[0-9]+$/.test(String(t).trim())) {
+                const _cap = 250000000000000000n;   // A-C1 hard ceiling: 0.25 FLOP
+                let _tip = BigInt(String(t).trim());
+                if (_tip > _cap) _tip = _cap;
+                opts.tip = _tip;
+            }
         } catch (e) {}  // bad tip must not drop the era
     } catch (e) { opts = undefined; }
     if (isExternalSigner(account))

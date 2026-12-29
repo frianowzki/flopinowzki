@@ -9,6 +9,7 @@ Writes:
 The oracle is a read-only public endpoint; on failure the last stored values are kept.
 """
 import json
+import math
 import os
 import time
 import urllib.request
@@ -20,18 +21,66 @@ FALLBACK_OPEN = 0.0625
 FALLBACK_SETTLE = 0.1574
 FALLBACK_TIMEOUT = 0.0774
 FALLBACK_EVIDENCE = 0.0586
+# A-C1: the one hard ceiling every path respects. Env/file values cannot exceed it.
+HARD_CAP = 0.25
+RATCHET_MAX = 1.25   # A-H3: max +25% open tip per sync
 
 
 def planck(flop):
     return str(int(round(float(flop) * 10**18)))
 
 
+def env_float(name, default, lo, hi):
+    """A-H4: a bad env (abc / '' / nan / inf / huge) falls back to default and is clamped."""
+    try:
+        v = float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(v):
+        return default
+    return min(hi, max(lo, v))
+
+
+def num(v, default, hi):
+    """finite, non-negative, capped. Oracle values go through this before any arithmetic."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(x) or x < 0:
+        return default
+    return min(hi, x)
+
+
+def compute_open_tip(oracle_open, gp50, cap, mult, prev):
+    """Pure open-tip policy (A-C1/A-H1/A-H3/A-M1). Returns (final, want, cap_bound)."""
+    g = gp50 if (isinstance(gp50, (int, float)) and math.isfinite(gp50) and gp50 > 0) else 0.0
+    want = max(oracle_open, round(g * mult, 4)) if g else oracle_open
+    if prev and prev > 0:
+        want = min(want, round(prev * RATCHET_MAX, 4))   # no runaway ratchet
+    final = round(min(HARD_CAP, cap, want), 4)
+    return final, round(want, 4), bool(want > min(HARD_CAP, cap))
+
+
+def clean_nums(d):
+    """Drop non-finite / non-numeric leaves so json.dump(allow_nan=False) can never crash mid-write."""
+    if isinstance(d, dict):
+        return {k: clean_nums(v) for k, v in d.items()}
+    if isinstance(d, list):
+        return [clean_nums(v) for v in d]
+    if isinstance(d, float):
+        return d if math.isfinite(d) else None
+    return d
+
+
 def main():
-    rec = None
+    oracle = None
     try:
         req = urllib.request.Request(URL, headers={'user-agent': 'flop-tipsync/1.0'})
         d = json.loads(urllib.request.urlopen(req, timeout=30).read())
-        rec = d.get('recommendedTipsFlop') or {}
+        r = d.get('recommendedTipsFlop')
+        if isinstance(r, dict) and r:
+            oracle = r
         extra = {'global': d.get('globalTipsFlop'), 'untippedInclusionPct': d.get('untippedInclusionPct')}
     except Exception as e:
         extra = {'error': str(e)[:120]}
@@ -40,43 +89,55 @@ def main():
         cur = json.load(open(STATE))
     except Exception:
         pass
-    rec = rec or (cur.get('recommended') if isinstance(cur.get('recommended'), dict) else None) or {}
+    cur_rec = cur.get('recommended') if isinstance(cur.get('recommended'), dict) else {}
+    stale = oracle is None
+    if stale:
+        # A-H5: oracle failed -> keep the last published tip AS-IS (no x4 compounding, no fresh
+        # "at" pretending it is new). Mark stale and exit without rewriting the tip files.
+        out = dict(cur) if isinstance(cur, dict) else {}
+        out.update({'stale': True, 'staleAt': int(time.time()), 'error': extra.get('error')})
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = STATE + '.tmp'
+        json.dump(clean_nums(out), open(tmp, 'w'), indent=2, allow_nan=False)
+        os.replace(tmp, STATE)
+        print(json.dumps({'stale': True, 'error': extra.get('error')}))
+        return
     out = {
         'at': int(time.time()),
+        'stale': False,
         'recommended': {
-            'openChannel': min(0.5, float(rec.get('openChannel') or FALLBACK_OPEN) * 4),  # 4x oracle: open tx must confirm fast, lock is the bottleneck
-            'settle': float(rec.get('settle') or FALLBACK_SETTLE),
-            'timeout': float(rec.get('timeout') or FALLBACK_TIMEOUT),
-            'registerEvidence': float(rec.get('registerEvidence') or FALLBACK_EVIDENCE),
+            # 4x oracle rec for open (lock is the bottleneck), capped
+            'openChannel': min(0.5, num(oracle.get('openChannel'), FALLBACK_OPEN, 0.5) * 4),
+            'settle': num(oracle.get('settle'), FALLBACK_SETTLE, HARD_CAP),
+            'timeout': num(oracle.get('timeout'), FALLBACK_TIMEOUT, HARD_CAP),
+            'registerEvidence': num(oracle.get('registerEvidence'), FALLBACK_EVIDENCE, HARD_CAP),
         },
     }
-    out.update(extra)
-    # pool floor: never tip below the pool median (oracle global p50). A tip under the
-    # median gets outbid/evicted when the pool is deep (2026-12-27 22:00 UTC: 0.0625
-    # rejected 1014 in a 4.5k-deep pool at 100x; pending openChannel p50 0.077 p75 0.15)
+    out.update(clean_nums(extra))
     try:
         gp50 = float((out.get('global') or {}).get('p50') or 0)
     except Exception:
         gp50 = 0.0
-    if gp50 > 0 and out['recommended']['openChannel'] < gp50:
-        out['oracle_openChannel'] = out['recommended']['openChannel']
-        out['recommended']['openChannel'] = round(gp50, 4)
-    _cap = float(os.environ.get('FLOP_TIP_CAP_OPEN', '0.06'))
-    _rec = out['recommended']['openChannel']
-    # pool-median floor with a margin: a tip AT the median ties with half the pool and loses
-    # ties, so aim at p50 * FLOP_TIP_FLOOR_MULT (default 1.5); the cap still bounds it
-    _mult = float(os.environ.get('FLOP_TIP_FLOOR_MULT', '1.5'))
-    _want = max(_rec, round(gp50 * _mult, 4)) if gp50 > 0 else _rec
-    if _want > _cap:
-        out['floorWonCap'] = True
-    out['recommended']['openChannel'] = round(min(_cap, _want), 4)  # cap (env) after floor — 0.15 keeps priority below u64::MAX saturation at 100x
+    if not math.isfinite(gp50) or gp50 < 0:
+        gp50 = 0.0
+    out['oracle_openChannel'] = out['recommended']['openChannel']
+    _cap = env_float('FLOP_TIP_CAP_OPEN', HARD_CAP, 0.001, HARD_CAP)
+    _mult = env_float('FLOP_TIP_FLOOR_MULT', 1.5, 1.0, 2.0)
+    _prev = num(cur_rec.get('openChannel'), 0, HARD_CAP)
+    _final, _want, _capBound = compute_open_tip(out['recommended']['openChannel'], gp50, _cap, _mult, _prev)
+    out['gp50'] = round(gp50, 4)
+    out['wantOpenChannel'] = _want
+    out['capBound'] = _capBound
+    out['recommended']['openChannel'] = _final
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    # A-H4: validate both planck strings BEFORE replacing anything, and refuse NaN/inf in the JSON
+    _pl = [planck(out['recommended']['openChannel']), planck(out['recommended']['settle'])]
     tmp = STATE + '.tmp'
-    json.dump(out, open(tmp, 'w'), indent=2)
+    json.dump(clean_nums(out), open(tmp, 'w'), indent=2, allow_nan=False)
     os.replace(tmp, STATE)
-    for _fn, _v in (('tip_open.txt', out['recommended']['openChannel']), ('tip_settle.txt', out['recommended']['settle'])):
+    for _fn, _p in (('tip_open.txt', _pl[0]), ('tip_settle.txt', _pl[1])):
         _tmp = FLOP + '/' + _fn + '.tmp'
-        open(_tmp, 'w').write(planck(_v))
+        open(_tmp, 'w').write(_p)
         os.replace(_tmp, FLOP + '/' + _fn)
     try:
         sync_rosie()

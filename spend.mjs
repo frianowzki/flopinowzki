@@ -44,7 +44,9 @@ const RPC = cfg.rpc || 'wss://testnet.flop.network'
 const PAUSE = numOr(cfg.pauseSeconds, 30)
 // one round must NOT keep opening sessions until the pool is exhausted: every attempt pays a fee
 // even when the miner never produces compute, so a round is capped (default 3 tries)
-const MAX_TRIES = Math.max(1, Number(cfg.maxTriesPerRound || 3))
+// F-02: Number('three') = NaN and Math.max(1, NaN) = NaN — the cap would vanish silently
+const _mtRaw = Number(cfg.maxTriesPerRound)
+const MAX_TRIES = Number.isFinite(_mtRaw) && _mtRaw >= 1 ? Math.min(50, Math.floor(_mtRaw)) : 3
 // sharding: several workers must not chase the same cheapest miner. Worker i takes the slice
 // where crc32(miner) % shards == i; a slice thinner than 3 candidates falls back to the full pool
 // so a small pool never leaves a worker idle.

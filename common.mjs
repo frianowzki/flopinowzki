@@ -155,9 +155,12 @@ function readLock(file) {
   } catch { return { pid: 0, at: 0 } }
 }
 
+const HELD_TOKENS = new Map()   // lock file -> owner token (F-01: token, not just pid)
+
 export function takeLock(w, name) {
   const file = join(w.dir, `.${name}-${w.name}.lock`)
-  const create = () => writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
+  const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 10)}`
+  const create = () => { writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now(), token }), { flag: 'wx' }); HELD_TOKENS.set(file, token) }
 
   // 'wx' is the only atomic step: two processes starting at the same instant cannot both win.
   // Reading the lock first and deleting it afterwards is what allowed one of them to unlink the
@@ -182,15 +185,28 @@ export function takeLock(w, name) {
     // is a recycled pid and the lock is stale.
     if (alive && Date.now() - at < LOCK_STALE_MS) return false
   }
-  try { unlinkSync(file) } catch {}
+  // F-01: stale takeover must be atomic. rename() is the single atomic winner: only the process
+  // that moved the stale path away may create the new lock; every other contender gets ENOENT.
+  const q = `${file}.stale.${process.pid}.${Date.now()}`
+  try { renameSync(file, q) } catch { return false }
+  try { unlinkSync(q) } catch {}
   try { create(); return true } catch { return false }
 }
 
 export function dropLock(w, name) {
   // only the owner may delete the lock: a non-owner dropping it would hand the wallet to a
-  // second process while the first is still working
+  // second process while the first is still working. F-01: match the owner token when the lock
+  // carries one (a recycled pid cannot pass the token check).
   const file = join(w.dir, `.${name}-${w.name}.lock`)
   try {
+    const token = HELD_TOKENS.get(file)
+    if (token) {
+      const raw = readFileSync(file, 'utf8').trim()
+      let ok = false
+      try { ok = JSON.parse(raw).token === token } catch {}
+      if (ok) { unlinkSync(file); HELD_TOKENS.delete(file) }
+      return
+    }
     if (readLock(file).pid === process.pid) unlinkSync(file)
   } catch {}
 }

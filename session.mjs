@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { connectFlopApi, getFlopNetworkProfile, runDirectSession } from '@flop-labs/sdk'
+import { writeSecretAtomic } from './secure_fs.mjs'
 
 // 90 s: the CLI needed this much to survive slow finality, and the SDK path shares it
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -197,8 +198,7 @@ async function main() {
                 // other's recovery intent, and 0644 left the seed readable by every user
                 mkdirSync(STATE, { recursive: true })
                 const _ip = join(STATE, `sdk-intent-${account.address}.json`)
-                writeFileSync(_ip + '.tmp', JSON.stringify(intent, null, 2), { mode: 0o600 })
-                renameSync(_ip + '.tmp', _ip)
+                writeSecretAtomic(_ip, JSON.stringify(intent, null, 2))
               },
             }
           : {}),

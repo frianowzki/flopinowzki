@@ -25,10 +25,12 @@ export function allowanceTurnCap(snapCap, dur, gnt, blockCap = 1500, durBuffer =
 }
 
 // Tip cap parsing: env may be missing, NaN, negative or absurdly large — clamp to [0.001, 0.15].
+// A-C1: the single hard ceiling for an open tip (FLOP). Every path clamps to this.
+export const TIP_HARD_CAP_FLOP = 0.25
 export function tipCapFlop(raw, fallback = 0.06) {
   const n = Number(raw)
-  if (!Number.isFinite(n) || n <= 0) return fallback
-  return Math.min(0.15, Math.max(0.001, n))
+  if (!Number.isFinite(n) || n <= 0) return Math.min(TIP_HARD_CAP_FLOP, fallback)
+  return Math.min(TIP_HARD_CAP_FLOP, Math.max(0.001, n))
 }
 
 // Mortal-era whitelist (polkadot-js accepts only power-of-two 4..128); 12 is NOT valid.
