@@ -238,73 +238,6 @@ def _open_lock_held():
         pass
     return False
 
-POOL_JOBS = '/data/workspace/flop/state/pool_jobs.jsonl'
-POOL_CONC = os.environ.get('SNIPER_POOL_CONC', '24')
-POOL_SHARDS = os.environ.get('SNIPER_POOL_SHARDS', '4')
-_POOL = {'p': None}
-
-
-class PoolProc:
-    """duck-type Popen: alive until the session's log shows its final JSON result"""
-    def __init__(self, lg):
-        self.lg = lg
-        self.rc = None
-        self.returncode = None
-
-    def poll(self):
-        if self.rc is not None:
-            return self.rc
-        try:
-            t = open(self.lg, errors='ignore').read()
-            if '"ok":' in t:
-                self.rc = 0
-                self.returncode = 0
-        except Exception:
-            pass
-        return self.rc
-
-
-class _ExtProc:
-    def __init__(self, pid):
-        self.pid = pid
-        self.returncode = None
-
-    def poll(self):
-        try:
-            os.kill(self.pid, 0)
-            return None
-        except OSError:
-            self.returncode = 1
-            return 1
-
-
-def ensure_pool():
-    p = _POOL.get('p')
-    if p is not None and p.poll() is None:
-        return p
-    try:
-        _old = int(open('/data/workspace/flop/state/pool.pid').read().strip())
-        if _old > 0:
-            os.kill(_old, 0)
-            _POOL['p'] = _ExtProc(_old)
-            return _POOL['p']
-    except Exception:
-        pass
-    _to = open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'
-    _ts = open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '150000000000000000'
-    env = dict(os.environ, FLOP_KEY_PASSWORD=open('/data/workspace/flop/.keypass').read().strip(),
-               FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=_to, FLOP_TIP_OPEN=_to, FLOP_TIP_SETTLE=_ts)
-    os.makedirs(os.path.dirname(POOL_JOBS), exist_ok=True)
-    err = open('/data/workspace/flop/logs/pool.err', 'a')
-    _POOL['p'] = subprocess.Popen(['node', '/data/workspace/flop/flop_farmOS/pool.mjs',
-                                   '--rpc', 'wss://testnet.flop.network', '--jobs', POOL_JOBS,
-                                   '--concurrency', POOL_CONC, '--shards', POOL_SHARDS,
-                                   '--logdir', '/data/workspace/flop/logs', '--watch', '1', '--pidfile', '/data/workspace/flop/state/pool.pid'],
-                                  env=env, stdout=err, stderr=err, start_new_session=True)
-    log('pool started pid=%d conc=%s shards=%s' % (_POOL['p'].pid, POOL_CONC, POOL_SHARDS))
-    return _POOL['p']
-
-
 def fire(h, o, dur, ep, esc='1.1', turns=None):
     m = o['miner']
     e = ep.get(m)
@@ -316,24 +249,23 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     _hv = _haul().get('long') or {}
     _pfx = _hv.get('prompt') or 'prompt-vyn'
     pf = '/data/workspace/flop/prompts/%s-%d.txt' % (_pfx, random.randint(1, 4)) if _pfx != 'prompt-vyn' else '/data/workspace/flop/prompts/prompt-vyn-%d.txt' % random.randint(1, 4)
-    sid = time.strftime('%H%M%S')
-    lg = '/data/workspace/flop/logs/snipe-%s.log' % sid
-    ensure_pool()
-    args_list = ['--keystore', '/data/workspace/flop/wallet.json',
-                 '--rpc', 'wss://testnet.flop.network', '--indexer', h, '--miner', m, '--endpoint', e,
-                 '--model', model_arg, '--max-tokens', '256', '--turns', str(t),
-                 *(['--policy-index', '1'] if is_deep else []),
-                 '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1',
-                 '--timeout', str(int(max(3400, min(6600, dur * 1.9)))),
-                 '--escrow', str(esc), '--prompt-file', pf]
-    try:
-        open(lg, 'w').close()
-    except Exception:
-        pass
-    with open(POOL_JOBS, 'a') as _jf:
-        _jf.write(json.dumps({'sid': sid, 'args': args_list}) + '\n')
-    log('fire %s dur=%d t=%d%s (pool sid=%s)' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else '', sid))
-    return PoolProc(lg), lg
+    lg = '/data/workspace/flop/logs/snipe-%s.log' % time.strftime('%H%M%S')
+    env = dict(os.environ, FLOP_KEY_PASSWORD=open('/data/workspace/flop/.keypass').read().strip(),
+               NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=448').strip()),
+               FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'),
+               FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
+    cmd = ['node', '/tmp/v4/session_offer.mjs', '--keystore', '/data/workspace/flop/wallet.json',
+           '--rpc', 'wss://testnet.flop.network', '--indexer', h, '--miner', m, '--endpoint', e,
+           '--model', model_arg, '--max-tokens', '256', '--turns', str(t),
+           *(['--policy-index', '1'] if is_deep else []),
+           '--duration', str(dur), '--fee-ceiling', '120', '--wait-capacity', '1', '--timeout', str(int(max(3400, min(6600, dur * 1.9)))),
+           '--escrow', str(esc),
+           '--prompt-file', pf]
+    log('fire %s dur=%d t=%d%s' % (m[:8], dur, t, ' DEEPSEEK' if is_deep else ''))
+    fh = open(lg, 'w')
+    p = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+    fh.close()   # child keeps its duplicated fd
+    return p, lg
 
 def main():
     log('sniper v2 start')
@@ -376,8 +308,6 @@ def main():
         except Exception:
             return 0
     def _mem_cap():
-        if os.environ.get('SNIPER_POOL_CONC'):
-            return max(2, int(POOL_CONC))
         # RAM-aware ceiling: each session_offer node (long 400-turn mode) takes ~350-450 MB; keep >=900 MB free
         try:
             tot = avail = None
@@ -566,7 +496,7 @@ def main():
                                 _wq += 1
                         except Exception:
                             pass
-                    if _wq >= int(os.environ.get('SNIPER_WAITERS', '1')):
+                    if _wq >= 1:
                         if time.time() - LOCK_G[0] > 60:
                             LOCK_G[0] = time.time(); log('open lock held -> skip fire (1 waiter queued)')
                         continue
