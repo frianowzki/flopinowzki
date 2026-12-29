@@ -63,13 +63,13 @@ def main():
         out['recommended']['openChannel'] = round(gp50, 4)
     _cap = float(os.environ.get('FLOP_TIP_CAP_OPEN', '0.06'))
     _rec = out['recommended']['openChannel']
-    # the pool-median floor WINS over the cap when the pool is deeper than the cap (a capped tip
-    # below the median is dead on arrival — 1014 / UNCONFIRMED)
-    if gp50 > _cap:
-        out['recommended']['openChannel'] = round(gp50, 4)
+    # pool-median floor with a margin: a tip AT the median ties with half the pool and loses
+    # ties, so aim at p50 * FLOP_TIP_FLOOR_MULT (default 1.5); the cap still bounds it
+    _mult = float(os.environ.get('FLOP_TIP_FLOOR_MULT', '1.5'))
+    _want = max(_rec, round(gp50 * _mult, 4)) if gp50 > 0 else _rec
+    if _want > _cap:
         out['floorWonCap'] = True
-    else:
-        out['recommended']['openChannel'] = min(_cap, _rec)  # cap (env) after floor — 0.15 keeps priority below u64::MAX saturation at 100x
+    out['recommended']['openChannel'] = round(min(_cap, _want), 4)  # cap (env) after floor — 0.15 keeps priority below u64::MAX saturation at 100x
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
     json.dump(out, open(tmp, 'w'), indent=2)
