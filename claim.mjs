@@ -178,10 +178,18 @@ async function claimOnce(w) {
   }
   if (r.status === 200 || r.status === 202) {
     if (r.status === 200 && !j.receipt && !j.receiptId) {
+      // F-03: a plain-text / unexpected 200 is NOT proof of a grant — keep the nonce and retry
+      const _tx = j.txHash || j.tx_hash
+      const _okFlag = j.success === true || j.granted === true || j.ok === true
+        || (typeof j.status === 'string' && /grant|success|ok|claimed/i.test(j.status))
+      if (!_tx && !_okFlag) {
+        log(w, 'claim', `200 without receipt/txHash/success marker (ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
+        return { r: 'retry' }
+      }
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
       writeState(w, 'claim', st)
-      log(w, 'claim', `200 granted tx=${j.txHash || j.tx_hash || '?'}`)
-      grantOk(w, j.txHash || j.tx_hash, 'accepted')
+      log(w, 'claim', `200 granted tx=${_tx || '?'}`)
+      grantOk(w, _tx, 'accepted')
       return { r: 'granted' }
     }
     const receipt = j.receipt || j.receiptId || st.receipt
