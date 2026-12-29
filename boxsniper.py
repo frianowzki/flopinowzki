@@ -294,7 +294,8 @@ def head():
 
 def _haul():
     try:
-        return json.load(open('/data/workspace/flop/state/haul.json'))
+        # SNIPER_HAUL lets one box run an experimental preset without touching the shared file
+        return json.load(open(os.environ.get('SNIPER_HAUL') or '/data/workspace/flop/state/haul.json'))
     except Exception:
         return {}
 
