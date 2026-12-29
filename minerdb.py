@@ -2,7 +2,7 @@
 """Search the miner database (cap, snap, highcap, endpoint).
 
   python3 minerdb.py              # top 20 by snap_max then cap
-  python3 minerdb.py walletF        # substring match on address
+  python3 minerdb.py 5Example        # substring match on address
   python3 minerdb.py --settled    # only miners with snap_max >= 7900
 """
 import json, sys

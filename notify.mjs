@@ -34,28 +34,14 @@ const text = args.filter((a) => a !== '--html' && a !== '--buttons').join(' ')
 if (!text.trim()) process.exit(0)
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const WAKE_URL = process.env.FLOP_WAKE_URL || ''
-// A pushed card belongs to one box: every button it carries must keep pointing at that box, or a
-// tap on a satellite's card would answer with the main wallet's numbers.
-const IDX = Math.max(0, Number(process.env.FLOP_BOX_INDEX || 0) || 0)
-const BOXES = (() => {
-  try {
-    return JSON.parse(readFileSync(join(STATE, 'boxes.json'), 'utf8'))
-  } catch {
-    return [{ name: 'main' }]
-  }
-})()
-const shortName = (n) => String(n).replace(/\(.*\)/, '').trim().slice(0, 12)
-const selector = BOXES.map((b, i) => [{ text: `${i === IDX ? '• ' : ''}${shortName(b.name)}`, callback_data: `a:home:${i}` }])
+// Single-wallet inline keyboard (same card the bot serves from /menu).
 const KEYBOARD = {
   inline_keyboard: [
-    ...selector,
-    [{ text: '💰 Balance', callback_data: `a:bal:${IDX}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${IDX}` }],
-    [{ text: '🚰 Faucet', callback_data: `a:faucet:${IDX}` }, { text: '⛏ Miners', callback_data: `a:miners:${IDX}` }],
-    [{ text: '✅ Settled', callback_data: `a:settled:${IDX}` }, { text: '⏳ Expired', callback_data: `a:expired:${IDX}` }],
-    [{ text: '📊 Full status', callback_data: `a:status:${IDX}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${IDX}` }],
-    [{ text: '🧮 Tokens', callback_data: `a:calc:${IDX}` }, { text: '🔁 Refresh', callback_data: `a:home:${IDX}` }],
-    ...(WAKE_URL ? [[{ text: '⚡ Wake all boxes', url: WAKE_URL }]] : []),
+    [{ text: '💰 Balance', callback_data: 'a:bal:0' }, { text: '🎟 Vouchers', callback_data: 'a:vou:0' }],
+    [{ text: '🚰 Faucet', callback_data: 'a:faucet:0' }, { text: '⛏ Miners', callback_data: 'a:miners:0' }],
+    [{ text: '✅ Settled', callback_data: 'a:settled:0' }, { text: '⏳ Expired', callback_data: 'a:expired:0' }],
+    [{ text: '📊 Full status', callback_data: 'a:status:0' }, { text: '🧮 Tokens', callback_data: 'a:calc:0' }],
+    [{ text: '🌐 Network', callback_data: 'a:net:0' }, { text: '🔁 Refresh', callback_data: 'a:home:0' }],
   ],
 }
 

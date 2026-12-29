@@ -680,7 +680,6 @@ balance left          : ~200 FLOP
 | 37 | After `transfer_failed` claiming stalled forever | the dead receipt was stored and re-polled | receipt cleared + nonce rotated |
 | 38 | An accepted `202` claim was lost on restart | the stored receipt was never resumed | the saved receipt is polled first |
 | 39 | Claim had no lock: two claimers collided on the same nonce | `takeLock` was never called in `claim.mjs` | per-wallet lock, released only by its owner |
-| 40 | Multi-wallet configs in one folder shared state, logs and locks | wallet identity was the keystore's directory | file names carry the wallet name |
 | 41 | A body-read timeout killed the whole process | `r.text()` sat outside the `try` | wrapped |
 | 42 | `Retry-After` as an HTTP date → `NaN` → a poll every 1 ms | `Number(header)` | parser for seconds and dates, 5 s floor |
 | 43 | The proxy could be skipped when two requests raced | "tried" flag set before `await import` | shared promise + one agent per URL |

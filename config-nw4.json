@@ -1,1 +1,0 @@
-{"rpc": "wss://testnet.flop.network", "faucet": "https://faucet.flop.network", "models": ["auto"], "wallets": [{"name": "nw4", "keystore": "/data/workspace/flop/newwallets/nw4.json", "passfile": "/data/workspace/flop/newwallets/pass.txt", "proxy": ""}]}

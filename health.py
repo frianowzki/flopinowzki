@@ -14,7 +14,7 @@ Auth: header `X-Claim-Token` or `?token=`, compared against
 appears in a response, a log line or this file.
 
 PUBLIC BY DESIGN: /api/status (balance, vouchers, spend, grants) and /api/wake-all
-(pings every box in boxes.json) answer without a token, because /wake loads them from
+(pings this host /healthz) answer without a token, because /wake loads them from
 the browser and has nowhere to keep one. If port 3000 is published on the internet,
 anyone can read those numbers and trigger a wake. Set FLOP_GATE_STATUS=1 to require
 FLOP_VIEW_TOKEN on both; the wake pages then need ?t=<token> in their URL.
@@ -59,7 +59,6 @@ SEEN = os.path.join(WORK, "tg", "seen.json")
 BUDGET = os.path.join(WORK, "daily-budget.json")
 DIR = os.path.join(WORK, "flop_farmOS")
 LIMITS = "https://faucet.flop.network/limits"
-BOXES = os.path.join(WORK, "boxes.json")
 
 PAGE = """<!doctype html>
 <html lang="en"><head>
@@ -164,19 +163,19 @@ PAGE_ALL = """<!doctype html>
  small{display:block;margin-top:14px;color:#5f6b7a;font-size:12px;text-align:center;line-height:1.45}
 </style></head>
 <body><div class="card">
- <h1>Wake all boxes</h1>
- <p class="sub" id="sum">poking every box...</p>
+ <h1>Wake this host</h1>
+ <p class="sub" id="sum">checking this host...</p>
  <div id="list"></div>
  <div class="bar">
    <button class="primary" onclick="load()">Wake all</button>
    <a class="btn ghost" href="__BOT_URL__">Open bot</a>
  </div>
- <small>Each box answers its own port; a paused sandbox resumes on the request.<br>Add this page to your home screen for one tap.</small>
+ <small>A paused host resumes on the request.<br>Add this page to your home screen for one tap.</small>
 </div>
 <script>
 async function load(){
   const sum=document.getElementById('sum'), list=document.getElementById('list');
-  sum.textContent='poking every box...';
+  sum.textContent='checking this host...';
   try{
     const j = await (await fetch('/api/wake-all'+location.search,{cache:'no-store'})).json();
     const okc = j.boxes.filter(b=>b.ok).length;
@@ -383,14 +382,7 @@ def box_state():
 
 
 def load_boxes():
-    """Every farm box, main one first. A box that is paused still wakes on a request."""
-    try:
-        with open(BOXES, "r", encoding="utf-8") as fh:
-            boxes = json.load(fh)
-        if isinstance(boxes, list) and boxes:
-            return boxes
-    except (OSError, ValueError):
-        pass
+    """Single-wallet host: only this machine."""
     return [{"name": "main", "url": os.environ.get("FLOP_SELF_URL", "http://127.0.0.1:3000")}]
 
 
@@ -420,36 +412,9 @@ def wake_all():
 
 
 
-def _boxkey(name):
-    table = {'wallete': 'wallete', 'walletf': 'walletf', '5walletb': 'walletb-new', 'walletc': 'frian',
-             'walletd': 'walletd', 'walletg': 'walletG', 'walleth': 'walletH', 'walleti': 'walletI',
-             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI', 'walletk': 'boxA',
-             'walletl': 'friology'}
-    k = table.get(str(name).lower())
-    return os.path.join('/data/workspace/keys', k + '.key') if k else None
-
-
-def _resume_one(box):
-    name = str(box.get('name', ''))
-    kf = _boxkey(name)
-    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletk': 'boxA', 'walletl': 'boxB'}.get(name.lower(), name.lower())
-    if not kf or not os.path.exists(kf):
-        return {'name': esc(name), 'ok': False, 'detail': 'no key'}
-    try:
-        env = dict(os.environ)
-        env['INSTABOX_API_KEY'] = open(kf).read().strip()
-        r = subprocess.run(['instabox', 'resume', sb], capture_output=True, text=True, env=env, timeout=90)
-        out = ((r.stdout or '') + ' ' + (r.stderr or '')).strip()
-        ok = r.returncode == 0 and 'no sandbox' not in out.lower()
-        return {'name': esc(name), 'ok': ok, 'detail': esc(out.splitlines()[-1][:80] if out else '')}
-    except Exception as exc:
-        return {'name': esc(name), 'ok': False, 'detail': esc(str(exc)[:60])}
-
-
 def resume_all():
-    boxes = [b for b in load_boxes() if str(b.get('name', '')).lower() != 'walleta']
-    with ThreadPoolExecutor(max_workers=max(1, len(boxes))) as pool:
-        return list(pool.map(_resume_one, boxes))
+    """Single-wallet host: there is no fleet to resume."""
+    return [{"name": "main", "ok": True, "detail": "single-wallet host — nothing to resume"}]
 
 
 def claim_log():

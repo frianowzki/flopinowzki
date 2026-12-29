@@ -43,8 +43,10 @@ def chain_nonce():
 
 
 def pick_cid():
-    b = json.load(open(FLOP + '/boxes.json'))[0]
-    d = json.loads(urllib.request.urlopen(b['url'] + '/api/settled?t=' + b['token'], timeout=40).read())
+    import os as _os
+    url = _os.environ.get('FLOP_API_URL', 'http://127.0.0.1:3000')
+    tok = _os.environ.get('FLOP_API_TOKEN') or open(FLOP + '/dash.token').read().strip()
+    d = json.loads(urllib.request.urlopen(url + '/api/settled?t=' + tok, timeout=40).read())
     op = [a for a in (d.get('active') or []) if (a.get('status') or '') == 'open']
     return op[0]['channelId'] if op else None
 

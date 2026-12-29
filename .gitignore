@@ -9,7 +9,6 @@ verify.log
 run.log
 node_modules/
 tg/
-boxes.json
 keys/
 __pycache__/
 *.bak*
@@ -19,7 +18,6 @@ __pycache__/
 state/
 outputs/
 # hard guard: never commit secrets / runtime state
-boxsniper.env
 *.env
 .keypass
 password.txt
@@ -29,4 +27,3 @@ keys/
 *.pid
 *.ids
 state/haul.json
-instabox-keys.json

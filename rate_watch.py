@@ -24,7 +24,7 @@ def main():
     if not d:
         return
     ws = d.get('wallets') or []
-    main = next((w for w in ws if w.get('name') == 'walletA'), {})
+    main = ws[0] if ws else {}
     tot = d.get('totals') or {}
     row = {
         't': int(time.time()),

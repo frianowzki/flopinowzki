@@ -90,18 +90,9 @@ const sh = (args, ms = 90000) => new Promise((resolve) => {
     (err, stdout) => resolve(err ? '' : String(stdout)))
 })
 
-// Every box serves the same pages over its own port, so this daemon is only a router: it asks the
-// box the operator picked and edits one message. That keeps three wallets in one chat without
-// three bots and three polling loops fighting over the same token.
+// Single wallet: one bot, one dashboard host (the local /api/status server).
 const WAKE_URL = process.env.FLOP_WAKE_URL || ''
-const BOXES_FILE = join(STATE, 'boxes.json')
-const BOXES = (() => {
-  try {
-    const list = JSON.parse(readFileSync(BOXES_FILE, 'utf8'))
-    if (Array.isArray(list) && list.length) return list
-  } catch {}
-  return [{ name: 'main', url: 'http://127.0.0.1:3000' }]
-})()
+const BOXES = [{ name: 'main', url: process.env.FLOP_SELF_URL || 'http://127.0.0.1:3000', token: '' }]
 
 // last-known data per box so a sandbox in free-plan cooldown keeps its numbers in every view
 const CACHE_FILE = join(STATE, 'tg', 'boxcache.json')
@@ -216,9 +207,7 @@ async function boardApi() {
 
 // leaderboard: on-chain mint, best available source — explorer traffic (whole life) when it has a
 // bigger supply than the local scan (the scan is still catching up)
-const OUR_ADDR = {
-  '5ExampleWallet1111111111111111111111111111111': 'walletA',
-}
+const OUR_ADDR = {}
 async function leaderboard() {
   const [b, t30] = await Promise.all([boardApi(), traffic30()])
   const lb = b && b.leaderboard
@@ -248,27 +237,6 @@ async function leaderboard() {
     agents = lb.agents; miners = lb.miners || []; supply = scanSupply
     count = `${Number((lb.count || {}).agents || 0).toLocaleString('en-US')} agents · ${Number((lb.count || {}).miners || 0).toLocaleString('en-US')} miners`
     src = 'full-chain scan (partial)'
-    // overlay our live vouchers (scan is partial; explorer traffic is down)
-    try {
-      const bx = JSON.parse(readFileSync(join(STATE, 'boxes.json'), 'utf8'))
-      const sup = supply || scanSupply || 1
-      for (const [addr, label] of Object.entries(OUR_ADDR)) {
-        const b = bx.find((x) => x.name === label)
-        if (!b) continue
-        try {
-          const u = String(b.url).replace(/\/$/, '') + '/api/status' + (b.token ? '?t=' + encodeURIComponent(b.token) : '')
-          const st2 = await (await fetch(u, { signal: AbortSignal.timeout(8000) })).json()
-          const v = Number(st2.vouchers || 0)
-          if (!(v > 0)) continue
-          let row = agents.find((r) => r.addr === addr)
-          if (!row) { row = { addr, ours: label }; agents.push(row) }
-          row.voucher = v; row.share = (v / sup) * 100
-        } catch {}
-      }
-      agents.sort((a, b2) => Number(b2.voucher || 0) - Number(a.voucher || 0))
-      agents = agents.slice(0, 10)
-    } catch {}
-    try { const _r0 = JSON.parse(readFileSync(join(STATE, 'boxes.json'), 'utf8'))[0] || {}; const _u0 = String(_r0.url || 'http://127.0.0.1:3000').replace(/\/$/, ''); const st = await (await fetch(_u0 + '/api/status' + (_r0.token ? '?t=' + encodeURIComponent(_r0.token) : ''), { signal: AbortSignal.timeout(8000) })).json(); extra = `\n<i>${_r0.name || 'main'} live: ${Number(st.vouchers || 0).toFixed(2)} vouchers (explorer traffic down, scan partial)</i>` } catch {}
   } else {
     return leaderboardTraffic()
   }
@@ -309,7 +277,7 @@ async function leaderboardTraffic() {
       return `${medal(i + 1)} <code>${esc(short(t.address))}</code> — <b>${fmt(v)}</b> vouchers <i>(${((gn / totalGn) * 100).toFixed(2)}% supply)</i>\n     <i>${fmt(gn)} G_n</i>`
     }).join('\n')
   }
-  // our boxes' own G_n-model numbers from their settled channels
+  // our wallet's own G_n-model numbers from its settled channels
   const ourLines = []
   await Promise.all(BOXES.map(async (b) => {
     const s = await boxFetch(b, '/api/status', 30000, 2)
@@ -414,8 +382,7 @@ async function dashboard() {
 🕒 Last claim: ${esc(st.last_claim ?? '—')}`
 }
 
-// Per-box liveness. A paused sandbox answers nothing, and a request that takes seconds means the
-// box had to resume first - which is worth showing rather than hiding.
+// Host liveness of this single wallet's dashboard.
 async function boxesView() {
   const rows = await Promise.all(BOXES.map(async (box) => {
     const name = shortName(box.name)
