@@ -259,6 +259,11 @@ class PoolProc:
             if '"ok":' in t:
                 self.rc = 0
                 self.returncode = 0
+            elif time.time() - os.path.getmtime(self.lg) > 600:
+                # pool restarted / session died without a final JSON: a stale PoolProc used to
+                # pile up until len(procs) >= limit and the sniper stopped firing for good
+                self.rc = 1
+                self.returncode = 1
         except Exception:
             pass
         return self.rc
