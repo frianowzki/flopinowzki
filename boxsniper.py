@@ -527,9 +527,9 @@ def main():
                                 _wq += 1
                         except Exception:
                             pass
-                    if _wq >= 1:
+                    if _wq >= int(os.environ.get('SNIPER_WAITERS', '4')):
                         if time.time() - LOCK_G[0] > 60:
-                            LOCK_G[0] = time.time(); log('open lock held -> skip fire (1 waiter queued)')
+                            LOCK_G[0] = time.time(); log('open lock held -> skip fire (%d waiter queued)' % int(os.environ.get('SNIPER_WAITERS', '4')))
                         continue
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
