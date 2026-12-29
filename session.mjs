@@ -217,8 +217,10 @@ async function main() {
       if (result && result.__timeout) {
         const id = prepared?.channelId || null
         out({
-          ok: false, code: 'TIMEOUT', ms: Date.now() - started, feeAtOpen: feeAt,
-          message: `no settlement within ${timeoutMs / 1000}s`,
+          // C01: a timed-out session is UNKNOWN, not a clean failure — the caller must reconcile
+          // (scan ChannelOpened / nonce) before opening another channel with this wallet
+          ok: false, code: 'UNKNOWN', state: 'UNKNOWN_TIMEOUT', ms: Date.now() - started, feeAtOpen: feeAt,
+          message: `no settlement within ${timeoutMs / 1000}s — UNKNOWN: reconcile channel/nonce before retry`,
           channelId: id, prepared,
           reconcile: id ? await reconcile(api, id) : null,
           spentFlop: Number(before - after) / 1e18,

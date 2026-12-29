@@ -283,9 +283,11 @@ async function main() {
     }
     let open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
     mkdirSync(STATE, { recursive: true })
+    // C03: one intent file per (account, offerNonce) so a concurrent session cannot overwrite it
+    let intentFile = join(STATE, `sdk-intent-${account.address}-${String(signed.offer.nonce)}.json`)
     {
       // tmp + rename: writeFileSync mode is ignored when the file already exists
-      const _ip = join(STATE, `sdk-intent-${account.address}.json`)
+      const _ip = intentFile
       writeFileSync(_ip + '.tmp', JSON.stringify({
         version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
         sessionSeed: u8aToHex(seed), offerNonce: String(signed.offer.nonce), escrow: maxFlop.toString(),
@@ -542,6 +544,8 @@ async function main() {
           continue
         }
         if (/OfferNonceUsed/.test(m) && at < 6) {
+          // the offer nonce may be used by OUR OWN channel from a previous attempt: recover first
+          try { const _r0 = await recoverOpened(); if (_r0) { opened = _r0; break } } catch {}
           usedNonces.add(String(signed.offer.nonce))
           const next = await pickOffer()
           if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
@@ -593,7 +597,7 @@ async function main() {
     log(`offer open submitted channel=${u8aToHex(channelId)}${opened.recovered ? ' (recovered)' : ''}`)
     try {
       // walletwatch.sh reclaims by the channelId stored in this intent
-      const ip = join(STATE, `sdk-intent-${account.address}.json`)
+      const ip = intentFile
       const ij = JSON.parse(readFileSync(ip, 'utf8'))
       ij.channelId = u8aToHex(channelId)
       writeFileSync(ip + '.tmp', JSON.stringify(ij, null, 2), { mode: 0o600 })
@@ -829,6 +833,18 @@ async function main() {
       try { settlement = await settleCooperative(gn); break }
       catch (closeError) {
         const cm = String(closeError?.message || closeError)
+        // C07: before retrying/forcing, look at the chain — a Closed channel is already settled
+        let _stateNow = ''
+        try {
+          const _c = await api.query.computeChannel.channels(channelId)
+          const _j2 = _c && _c.toJSON ? _c.toJSON() : null
+          _stateNow = _j2 && _j2.state ? String(Object.keys(_j2.state)[0] || '').toLowerCase() : ''
+        } catch {}
+        if (/closed|settled/i.test(_stateNow)) {
+          log(`channel state=${_stateNow} on chain — already settled, skipping force close`)
+          settlement = { channelId, state: _stateNow, cooperative: true, txHash: '' }
+          break
+        }
         if (ca < 4 && /unconfirmed|timeout/i.test(cm)) {
           log(`close retry ${ca + 1}/4 after: ${cm.slice(0, 90)}`)
           await new Promise((r) => setTimeout(r, 8000 + ca * 12000))
@@ -841,13 +857,31 @@ async function main() {
       }
     }
     const after = (await api.query.system.account(account.address)).data.free.toBigInt()
-    out({
+    // C06: ok:true needs a settle proof — a finalized Closed channel state, or a settle txHash
+    let _proof = null
+    try {
+      const _raw = await api.query.computeChannel.channels(channelId)
+      const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
+      const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
+      _proof = { state: _st, closed: /closed|settled/i.test(_st) }
+    } catch (e) { log('settle proof query failed: ' + String(e?.message || e).slice(0, 80)) }
+    const _hasTx = settlement && typeof settlement.txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(settlement.txHash)
+    const _settledOk = Boolean((_proof && _proof.closed) || _hasTx)
+    if (!_settledOk) {
+      log('UNSETTLED: settlement returned without finalized Closed state or txHash — not counting as ok')
+    }
+    out(_settledOk ? {
       ok: true, mode: 'offer-session', ms: Date.now() - started, miner, endpoint, model,
       escrowFlop: Number(maxFlop) / 1e18, maxTokens, turns,
       perTurnGn: receipts.map((r) => String(r.gN)), gn: String(gn),
       channelId: u8aToHex(channelId), feeAtOpen: feeAt,
-      spentFlop: Number(before - after) / 1e18, settlement,
+      spentFlop: Number(before - after) / 1e18, settlement, settleProof: _proof,
+    } : {
+      ok: false, code: 'UNSETTLED_NO_PROOF', mode: 'offer-session', ms: Date.now() - started,
+      channelId: u8aToHex(channelId), gn: String(gn), settlement, settleProof: _proof,
+      message: 'settlement returned but no finalized Closed state / settle txHash — treat as UNKNOWN',
     })
+    if (!_settledOk) process.exitCode = 1
   } catch (err) {
     log(`ERROR ${String(err?.message || err).slice(0, 300)}`)
     let salvaged = null
@@ -868,7 +902,8 @@ async function main() {
         recoveredFrom: String(err?.message || err).slice(0, 200),
       })
     } else {
-      try { if (session && session.turnsVerified() > 0) await session.close() } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
+      // C04: close the channel even with 0 verified turns so the escrow is not orphaned
+      try { if (session && (session.turnsVerified() > 0 || channelId)) await session.close() } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
       out({
         ok: false, code: err?.code || err?.name || 'ERROR', message: String(err?.message || err).slice(0, 400),
         ms: Date.now() - started, channelId: channelId ? u8aToHex(channelId) : null,
