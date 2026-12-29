@@ -326,7 +326,8 @@ def fire(h, o, dur, ep, esc, turns=None):
     if not e:
         return None
     is_deep = str(o.get('modelHash') or '').lower() == DH
-    model_arg = DH if is_deep else os.environ.get('SNIPER_MODEL', 'qwen/qwen3-14b')
+    _m32 = str(o.get('modelHash') or '').lower() == MH32
+    model_arg = DH if is_deep else ('qwen/qwen3-32b-fp8' if _m32 else os.environ.get('SNIPER_MODEL', 'qwen/qwen3-14b'))
     pf = os.path.join(PROMPTDIR, 'prompt-vyn-%d.txt' % random.randint(1, 4))
     lg = os.path.join(LOGDIR, 'snipe-%s.log' % time.strftime('%H%M%S'))
     try:
@@ -340,7 +341,7 @@ def fire(h, o, dur, ep, esc, turns=None):
     try:
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
-        tiptxt = '250000000000000000'
+        tiptxt = '60000000000000000'
     env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
                FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
@@ -505,6 +506,7 @@ def main():
                         log('skip %s maxTurns=%d' % (str(o.get('miner'))[:8], mt))
                         continue
                     if mt: turns_est = min(turns_est, mt)
+                    turns_est = turns_run
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip

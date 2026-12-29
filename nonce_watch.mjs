@@ -50,14 +50,15 @@ if (!pend.length) {
   await api.disconnect(); process.exit(0)
 }
 
-const head = pend.find((p) => p.nonce.toNumber() === cn) || pend[0]
+const head = pend.find((p) => p.nonce.toNumber() === cn)
+if (!head) { console.log(JSON.stringify({ state: 'gap', nonce: cn, next: pend[0].nonce.toNumber(), rbf: 'skip', why: 'head nonce > chain nonce (gap): do not re-sign' })); await api.disconnect(); process.exit(0) }
 const headTip = BigInt(head.tip.toString())
 const tipCap = BigInt(Math.round(TIP_CAP * 1e6)) * 10n ** 12n
 const dec = Number(headTip / 10n ** 12n) / 1e6
 const m = head.method
 // RBF allowlist: only idempotent/terminal calls may be re-signed; re-signing openChannel/transfer can
 // double-execute across a nonce gap (deep audit A-C1)
-if (!['timeout', 'batchTimeout', 'finalize'].includes(m.method)) {
+if (m.section !== 'computeChannel' || !['timeout', 'batchTimeout', 'finalize'].includes(m.method)) {
   console.log(JSON.stringify({ state: 'blocked', nonce: cn, pending: pend.length, head: m.method, rbf: 'skip', why: 'method not in RBF allowlist' }))
   await api.disconnect(); process.exit(0)
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast offer sniper v2: poll 3 indexers in parallel every ~0.4s; fire a session the moment a new
 eligible offer appears (high-cap miners first). One session at a time (clean wallet nonce)."""
-import json, time, urllib.request, subprocess, os, random
+import json, time, urllib.request, urllib.parse, subprocess, os, random
 from concurrent.futures import ThreadPoolExecutor
 
 MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
@@ -195,6 +195,20 @@ def extra_direct():
             o = d.get('offer')
             if o and str(o.get('modelHash') or '').lower() not in (MH.lower(), DH.lower(), MH32.lower()):
                 o = None
+            # binding: https-only endpoint, offer must belong to the keyed miner, numeric fields sane
+            try:
+                _epu = urllib.parse.urlparse(_ep)
+                _epok = _epu.scheme == 'https' and bool(_epu.hostname) and _epu.hostname not in ('localhost',) and not _epu.username
+            except Exception:
+                _epok = False
+            if o and (not _epok or str(o.get('miner') or '') != _a):
+                o = None
+            if o:
+                for _k in ('minEscrow', 'maxDuration', 'maxTurns'):
+                    try:
+                        int(o.get(_k) or 0)
+                    except Exception:
+                        o = None; break
             if o:
                 out.append({'offer': o, 'minerSignature': d.get('minerSignature'),
                             '_mh': str(o.get('modelHash') or MH)})
@@ -286,8 +300,8 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     lg = '/data/workspace/flop/logs/snipe-%s.log' % time.strftime('%H%M%S')
     env = dict(os.environ, FLOP_KEY_PASSWORD=open('/data/workspace/flop/.keypass').read().strip(),
                NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()),
-               FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'),
-               FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '250000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
+               FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'),
+               FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
     cmd = ['node', '/tmp/v4/session_offer.mjs', '--keystore', '/data/workspace/flop/wallet.json',
            '--rpc', 'wss://testnet.flop.network', '--indexer', h, '--miner', m, '--endpoint', e,
            '--model', model_arg, '--max-tokens', '256', '--turns', str(t),

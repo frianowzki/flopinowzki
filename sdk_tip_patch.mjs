@@ -21,13 +21,13 @@ const neu = `export function signAndSend(tx, account, callback) {
         const t = isOpen
             ? (process.env.FLOP_TIP_OPEN || process.env.FLOP_TX_TIP)
             : (process.env.FLOP_TIP_SETTLE || process.env.FLOP_TX_TIP || process.env.FLOP_TIP_OPEN);
-        const era = Number(isOpen
-            ? (process.env.FLOP_ERA_OPEN || 16)
-            : (process.env.FLOP_ERA || 32));
-        opts = {};
-        if (t && t !== "0") opts.tip = BigInt(t);
-        if (era > 0) opts.era = era;
-        if (!Object.keys(opts).length) opts = undefined;
+        // era whitelist: only power-of-two 4..128 are valid; anything else falls back (never 12)
+        const _eraw = Number(isOpen ? (process.env.FLOP_ERA_OPEN || 16) : (process.env.FLOP_ERA || 32));
+        const era = [4, 8, 16, 32, 64, 128].includes(_eraw) ? _eraw : (isOpen ? 16 : 32);
+        opts = { era };
+        try {
+            if (t && String(t).trim() !== "0" && /^[0-9]+$/.test(String(t).trim())) opts.tip = BigInt(String(t).trim());
+        } catch (e) {}  // bad tip must not drop the era
     } catch (e) { opts = undefined; }
     if (isExternalSigner(account))
         return tx.signAndSend(account.address, opts ? { signer: account.signer, ...opts } : { signer: account.signer }, callback);
