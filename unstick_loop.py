@@ -62,7 +62,7 @@ def main():
         log('UNSTICK: NONCE MOVED %s -> %d (+%d) — starting emitters' % (cur['nonce'], n, n - cur['nonce']))
         cur['nonce'] = n
         json.dump(cur, open(STATE, 'w'), indent=2)
-        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch', 'flop-autodrain.timer'],
+        subprocess.run(['sudo', '-n', 'systemctl', 'start', 'flop-sniper', 'flop-watch'],
                        capture_output=True)
         return
     cid = pick_cid()
