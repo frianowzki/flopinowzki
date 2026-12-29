@@ -54,7 +54,7 @@ Consequences the stack is built around:
 
 - **Escrow size no longer buys vouchers** — the cap is the tariff, so **G_n is the target**.
 - The per-channel G_n budget is fixed at open by the chain snapshot:
-  `budgetGn = snapshotCap × (maxDuration − 280)`.
+  `budgetGn = snapshotCap × (maxDuration − 120) × 0.85`.
 - A high-snapshot miner (data shows up to **40,443** on Qwen3-14B) gives
   `40,000 × 2,120 ≈ 85M G_n ≈ 1.7 vouchers` per 2400-block session.
 - **DeepSeek-V4.1-Flash-1017 (763B)** miners publish snapshots up to **611,483**; measured
@@ -78,8 +78,8 @@ Consequences the stack is built around:
 2. **Open** — `openChannelWithProfiledOffer` (offer path, no force-open). Re-checks
    `usedOfferNonces` and re-picks if the nonce got taken while queued.
 3. **Snapshot gate** — reads `channelCalibrationSnapshots(channelId)`:
-   - Qwen: `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turns @3600, 83 @4800, `CAL = 1.32`
-   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turns @3600, `CAL = 0.58`
+   - Qwen: `MAXT = min(1024, floor(maxDuration × 1.57 / 12))` → 62 turns @3600, 83 @4800, `CAL = 0.70`
+   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turns @3600, `CAL = 6.35`
      (measured 1.04M gN/turn)
    - if the full prompt does not fit the budget, the prompt is binary-search trimmed so
      `MAXT × gnOfChars(len) × CAL ≤ budgetGn`
@@ -103,8 +103,8 @@ Consequences the stack is built around:
 | fix | what it solves |
 |---|---|
 | **`rt.info(…, openedCh.enclaveKey)`** | without the third arg the SDK sends `x-flop-session-key: 0x`; gateways answer 421 "wrong session route" **without** the challenge header, so `/session/info` fails 14/14 and the channel burns its whole deadline at zero turns |
-| **meter calibration `CAL = 1.32`** | the internal gN estimator is ~1.26× below measured gN (690,978 vs 547,588 per turn). With the factor, sessions stop overshooting their allowance and close instead of timing out |
-| **prompt auto-trim** | binary search over prompt length so the fixed turn count fits `snapshotCap × (maxDuration − 280)` |
+| **meter calibration `CAL = 0.70`** | the internal gN estimator is ~1.26× below measured gN (690,978 vs 547,588 per turn). With the factor, sessions stop overshooting their allowance and close instead of timing out |
+| **prompt auto-trim** | binary search over prompt length so the fixed turn count fits `snapshotCap × (maxDuration − 120) × 0.85` |
 | **`MAXT` 64 → 96** | dur 4800 can now run 83 turns (~157M G_n) |
 | **minimal escrow** | expected voucher is computed first (`turns ≈ dur×1.57/18` for DeepSeek × 1.05M gN, `dur×1.57/90` for Qwen × 0.62M gN, × 2e-8), then `esc = min(2×minEscrow, max(1.1, minEscrow×1.05+0.01, expectedVoucher))` — never above twice the miner's minimum, never scaled by wallet balance. Escrow only caps the payout (`min(escrow, G_n×2e-8)`), so a 29 FLOP lock for a 0.2 voucher was wasted capital; Qwen sessions now lock ~1.1–1.6, DeepSeek stays at the miner's 45–60 minimum |
 | **model identity for 763B** | the on-chain `modelName` is hex bytes (`0x646565…` → `deepseek-ai/DeepSeek-V4.1-Flash-1017`); the miner serves the **lowercase** name, so the turn payload uses `info.model` from `/session/info` (`deepseek-ai/deepseek-v4.1-flash-1017`) — anything else is HTTP 500 "requested model … does not match …" |

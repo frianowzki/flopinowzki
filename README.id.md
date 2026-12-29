@@ -53,7 +53,7 @@ Konsekuensi yang jadi dasar desain:
 
 - **Besar escrow tidak lagi membeli voucher** — batasnya tarif, jadi **G_n adalah target**.
 - Budget G_n per channel ditetapkan saat open oleh snapshot chain:
-  `budgetGn = snapshotCap × (maxDuration − 280)`.
+  `budgetGn = snapshotCap × (maxDuration − 120) × 0.85`.
 - Miner dengan snapshot tinggi (data sampai **40.443** di Qwen3-14B) memberi
   `40.000 × 2.120 ≈ 85M G_n ≈ 1,7 voucher` untuk sesi 2400 blok.
 - **DeepSeek-V4.1-Flash-1017 (763B)** punya snapshot sampai **611.483**; terukur
@@ -77,8 +77,8 @@ Konsekuensi yang jadi dasar desain:
 2. **Open** — `openChannelWithProfiledOffer` (jalur offer, bukan force-open). Cek ulang
    `usedOfferNonces`, pilih ulang kalau nonce keburu diambil saat antre.
 3. **Snapshot gate** — baca `channelCalibrationSnapshots(channelId)`:
-   - Qwen: `MAXT = min(96, floor(maxDuration × 1.57 / 90))` → 62 turn @3600, 83 @4800, `CAL = 1.32`
-   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turn @3600, `CAL = 0.58`
+   - Qwen: `MAXT = min(1024, floor(maxDuration × 1.57 / 12))` → 62 turn @3600, 83 @4800, `CAL = 0.70`
+   - DeepSeek: `MAXT = min(1024, floor(maxDuration × 1.57 / 18))` → 314 turn @3600, `CAL = 6.35`
      (terukur 1,04M gN/turn)
    - kalau prompt penuh tidak muat budget, prompt di-trim binary search sehingga
      `MAXT × gnOfChars(len) × CAL ≤ budgetGn`
@@ -102,7 +102,7 @@ Konsekuensi yang jadi dasar desain:
 | fix | yang diselesaikan |
 |---|---|
 | **`rt.info(…, openedCh.enclaveKey)`** | tanpa argumen ketiga SDK mengirim `x-flop-session-key: 0x`; gateway menjawab 421 "wrong session route" **tanpa** header challenge, jadi `/session/info` gagal 14/14 dan channel membakar deadline-nya dengan nol turn |
-| **kalibrasi meter `CAL = 1.32`** | estimator gN internal ~1,26× di bawah gN terukur (690.978 vs 547.588 per turn). Dengan faktor ini sesi berhenti overshoot allowance dan close, bukan timeout |
+| **kalibrasi meter `CAL = 0.70`** | estimator gN internal ~1,26× di bawah gN terukur (690.978 vs 547.588 per turn). Dengan faktor ini sesi berhenti overshoot allowance dan close, bukan timeout |
 | **prompt auto-trim** | binary search panjang prompt supaya jumlah turn tetap muat `snapshotCap × (maxDuration − 280)` |
 | **`MAXT` 64 → 96** | dur 4800 bisa jalan 83 turn (~157M G_n) |
 | **escrow minimal** | voucher yang diharapkan dihitung dulu (`turns ≈ dur×1,57/18` untuk DeepSeek × 1,05M gN, `dur×1,57/90` untuk Qwen × 0,62M gN, × 2e-8), lalu `esc = min(2×minEscrow, max(1,1, minEscrow×1,05+0,01, voucher))` — maksimal 2× minimum miner, tidak pernah diskalakan ke saldo wallet. Escrow cuma batas atas payout (`min(escrow, G_n×2e-8)`), jadi kunci 29 FLOP untuk voucher 0,2 itu modal terbuang; Qwen kini ~1,1–1,6, DeepSeek tetap di minimum miner 45–60 |
