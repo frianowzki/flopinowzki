@@ -514,7 +514,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(max(1.1, minme * 1.05 + 0.01), 2)  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
+                esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 if _open_lock_held():
                     # lock busy: allow ONE queued waiter (takes over the moment the lock frees);

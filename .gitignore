@@ -30,3 +30,5 @@ keys/
 *.ids
 state/haul.json
 instabox-keys.json
+
+**/sdk-intent*.json

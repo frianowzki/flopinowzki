@@ -402,7 +402,9 @@ async function main() {
       const base = full ? tips[tips.length - 1] : tips[Math.min(tips.length - 1, Math.floor(0.90 * tips.length))]
       let tip = base + base / 20n + 1n
       const floor = 56000000000000000n
-      const cap = full ? 2000000000000000000n : 500000000000000000n
+      const _capFlop = Number(process.env.FLOP_TIP_CAP_OPEN || '0.15')
+      const _capBase = BigInt(Math.max(1, Math.round(_capFlop * 1e6))) * 10n ** 12n
+      const cap = full ? _capBase * 4n : _capBase
       if (tip < floor) tip = floor
       if (tip > cap) tip = cap
       if (full) log(`pool full (${pend.length}) -> top tip ${Number(tip) / 1e18} FLOP`)

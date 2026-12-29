@@ -55,6 +55,12 @@ const headTip = BigInt(head.tip.toString())
 const tipCap = BigInt(Math.round(TIP_CAP * 1e6)) * 10n ** 12n
 const dec = Number(headTip / 10n ** 12n) / 1e6
 const m = head.method
+// RBF allowlist: only idempotent/terminal calls may be re-signed; re-signing openChannel/transfer can
+// double-execute across a nonce gap (deep audit A-C1)
+if (!['timeout', 'batchTimeout', 'finalize'].includes(m.method)) {
+  console.log(JSON.stringify({ state: 'blocked', nonce: cn, pending: pend.length, head: m.method, rbf: 'skip', why: 'method not in RBF allowlist' }))
+  await api.disconnect(); process.exit(0)
+}
 
 if (headTip >= tipCap) {
   console.log(JSON.stringify({ state: 'blocked', nonce: cn, pending: pend.length, head: m.method, headTipFlop: dec, rbf: 'skip', why: 'head tip >= cap (priority saturated, replacement impossible)' }))
