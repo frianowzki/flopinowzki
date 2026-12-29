@@ -340,7 +340,7 @@ def fire(h, o, dur, ep, esc, turns=None):
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
         tiptxt = '250000000000000000'
-    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=448').strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
+    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
                FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
     cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
