@@ -314,7 +314,7 @@ async function main() {
     const longWaitFile = openLockDir + '.longwait'
     const isLong = turns >= 80
     if (isLong) { try { writeFileSync(longWaitFile, String(process.pid)) } catch {} }
-    for (let li = 0; li < (isLong ? 700 : 600) && !openLockHeld; li++) {
+    for (let li = 0; li < (isLong ? Number(process.env.FLOP_LOCK_WAIT_LONG || 1300) : Number(process.env.FLOP_LOCK_WAIT || 1200)) && !openLockHeld; li++) {
       if (!isLong) {
         try {
           if (existsSync(longWaitFile) && Date.now() - statSync(longWaitFile).mtimeMs < 180000) {
