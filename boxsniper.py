@@ -399,6 +399,32 @@ def ensure_pool():
             return _POOL['p']
     except Exception:
         pass
+    # adopt a leaked pool: pool.pid can be missing while an old pool.mjs is still alive
+    # (flop-sniper unit uses KillMode=process, so a restart leaves the old node running)
+    try:
+        import glob as _glob
+        for _cd in _glob.glob('/proc/[0-9]*/cmdline'):
+            try:
+                _cl = open(_cd, 'rb').read().decode('utf-8', 'ignore').replace('\x00', ' ')
+            except Exception:
+                continue
+            if 'flop_farmOS/pool.mjs' in _cl and POOL_JOBS in _cl:
+                _pid = int(_cd.split('/')[2])
+                if _pid == os.getpid():
+                    continue
+                try:
+                    os.kill(_pid, 0)
+                except OSError:
+                    continue
+                _POOL['p'] = _ExtProc(_pid)
+                try:
+                    open('/data/workspace/flop/state/pool_box.pid', 'w').write(str(_pid))
+                except Exception:
+                    pass
+                log('pool adopted pid=%d (leaked from a previous sniper)' % _pid)
+                return _POOL['p']
+    except Exception:
+        pass
     try:
         pw = open(PASSFILE).read().strip()
     except Exception:
