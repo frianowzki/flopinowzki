@@ -56,12 +56,17 @@ def _mem_cap():
                 tot = int(ln.split()[1]) // 1024
             elif ln.startswith('MemAvailable:'):
                 avail = int(ln.split()[1]) // 1024
-        if avail is not None and avail < 800:
+        # one session_offer node is 420-460 MB (measured), not 280: the old formula allowed 19
+        # procs on an 8 GB box and drove 5dood to 124 MB available. Keep ~1.2 GB headroom.
+        if avail is not None and avail < 1000:
             return 2
+        caps = []
         if tot:
-            return max(2, int((tot * 0.80 - 1000) / 280))
+            caps.append(int((tot * 0.80 - 1200) / 450))
         if avail is not None:
-            return max(2, int((avail - 900) / 220))
+            caps.append(int((avail - 1000) / 450))
+        if caps:
+            return max(2, min(caps))
     except Exception:
         pass
     return 99
