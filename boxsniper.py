@@ -58,13 +58,13 @@ def _mem_cap():
                 avail = int(ln.split()[1]) // 1024
         # one session_offer node is 420-460 MB (measured), not 280: the old formula allowed 19
         # procs on an 8 GB box and drove 5dood to 124 MB available. Keep ~1.2 GB headroom.
-        if avail is not None and avail < 1000:
+        if avail is not None and avail < 800:
             return 2
         caps = []
         if tot:
-            caps.append(int((tot * 0.80 - 1200) / 450))
+            caps.append(int((tot * 0.80 - 1200) / 450))   # 8 GB box -> 11 sessions
         if avail is not None:
-            caps.append(int((avail - 1000) / 450))
+            caps.append(int(avail / 450))                 # never more than RAM can hold right now
         if caps:
             return max(2, min(caps))
     except Exception:
