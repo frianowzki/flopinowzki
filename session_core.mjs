@@ -227,6 +227,14 @@ async function main(shared) {
       try { if (session && session.cfg) session.cfg.chain = rt.chain } catch {}
       log('rpc reconnected')
     }
+    // every chain submission of this wallet (open / settle / force close) takes the same in-process
+    // FIFO gate, so two txs never read the same accountNextIndex and replace each other
+    const withNonceGate = async (fn) => {
+      const prev = _openQueue
+      let _rel
+      _openQueue = new Promise((r) => { _rel = r })
+      try { await prev.catch(() => {}); return await fn() } finally { try { _rel() } catch {} }
+    }
     let identity
     const _idKey = shared && shared.cache ? `id:${model}:${flag('policy-index', '')}` : null
     if (_idKey && shared.cache.has(_idKey)) identity = shared.cache.get(_idKey)
@@ -825,13 +833,20 @@ async function main(shared) {
       }
       let closeTries = 0
       for (;;) {
+        let _cto
         try {
-          return await session.closeCooperative(async (claim) => {
-            const result = await rt.close(claim, key, scanFrom)
-            if (!result) throw new Error('miner has no cooperative chain submitter')
-            return result
-          })
+          const _res = await Promise.race([
+            session.closeCooperative(async (claim) => {
+              const result = await withNonceGate(() => rt.close(claim, key, scanFrom))
+              if (!result) throw new Error('miner has no cooperative chain submitter')
+              return result
+            }),
+            new Promise((_, rej) => { _cto = setTimeout(() => rej(new Error('cooperative close timed out after 150s')), 150000) }),
+          ])
+          clearTimeout(_cto)
+          return _res
         } catch (e) {
+          clearTimeout(_cto)
           const m = String(e?.message || e)
           // WS dropped while waiting for the close tx: the settle may have LANDED (SubmissionError
           // just means we lost the subscription). Reconcile with on-chain channel state before
@@ -850,6 +865,9 @@ async function main(shared) {
           // miner lost/never advertises the session auth challenge -> cooperative close impossible:
           // bail immediately so the caller falls through to force close (session.close())
           if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
+          // miner answers 401 for /session/close when its session state is gone (miner restart / WS drop):
+          // cooperative close is impossible — bail now so the caller does the on-chain force close
+          if (/→\s*401|session\/close[^\n]{0,80}401/i.test(m)) throw e
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout|fetch failed|ECONN/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
@@ -947,7 +965,7 @@ async function main(shared) {
         }
         log(`cooperative close failed (${cm.slice(0, 160)}) — trying force close`)
         try { await reconnect() } catch (e) { log('reconnect before force close failed: ' + String(e?.message || e).slice(0, 100)) }
-        settlement = await session.close()
+        settlement = await withNonceGate(() => session.close())
         break
       }
     }
@@ -979,7 +997,7 @@ async function main(shared) {
         recoveredFrom: String(err?.message || err).slice(0, 200),
       })
     } else {
-      try { if (session && session.turnsVerified() > 0) await session.close() } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
+      try { if (session && session.turnsVerified() > 0) await withNonceGate(() => session.close()) } catch (e2) { log(`force close after error failed: ${String(e2?.message || e2).slice(0, 160)}`) }
       out({
         ok: false, code: err?.code || err?.name || 'ERROR', message: String(err?.message || err).slice(0, 400),
         ms: Date.now() - started, channelId: channelId ? u8aToHex(channelId) : null,
