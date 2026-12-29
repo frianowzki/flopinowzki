@@ -17,6 +17,7 @@ import { connectFlopApi, getFlopNetworkProfile, computeChannel } from '@flop-lab
 import { createDirectSessionRuntime } from './node_modules/@flop-labs/sdk/dist/compute-channel/direct-session-chain.js'
 import { requestSessionInfoProof } from './node_modules/@flop-labs/sdk/dist/compute-channel/peer-info.js'
 import { offerFromRow } from './node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js'
+import { isAuthRejected, isPoolDrop1016 } from './session_rules.mjs'
 
 const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, signOfferAcceptance } = computeChannel
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -505,7 +506,7 @@ async function main() {
         const m = String(e && e.message || e)
         try { log(`open err detail: status=${e && e.status || ''} code=${e && e.code || ''} cause=${String(e && e.cause && (e.cause.message || e.cause) || '').slice(0, 160)}`) } catch {}
         const _det = m + ' ' + String(e && e.cause && (e.cause.message || e.cause) || '')
-        if (at < 6 && /1016|Immediately Dropped|couldn't enter the pool|could not enter the pool/i.test(_det)) {
+        if (at < 6 && isPoolDrop1016(_det)) {
           // the drop might have landed on another backend: recover before retrying (fix A-C4 double-open)
           try { const _r1016 = await recoverOpened(); if (_r1016) { opened = _r1016; break } } catch {}
           log(`pool limit drop (1016) -> backoff + retry ${at + 1}/6`)
@@ -740,12 +741,12 @@ async function main() {
           })
         } catch (e) {
           const m = String(e?.message || e)
-          const _erotext = ((e && e.errors) || []).map((x) => String((x && x.message) || x)).join(' ; ')
+          const _erotext = (Array.isArray(e && e.errors) ? e.errors : []).map((x) => String((x && x.message) || x)).join(' ; ')
           // miner lost/never advertises the session auth challenge -> cooperative close impossible:
           // bail immediately so the caller falls through to force close (session.close())
           if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
           // miner rejects our session auth (401 unauthorized): retrying the same handshake is useless
-          if (/401|unauthorized/i.test(m + ' ' + _erotext)) { log('cooperative close auth rejected (401) — forcing close'); throw e }
+          if (isAuthRejected(m, e && e.errors)) { log('cooperative close auth rejected (401) — forcing close'); throw e }
           if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
