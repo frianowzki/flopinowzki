@@ -35,6 +35,7 @@ MAIN_LABEL = 'MAIN'
 FILES = {
     '/data/workspace/flop/flop_farmOS/session_offer.mjs': FLOP + '/flop_farmOS/session_offer.mjs',
     '/data/workspace/flop/flop_farmOS/session_rules.mjs': FLOP + '/flop_farmOS/session_rules.mjs',
+    '/data/workspace/flop/flop_farmOS/wallet_lock.mjs': FLOP + '/flop_farmOS/wallet_lock.mjs',
     '/data/workspace/flop/flop_farmOS/livesnap.mjs': FLOP + '/flop_farmOS/livesnap.mjs',
     '/data/workspace/flop/boxsniper.py': FLOP + '/boxsniper.py',
     '/data/workspace/flop/state/haul.json': FLOP + '/state/haul.json',

@@ -18,6 +18,7 @@ import { createDirectSessionRuntime } from './node_modules/@flop-labs/sdk/dist/c
 import { requestSessionInfoProof } from './node_modules/@flop-labs/sdk/dist/compute-channel/peer-info.js'
 import { offerFromRow } from './node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js'
 import { isAuthRejected, isPoolDrop1016 } from './session_rules.mjs'
+import { acquireWalletFlock } from './wallet_lock.mjs'
 
 const { ChannelSession, SessionKey, encodeChatTurnEnvelope, forceSettlePayable, signOfferAcceptance } = computeChannel
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -95,11 +96,14 @@ async function main() {
   let salvageSettle = null
   let openLockDir = null
   let openLockHeld = false
+  let openFlock = null
   // release only a lock this process owns. The old finally removed the directory unconditionally,
   // which deleted the lock of whichever session held it.
   const releaseOpenLock = () => {
     if (!openLockHeld || !openLockDir) return
     openLockHeld = false
+    try { if (openFlock) openFlock.release() } catch {}
+    openFlock = null
     try {
       const owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
       if (owner > 0 && owner !== process.pid) return
@@ -331,47 +335,17 @@ async function main() {
           }
         } catch {}
       }
-      try {
-        mkdirSync(openLockDir)
+      // C05: the gate is a kernel flock(2) on /tmp/flop-openlock-<wallet>.flock. Acquisition is
+      // atomic across threads/processes and a dead holder's lock is dropped by the kernel, so
+      // there is no stale lock to take over. The directory is kept only as an observability
+      // marker for sniper.py (_open_lock_held).
+      openFlock = await acquireWalletFlock(account.address)
+      if (openFlock) {
+        try { mkdirSync(openLockDir, { recursive: true }) } catch {}
         try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
         openLockHeld = true; break
-      } catch (e) {
-        // stale lock: owner process is gone (killed / crashed) -> take over at once;
-        // otherwise only after the long safety window
-        try {
-          let ownerDead = false
-          let hasPid = false
-          try {
-            const _p = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-            if (_p > 0) {
-              hasPid = true
-              try { process.kill(_p, 0) } catch (ke) { if (ke && ke.code === 'ESRCH') ownerDead = true }
-            }
-          } catch {}
-          // never steal from a LIVE owner just because the dir mtime is old (a live session may
-          // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
-          if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
-            // exclusive takeover marker: only the winner of mkdir(.takeover) may clear the stale lock,
-            // and it re-checks the owner pid afterwards (fix F-01 / A-C5 TOCTOU)
-            const _tk = openLockDir + '.takeover'
-            try {
-              mkdirSync(_tk)
-              let _still = ownerDead
-              try {
-                const _p2 = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-                if (_p2 > 0) { try { process.kill(_p2, 0) } catch (ke2) { if (ke2 && ke2.code === 'ESRCH') _still = true } }
-              } catch {}
-              if (_still) {
-                log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
-                rmSync(openLockDir, { recursive: true, force: true })
-              }
-              try { rmSync(_tk, { recursive: true, force: true }) } catch {}
-            } catch {}
-            continue
-          }
-        } catch {}
-        await new Promise((r) => setTimeout(r, 1000))
       }
+      await new Promise((r) => setTimeout(r, 1000))
     }
     if (!openLockHeld) { try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {} throw new Error('open lock busy: another session holds the wallet open lock (aborting before open)') }
     try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
