@@ -99,25 +99,33 @@ fs.renameSync(f + ".tmp", f)
 }
 
 # spend whose voucher mint had not landed yet when the round read the voucher total:
-# a small ledger {date, v0, escrow} re-checked on every later step (was: lost forever)
+# a small ledger {date, v0, escrow, at} re-checked on every later step
+# F-05: confirmed only against a settlement-log line with the SAME escrow and a channel id
+# written after the entry was parked — never from "voucher total > baseline".
 PEND=$FLOP_STATE/step-pending.json
+SETTLE_LOG=$FLOP_STATE/logs/settlements.log
 reconcile_pending() {
-  # $1 = current voucher total
+  # $1 = current voucher total, $2 = settlements log
   node -e '
 const fs = require("fs")
-const [pf, today, cur] = process.argv.slice(1)
+const [pf, logf, cur] = process.argv.slice(1)
 let list = []
 try { list = JSON.parse(fs.readFileSync(pf, "utf8")) } catch {}
-const c = Number(cur)
-let add = 0; const keep = []
+let lines = []
+try { lines = fs.readFileSync(logf, "utf8").split("\n").filter(Boolean) } catch {}
+let add = 0
+const keep = []
 for (const e of list || []) {
-  if (!e || e.date !== today) { keep.push(e); continue }
-  if (Number.isFinite(c) && c > Number(e.v0)) add += Number(e.escrow || 0)
+  if (!e || typeof e !== "object") continue
+  const want = "escrow=" + String(e.escrow)
+  const hit = lines.some((l) => l.includes(want) && /channel=0x[0-9a-f]{8,}/i.test(l) &&
+    (Date.parse(l.slice(0, 26)) || 0) >= Number(e.at || 0) - 5000)
+  if (e.escrow && hit) add += Number(e.escrow || 0)
   else keep.push(e)
 }
 try { fs.writeFileSync(pf + ".tmp", JSON.stringify(keep)); fs.renameSync(pf + ".tmp", pf) } catch {}
 console.log(add.toFixed(2))
-' "$PEND" "$TODAY" "$1" 2>/dev/null || echo "0"
+' "$PEND" "$2" "$1" 2>/dev/null || echo "0"
 }
 add_pending() {
   # $1 = voucher total before the spend, $2 = escrow
@@ -127,7 +135,7 @@ const [pf, today, v0, esc] = process.argv.slice(1)
 if (!Number.isFinite(Number(v0))) process.exit(0)
 let list = []
 try { list = JSON.parse(fs.readFileSync(pf, "utf8")) } catch {}
-list.push({ date: today, v0: Number(v0), escrow: Number(esc) })
+list.push({ date: today, v0: Number(v0), escrow: Number(esc), at: Date.now() })
 try { fs.writeFileSync(pf + ".tmp", JSON.stringify(list)); fs.renameSync(pf + ".tmp", pf) } catch {}
 ' "$PEND" "$TODAY" "$1" "$2" 2>/dev/null || true
 }
@@ -146,7 +154,7 @@ if [ -f "$PEND" ]; then
   vcur=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
   case "$vcur" in
     ''|*[!0-9.]*) : ;;
-    *) p_add=$(reconcile_pending "$vcur")
+    *) p_add=$(reconcile_pending "$vcur" "$SETTLE_LOG")
        case "$p_add" in ''|*[!0-9.]*) : ;; *) spent=$(awk -v s="$spent" -v e="$p_add" 'BEGIN{printf "%.2f", s+e}'); save_budget;; esac ;;
   esac
 fi
