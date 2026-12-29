@@ -64,7 +64,8 @@ def _mem_cap():
         if tot:
             caps.append(int((tot * 0.80 - 1200) / 450))   # 8 GB box -> 11 sessions
         if avail is not None:
-            caps.append(int(avail / 450))                 # never more than RAM can hold right now
+            caps.append(max(2, int((avail - 800) / 450)))  # leave ~800 MB free (a restarted sniper
+            #                                                  loses track of running sessions)
         if caps:
             return max(2, min(caps))
     except Exception:
