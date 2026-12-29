@@ -447,8 +447,7 @@ async function main() {
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
       let _pt = null
-      { const _keep = process.env.FLOP_TIP_OPEN; delete process.env.FLOP_TIP_OPEN; try { _pt = await poolTipFor() } finally { if (_keep !== undefined) process.env.FLOP_TIP_OPEN = _keep } }
-      if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString()
+      if (!process.env.FLOP_TIP_OPEN) { try { const _pt = await poolTipFor(); if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString() } catch {} }
       let _baseNonce = 0
       try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
       try { await refreshOfferBeforeSubmit() } catch (e) {
