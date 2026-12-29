@@ -61,7 +61,7 @@ def main():
     if gp50 > 0 and out['recommended']['openChannel'] < gp50:
         out['oracle_openChannel'] = out['recommended']['openChannel']
         out['recommended']['openChannel'] = round(gp50, 4)
-    out['recommended']['openChannel'] = min(0.5, out['recommended']['openChannel'])  # hard cap after floor
+    out['recommended']['openChannel'] = min(float(os.environ.get('FLOP_TIP_CAP_OPEN', '0.5')), out['recommended']['openChannel'])  # cap (env) after floor — 0.15 keeps priority below u64::MAX saturation at 100x
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
     json.dump(out, open(tmp, 'w'), indent=2)
