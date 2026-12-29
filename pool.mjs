@@ -53,28 +53,47 @@ if (logdir) {
 }
 
 const pidFile = flag('pidfile', '')
-if (pidFile && existsSync(pidFile)) {
-  const old = Number(readFileSync(pidFile, 'utf8').trim())
-  if (old > 0 && old !== process.pid) {
-    try { process.kill(old, 0); console.error(`[pool] another pool is alive (pid ${old}) — exiting`); process.exit(3) } catch {}
+if (pidFile) {
+  // atomic single-instance guard (audit F-07): exclusive create, never check-then-write
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      writeFileSync(pidFile, String(process.pid), { flag: 'wx' })
+      break
+    } catch (e) {
+      if (e.code !== 'EEXIST') break
+      let old = 0
+      try { old = Number(readFileSync(pidFile, 'utf8').trim()) || 0 } catch {}
+      if (old > 0 && old !== process.pid) {
+        try { process.kill(old, 0); console.error(`[pool] another pool is alive (pid ${old}) — exiting`); process.exit(3) } catch {}
+      }
+      try { unlinkSync(pidFile) } catch {}
+    }
   }
 }
-if (pidFile) { try { (await import('node:fs')).writeFileSync(pidFile, String(process.pid)) } catch {} }
+process.on('exit', () => { try { if (pidFile && Number(readFileSync(pidFile, 'utf8').trim()) === process.pid) unlinkSync(pidFile) } catch {} })
 
 const profile = getFlopNetworkProfile('testnet')
 
-process.on('uncaughtException', (e) => {
-  console.error(`[pool ${new Date().toISOString().slice(11, 19)}] uncaught: ${String((e && e.message) || e).slice(0, 140)}`)
-})
-process.on('unhandledRejection', (e) => {
-  console.error(`[pool ${new Date().toISOString().slice(11, 19)}] unhandledRejection: ${String((e && e.message) || e).slice(0, 140)}`)
-})
+// fail-stop (audit F-02): an uncaught exception means an invariant broke — stop scheduling and
+// exit non-zero (the sniper restarts the pool) instead of silently continuing with corrupted state
+let _fatal = false
+function _fatalExit (kind, e) {
+  if (_fatal) return
+  _fatal = true
+  console.error(`[pool ${new Date().toISOString().slice(11, 19)}] FATAL ${kind}: ${String((e && e.stack) || e).slice(0, 400)}`)
+  process.exit(1)
+}
+process.on('uncaughtException', (e) => _fatalExit('uncaughtException', e))
+process.on('unhandledRejection', (e) => _fatalExit('unhandledRejection', e))
 
 async function connectOnce() {
   for (let i = 0; ; i++) {
     try {
       const p = connectFlopApi(rpc, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
-      return await Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('connect timeout 25s')), 25000))])
+      let _to
+      try {
+        return await Promise.race([p, new Promise((_, rej) => { _to = setTimeout(() => rej(new Error('connect timeout 25s')), 25000) })])
+      } finally { clearTimeout(_to) }
     } catch (e) {
       console.error(`[pool] connect failed (${i + 1}): ${String((e && e.message) || e).slice(0, 110)}`)
       if (i >= 30) throw e
@@ -121,7 +140,11 @@ let _inited = false
 
 function loadJobs() {
   if (!jobsFile || !existsSync(jobsFile)) return
-  const lines = readFileSync(jobsFile, 'utf8').split('\n').filter((l) => l.trim())
+  let buf = readFileSync(jobsFile, 'utf8')
+  // only newline-terminated records are jobs: a producer that appends a JSONL line in several writes
+  // must not have its half-written tail marked as consumed (audit F-03)
+  const completeLen = buf.lastIndexOf('\n') + 1
+  const lines = buf.slice(0, completeLen).split('\n').filter((l) => l.trim())
   if (!_inited) {
     _inited = true
     // watch mode: only run jobs appended AFTER the pool started (no replay of old lines)

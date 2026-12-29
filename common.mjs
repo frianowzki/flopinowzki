@@ -182,8 +182,16 @@ export function takeLock(w, name) {
     // is a recycled pid and the lock is stale.
     if (alive && Date.now() - at < LOCK_STALE_MS) return false
   }
-  try { unlinkSync(file) } catch {}
-  try { create(); return true } catch { return false }
+  // Atomic stale reclaim (audit F-01): rename is the ownership transfer. Only the contender that
+  // wins the rename may remove the old lock; nobody ever unlinks a lock another process may have
+  // just created. Cross-process rename within one directory is atomic.
+  const quarantine = `${file}.stale.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+  try { renameSync(file, quarantine) } catch { return false }   // lost the race or path vanished
+  try {
+    try { create(); return true } catch { return false }
+  } finally {
+    try { unlinkSync(quarantine) } catch {}
+  }
 }
 
 export function dropLock(w, name) {

@@ -343,7 +343,11 @@ async function main() {
           // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
           if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
             log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
-            rmSync(openLockDir, { recursive: true, force: true }); continue
+            // atomic stale reclaim: rename the old dir away; only the winner of the rename proceeds
+            const _q = openLockDir + '.stale.' + process.pid + '.' + Date.now()
+            try { renameSync(openLockDir, _q) } catch { await new Promise((r) => setTimeout(r, 500)); continue }
+            try { rmSync(_q, { recursive: true, force: true }) } catch {}
+            continue
           }
         } catch {}
         await new Promise((r) => setTimeout(r, 1000))
