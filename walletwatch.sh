@@ -55,7 +55,7 @@ fi
 NEW=$(awk -v b="$BAL" 'BEGIN{e=int(b*0.50); if(e<1)e=1; if(e>25)e=25; print e}')
 f="${FLOP_CONFIG:-config.json}"
 if [ -f "$f" ]; then
-  CUR=$(python3 -c "import json;print(json.load(open('$f')).get('escrow',0))" 2>/dev/null || echo 0)
+  CUR=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("escrow",0))' "$f" 2>/dev/null || echo 0)
   if [ "$CUR" != "$NEW" ]; then
     python3 - "$f" "$NEW" <<'PY'
 import json, os, sys, tempfile
@@ -78,8 +78,8 @@ shopt -s nullglob
 for intent in "$FLOP_STATE"/state/sdk-intent*.json; do
   CID=$(python3 -c "import json,sys;print((json.load(open(sys.argv[1])) or {}).get('channelId',''))" "$intent" 2>/dev/null)
   [ -n "$CID" ] || continue
-  R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-${PF_CFG:-wallets/password.txt}}" 2>/dev/null)" timeout 240 node reclaim_extra.mjs \
-      --channel "$CID" --keystore "$KS" --rpc "${FLOP_RPC:-wss://testnet.flop.network}" 2>&1 | tail -1)
+  R=$(timeout 240 node reclaim_extra.mjs \
+      --channel "$CID" --keystore "$KS" --passfile "${FLOP_PASSFILE:-${PF_CFG:-wallets/password.txt}}" --rpc "${FLOP_RPC:-wss://testnet.flop.network}" 2>&1 | tail -1)
   case "$R" in
     *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;
     *NOT_DUE*) : ;;   # deadline not reached yet, nothing to report

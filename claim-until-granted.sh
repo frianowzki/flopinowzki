@@ -16,6 +16,7 @@ STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
 ROUNDS=${1:-12}
 PER_ROUND=${2:-3}
+case "$PER_ROUND" in ''|*[!0-9]*) PER_ROUND=3;; esac
 LOG=$STATE/logs/claim-until-granted.log
 mkdir -p "$STATE/logs" "$STATE/state"
 

@@ -37,11 +37,13 @@ function agent() {
   const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const acc = kr.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
   // address is known from the keystore JSON; only signing needs the password
-  if (process.env.FLOP_KEY_PASSWORD && !DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
+  if (PASS && !DRY) acc.decodePkcs8(PASS)
   _agent = acc.address
   return _agent
 }
 const KEYSTORE = flag('keystore', '/data/workspace/flop/wallet.json')
+const PWFILE = flag('passfile', process.env.FLOP_PASSFILE || '')
+const PASS = process.env.FLOP_KEY_PASSWORD || (PWFILE ? readFileSync(PWFILE, 'utf8').trim() : '')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
 
 const out = (o) => console.log(JSON.stringify(o))
@@ -90,8 +92,8 @@ async function main() {
   const api = await connectFlopApi(rpcUrl, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
   const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const account = keyring.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
-  if (!DRY || process.env.FLOP_KEY_PASSWORD) {
-    try { account.decodePkcs8(process.env.FLOP_KEY_PASSWORD) } catch (e) { if (!DRY) throw e }
+  if (!DRY || PASS) {
+    try { account.decodePkcs8(PASS) } catch (e) { if (!DRY) throw e }
   }
 
   let mult = 0

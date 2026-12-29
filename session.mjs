@@ -74,7 +74,8 @@ const via = flag('via', 'force')
 const timeoutMs = Number(flag('timeout', '300')) * 1000
 const durationSec = Number(flag('duration', '900'))
 const indexerUrl = flag('indexer', 'https://mailbox.testnet.flop.network')
-const password = process.env.FLOP_KEY_PASSWORD
+const PWFILE = flag('passfile', process.env.FLOP_PASSFILE || '')
+const password = process.env.FLOP_KEY_PASSWORD || (PWFILE ? readFileSync(PWFILE, 'utf8').trim() : undefined)
 const DEBUG = args.includes('--debug')
 
 if (DEBUG) {
@@ -158,7 +159,7 @@ async function main() {
       ? readFileSync(promptFile, 'utf8')
       : flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
     if (!miner || !endpoint || !model || !password) {
-      out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and FLOP_KEY_PASSWORD' })
+      out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and --passfile/FLOP_KEY_PASSWORD' })
       process.exitCode = 2
       return
     }

@@ -28,7 +28,7 @@ cd "$FLOP_DIR" || exit 1
 
 ROUNDS=${1:-3}
 CFG=${FLOP_CONFIG:-config.json}
-ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
+ESCROW=${2:-$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("escrow",1))' "$CFG" 2>/dev/null || echo 1)}
 # output tokens per session: G_n counts generated work, so this is the main lever on it
 MAX_TOKENS=${FLOP_MAX_TOKENS:-1024}
 # the keystore and password follow config.json unless named explicitly: a config that points at
@@ -97,8 +97,7 @@ for i in $(seq 1 "$ROUNDS"); do
 
   echo "round $i/$ROUNDS - $ep (floor $floor) - balance $bal FLOP - escrow $ESCROW"
   v0=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$PASSFILE" 2>/dev/null)}" \
-        timeout 640 node session.mjs --keystore "$KS" \
+  out=$(timeout 640 node session.mjs --keystore "$KS" --passfile "$PASSFILE" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
         --escrow "$ESCROW" --max-tokens "$MAX_TOKENS" --timeout 600 --duration "${FLOP_SESSION_DURATION:-240}" \
         --fee-ceiling "$FEE_CEILING" 2>&1 \
@@ -120,7 +119,9 @@ for i in $(seq 1 "$ROUNDS"); do
   if [ "$settled" = "0" ] && [ -n "$v0" ]; then
     # observed latency between the client giving up and the mint landing has been minutes, not
     # seconds: +8 at 13:08 and +7 at 14:11 both arrived well after the round had been written off
-    grace_checks=$(( ${FLOP_VOUCHER_GRACE_MIN:-10} * 2 ))
+    _g=${FLOP_VOUCHER_GRACE_MIN:-10}
+    case "$_g" in ''|*[!0-9]*) _g=10;; esac
+    grace_checks=$(( _g * 2 ))
     for _ in $(seq 1 "$grace_checks"); do
       sleep 30
       v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
@@ -160,4 +161,4 @@ print(d.get("gn") if d.get("gn") is not None else "")' 2>/dev/null)
 done
 
 echo "done - balance now $(balance) FLOP"
-[ -f "$COOLDOWN" ] && echo "cooling down: $(python3 -c "import json;print(len(json.load(open('$COOLDOWN'))))" 2>/dev/null) miner(s)"
+[ -f "$COOLDOWN" ] && echo "cooling down: $(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))))' "$COOLDOWN" 2>/dev/null) miner(s)"

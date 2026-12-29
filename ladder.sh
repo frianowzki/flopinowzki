@@ -38,6 +38,7 @@ LADDER=${1:-"2 4 8 16 32"}
 PER_STAGE=${2:-10}
 TARGET=${3:-1000}
 CLAIM_MIN=${FLOP_CLAIM_MINUTES:-6}
+case "$CLAIM_MIN" in ''|*[!0-9]*) CLAIM_MIN=6;; esac
 
 fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 balance() { "$FLOP_DIR/balcached.sh" "$KS" 2>/dev/null | tail -1; }

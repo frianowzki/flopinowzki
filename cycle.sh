@@ -35,7 +35,7 @@ balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
 
 for c in $(seq 1 "$CYCLES"); do
   bal=$(balance)
-  escrow=$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)
+  escrow=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("escrow",1))' "$CFG" 2>/dev/null || echo 1)
   # an unreadable balance makes awk fail silently and the round runs blind; check it first
   case "$bal" in ''|*[!0-9.]*) echo "cannot read balance, stopping"; break;; esac
   echo "=== cycle $c/$CYCLES — balance $bal FLOP — escrow $escrow (setengah saldo) ==="

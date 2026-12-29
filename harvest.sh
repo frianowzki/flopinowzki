@@ -33,6 +33,7 @@ KS=${KS:-wallets/my-wallet.json}
 CYCLES=${1:-5}
 ESCROW=${2:-1}
 CLAIM_MIN=${3:-5}
+case "$CLAIM_MIN" in ''|*[!0-9]*) CLAIM_MIN=5;; esac
 
 fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
