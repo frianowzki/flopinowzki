@@ -141,6 +141,47 @@ def main():
             log('SERVICE %s was %s -> started' % (unit, act))
             acts.append('svc:' + unit)
 
+    # --- 1b) sniper stalled (no fire line) while the pool is idle ----------
+    # A PoolProc whose log never got a final JSON stays "alive" forever -> len(procs)>=limit ->
+    # the sniper silently stops firing (seen 06:46-07:09). Restart it when nothing runs.
+    try:
+        sl = '/data/workspace/flop/logs/sniper.log'
+        nofire = now - os.path.getmtime(sl)
+        try:
+            act_main = int(float(open('/data/workspace/flop/state/active_main.txt').read().strip()))
+        except Exception:
+            act_main = 0
+        running = -1
+        try:
+            with open('/data/workspace/flop/logs/pool.err', 'rb') as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 4000))
+                tail = fh.read().decode('utf-8', 'ignore')
+            import re as _re
+            mm = _re.findall(r'running=(\d+)', tail)
+            if mm:
+                running = int(mm[-1])
+        except Exception:
+            pass
+        avail = -1
+        try:
+            for ln in open('/proc/meminfo'):
+                if ln.startswith('MemAvailable:'):
+                    avail = int(ln.split()[1]) // 1024
+                    break
+        except Exception:
+            pass
+        if (nofire > 600 and running >= 0 and running < 5 and act_main < 400
+                and (avail < 0 or avail > 1500)):
+            if now - st.get('sniper_restart_at', 0) > 900:
+                sh('sudo systemctl restart flop-sniper.service')
+                st['sniper_restart_at'] = int(now)
+                log('SNIPER stalled: no fire for %d min (running=%d active=%d avail=%dMB) -> restarted'
+                    % (nofire // 60, running, act_main, avail))
+                acts.append('sniper-stall')
+    except Exception as e:
+        log('sniper-stall check err ' + str(e)[:80])
+
     # --- 2) stale open locks ----------------------------------------------
     for d in sorted(os.listdir('/tmp')) if True else []:
         if not d.startswith('flop-openlock-'):
@@ -252,7 +293,7 @@ def main():
         # active channels per wallet -> sniper reservation guard (state/active_main.txt etc.)
         try:
             _w = {x.get('name'): x for x in (b.get('wallets') or [])}
-            _ma = _w.get('walletA', {}).get('active')
+            _ma = _w.get('5Frio', {}).get('active')
             if _ma is not None:
                 with open(FLOP + '/state/active_main.txt', 'w') as fh:
                     fh.write(str(int(_ma)) + '\n')
@@ -277,7 +318,7 @@ def main():
     box_states = st.get('boxes') or {}
     for bx in boxes:
         name = bx.get('name')
-        if name == 'walletA':
+        if name == '5Frio':
             continue
         _nm = re.sub(r'[^a-z0-9]', '', str(name).lower())
         sb = sb_by_wallet.get(name) or sb_by_wallet.get(_nm) or sb_by_wallet.get(_nm[1:] if _nm.startswith('5') else _nm)
@@ -331,7 +372,7 @@ def main():
                     _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
                     # boxsniper adds its own fires-since-file-mtime to the pushed count, so a
                     # stale active_box.txt (no push when |delta|<5) deadlocks it at the cap
-                    # (walletL stuck at 'lim=0' with 4 active channels on 2026-12-28 04:30 UTC).
+                    # (5GFrian stuck at 'lim=0' with 4 active channels on 2026-12-28 04:30 UTC).
                     _pts = st.setdefault('active_pushed_at', {})
                     _stale_push = int(now) - int(_pts.get(name) or 0) >= 600
                     if _prev_p is None or abs(int(_act) - int(_prev_p)) >= 5 or _cross or _stale_push:

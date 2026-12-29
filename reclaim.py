@@ -151,6 +151,35 @@ def finalize(channel_id, dry_run):
     return data
 
 
+def finalization_window(c):
+    """Skip early finalization. Return None when this channel may proceed."""
+    status = (c.get("status") or "").lower()
+    if status != "settling":
+        return None
+    import urllib.request
+    try:
+        # The public voucher endpoint returns the explorer's finalized block.
+        url = ("https://testnet.flopscan.io/api/accounts/" + ADDRESS + "/vouchers")
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as fh:
+            head = json.loads(fh.read().decode()).get("finalizedBlock")
+        req = urllib.request.Request(
+            EXPLORER + "/" + c["channelId"], headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as fh:
+            live = json.loads(fh.read().decode())
+        end = live.get("challengeEnd")
+        if (type(head) is not int or type(end) is not int
+                or head < 0 or end < 0 or live.get("status") != "settling"):
+            raise ValueError("missing or inconsistent finalized settlement data")
+        if head < end:
+            return {"skipped": True, "code": "NOT_DUE", "channel": c["channelId"],
+                    "head": head, "challengeEnd": end, "blocksLeft": end - head}
+        return None
+    except Exception as exc:
+        return {"skipped": True, "code": "FINALIZE_STATE_UNCONFIRMED",
+                "channel": c["channelId"], "error": str(exc)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -181,6 +210,14 @@ def main():
             esc_flop = float(c.get("escrow") or 0) / 1e18
         except Exception:
             esc_flop = 0.0
+        window = finalization_window(c)
+        if window is not None:
+            print(f"finalize {cid[:18]} skip: {json.dumps(window)}")
+            skipped = window["code"] == "NOT_DUE"
+            if not skipped:
+                failed += 1
+            results.append({"channel": cid, "status": c.get("status"), "ok": skipped, "result": window})
+            continue
         if mult > 5 and esc_flop > 0 and esc_flop < FINALIZE_BASE_FLOP * mult * 1.05:
             print(f"finalize {cid[:18]}… skip: escrow {esc_flop:.2f} FLOP < fee {FINALIZE_BASE_FLOP*mult:.2f} FLOP (mult {mult:.0f}x)")
             skipped_fee += 1
