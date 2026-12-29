@@ -44,6 +44,7 @@ WORK = "/data/workspace/flop"
 STATE = WORK + "/state"
 LOGS = WORK + "/logs"
 TOKEN_FILE = WORK + "/dash.token"
+ACTION_TOKEN_FILE = WORK + "/action.token"
 FLOP = "/data/home/.npm-global/bin/flop"
 NODE = "/usr/local/bin/node"
 def _default_addr():
@@ -107,6 +108,14 @@ def token():
             return fh.read().strip()
     except OSError:
         return ""
+
+
+def action_token():
+    try:
+        with open(ACTION_TOKEN_FILE, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return os.environ.get("FLOP_ACTION_TOKEN", "")
 
 
 def lines(path, limit=400):
@@ -821,7 +830,7 @@ async function act(kind){
     if(body.prompt_mode==='manual' && body.prompt.trim().length<10){ $('msg').textContent='prompt too short'; return; }
   }
   $('msg').textContent = kind+': starting…'; $('prog').style.width='12%';
-  const r = await fetch('/api/'+kind+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const r = await fetch('/api/'+kind,{method:'POST',headers:{'content-type':'application/json','X-Action-Token':actionTok()},body:JSON.stringify(body)});
   const txt = await r.text();
   $('msg').textContent = kind+': '+txt.slice(0,200);
   $('prog').style.width='65%';
@@ -829,8 +838,9 @@ async function act(kind){
   setTimeout(()=>{refresh(); refreshLogs(); $('prog').style.width='100%';
     setTimeout(()=>{$('prog').style.width='0%'},2500);},1500);
 }
+function actionTok(){ let t = localStorage.getItem('flop_action_token') || ''; if (!t) { t = prompt('Action token (spend/claim/finalize)') || ''; if (t) localStorage.setItem('flop_action_token', t); } return t; }
 async function fin(id){
-  const r=await fetch('/api/finalize'+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({channel:id})});
+  const r=await fetch('/api/finalize',{method:'POST',headers:{'content-type':'application/json','X-Action-Token':actionTok()},body:JSON.stringify({channel:id})});
   $('msg').textContent='reclaim '+id.slice(0,12)+'…: '+(await r.text()).slice(0,160);
   setTimeout(refresh,1500);
 }
@@ -1470,6 +1480,14 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "flopdash"
     sys_version = ""
 
+    def _action_auth(self):
+        """Money/state actions need the ACTION token, sent only as a header (never in a URL)."""
+        want = action_token()
+        if not want:
+            return False
+        got = self.headers.get("X-Action-Token", "") or self.headers.get("X-Flop-Action", "")
+        return bool(got) and hmac.compare_digest(got, want)
+
     def _auth(self):
         want = token()
         if not want:
@@ -1563,7 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0].rstrip("/")
-        if not self._auth():
+        if not self._action_auth():
             self._send(403, b"forbidden", "text/plain")
             return
         try:
