@@ -6,7 +6,7 @@ import ipaddress, json, time, urllib.request, urllib.parse, subprocess, os, rand
 def _max_escrow_cap():
     # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
     try:
-        v = MAX_ESCROW_FLOP
+        v = float(os.environ.get('SNIPER_MAX_ESCROW_FLOP', '50'))
     except (TypeError, ValueError):
         return 50.0
     if v != v or v in (float('inf'), float('-inf')) or v <= 0:

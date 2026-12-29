@@ -12,7 +12,7 @@ import json, time, urllib.request, subprocess, os, random
 def _max_escrow_cap():
     # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
     try:
-        v = MAX_ESCROW_FLOP
+        v = float(os.environ.get('SNIPER_MAX_ESCROW_FLOP', '50'))
     except (TypeError, ValueError):
         return 50.0
     if v != v or v in (float('inf'), float('-inf')) or v <= 0:
@@ -528,6 +528,16 @@ def main():
                         continue
                     if mt: turns_est = min(turns_est, mt)
                     turns_est = turns_run
+                # C-M2: same allowance-aware shrink as sniper.py (box used to fire the full session
+                # and let session_offer trim it to 3 turns)
+                if sn > 0:
+                    _maxt = int(min(1500, max(400, dur - 280)) * sn // gnt)
+                    if turns_est > _maxt:
+                        _tmin = int((_hv.get('volume') or {}).get('min_turns') or 20)
+                        if _maxt < _tmin:
+                            log('skip %s snap=%d turns=%d > allowance cap %d' % (str(o.get('miner'))[:8], sn, turns_est, _maxt))
+                            continue
+                        turns_est = turns_run = _maxt
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
                 if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip

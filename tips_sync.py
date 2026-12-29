@@ -81,7 +81,15 @@ def main():
         r = d.get('recommendedTipsFlop')
         if isinstance(r, dict) and r:
             oracle = r
-        extra = {'global': d.get('globalTipsFlop'), 'untippedInclusionPct': d.get('untippedInclusionPct')}
+        # A-M2: prefer the per-call openChannel percentiles; global p50 mixes in transfers/settles
+        _bc = d.get('byCall') or []
+        _op50 = _ocnt = None
+        if isinstance(_bc, list):
+            for it in _bc:
+                if isinstance(it, dict) and str(it.get('call') or '').startswith('computeChannel.openChannel'):
+                    _op50 = it.get('p50TipFlop'); _ocnt = it.get('count')
+        extra = {'global': d.get('globalTipsFlop'), 'untippedInclusionPct': d.get('untippedInclusionPct'),
+                 'openChannelP50': _op50, 'openChannelCount': _ocnt}
     except Exception as e:
         extra = {'error': str(e)[:120]}
     cur = {}
@@ -114,10 +122,20 @@ def main():
         },
     }
     out.update(clean_nums(extra))
+    gp50 = 0.0
+    out['gp50Source'] = 'none'
     try:
-        gp50 = float((out.get('global') or {}).get('p50') or 0)
+        _op = float(out.get('openChannelP50') or 0)
+        if math.isfinite(_op) and _op > 0 and (out.get('openChannelCount') or 0) >= 20:
+            gp50 = _op
+            out['gp50Source'] = 'byCall.openChannel'
     except Exception:
         gp50 = 0.0
+    if gp50 <= 0:
+        try:
+            gp50 = float((out.get('global') or {}).get('p50') or 0)
+        except Exception:
+            gp50 = 0.0
     if not math.isfinite(gp50) or gp50 < 0:
         gp50 = 0.0
     out['oracle_openChannel'] = out['recommended']['openChannel']

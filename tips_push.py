@@ -12,10 +12,22 @@ KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
 BOXES = ['5walletb', 'walletc', 'walletd', 'wallete', 'walletf', 'walletg', 'walleth', 'walleti', 'walletj', 'boxA', 'boxB']
 
 
+HARD_CAP_PLANCK = 250000000000000000   # A-C1: 0.25 FLOP
+
+
+def _valid_planck(v):
+    """A-M5/A-H7: digits only and within the hard cap — never inject a shell fragment."""
+    v = str(v).strip()
+    return v.isdigit() and 0 < int(v) <= HARD_CAP_PLANCK
+
+
 def main():
     keys = json.load(open(KEYS))
     to = open(FLOP + '/tip_open.txt').read().strip()
     ts = open(FLOP + '/tip_settle.txt').read().strip()
+    if not _valid_planck(to) or not _valid_planck(ts):
+        print(json.dumps({'pushed': 0, 'error': 'invalid tip value', 'tip_open': to[:32], 'tip_settle': ts[:32]}))
+        raise SystemExit(1)
     ok = 0
     for sb in BOXES:
         env = dict(os.environ, INSTABOX_API_KEY=keys[sb]['instabox_api_key'])

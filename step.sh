@@ -52,9 +52,12 @@ try {
   console.log(`${s.min || ""} ${s.max || ""} ${s.target || ""}`)
 } catch { console.log("") }
 ' "$STAGE_FILE" 2>/dev/null)"
-  case "$s_min" in ''|*[!0-9]*) : ;; *) MIN_ESCROW=$s_min;; esac
-  case "$s_max" in ''|*[!0-9]*) : ;; *) MAX_ESCROW=$s_max;; esac
-  case "$s_target" in ''|*[!0-9]*) : ;; *) TARGET_SPEND=$s_target;; esac
+  # C-M3: a stage file can only move the numbers inside the hard bounds (it used to accept any
+  # integer, so one state file could raise MAX_ESCROW without limit)
+  case "$s_min" in ''|*[!0-9.]*) : ;; *) MIN_ESCROW=$(awk -v v="$s_min" 'BEGIN{v=v+0; if(v<0.5)v=0.5; if(v>100)v=100; printf "%.2f", v}');; esac
+  case "$s_max" in ''|*[!0-9.]*) : ;; *) MAX_ESCROW=$(awk -v v="$s_max" 'BEGIN{v=v+0; if(v<0.5)v=0.5; if(v>100)v=100; printf "%.2f", v}');; esac
+  case "$s_target" in ''|*[!0-9.]*) : ;; *) TARGET_SPEND=$(awk -v v="$s_target" 'BEGIN{v=v+0; if(v<0)v=0; if(v>1000)v=1000; printf "%.0f", v}');; esac
+  awk -v a="$MIN_ESCROW" -v b="$MAX_ESCROW" 'BEGIN{exit !(a>b)}' && MAX_ESCROW=$MIN_ESCROW
 fi
 BUDGET=$FLOP_STATE/daily-budget.json
 TODAY=$(date -u +%Y-%m-%d)
