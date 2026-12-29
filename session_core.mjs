@@ -829,10 +829,24 @@ async function main(shared) {
           })
         } catch (e) {
           const m = String(e?.message || e)
+          // WS dropped while waiting for the close tx: the settle may have LANDED (SubmissionError
+          // just means we lost the subscription). Reconcile with on-chain channel state before
+          // retrying, otherwise the session dies even though the voucher is already minted.
+          if (/unconfirmed/i.test(m)) {
+            try {
+              const sj = (await api.query.computeChannel.channels(channelId)).toJSON() || {}
+              const stt = sj.state
+              const sname = typeof stt === 'string' ? stt : (stt && typeof stt === 'object' ? Object.keys(stt)[0] : '')
+              if (sname && sname.toLowerCase() !== 'open') {
+                log(`close reconciled on-chain: channel state=${sname} -> settled (tx landed during the WS drop)`)
+                return { reconciled: true, state: sname }
+              }
+            } catch (e2) {}
+          }
           // miner lost/never advertises the session auth challenge -> cooperative close impossible:
           // bail immediately so the caller falls through to force close (session.close())
           if (/session authentication challenge/i.test(m) || /session authentication challenge/i.test(String((e && e.errors) || ''))) throw e
-          if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout/i.test(m)) {
+          if (/WebSocket|not connected|disconnected|unconfirmed|reconcil|cooperative close|timed out|timeout|fetch failed|ECONN/i.test(m)) {
             log(`close transient: ${m.slice(0, 100)} [causes: ${((e && e.errors) || []).map((x) => String(x && x.message || x).slice(0, 70)).join(' ; ').slice(0, 240)}] — retry in 5s`)
             if (/WebSocket|not connected|disconnected|Failed WS|reconcil|cooperative close/i.test(m)) {
               try { await reconnect() } catch (e) { log('reconnect failed: ' + String(e?.message || e).slice(0, 120)) }
@@ -870,13 +884,22 @@ async function main(shared) {
             && / 5\d\d |Timeout|deadline|timeout|WebSocket|ECONN|fetch failed/i.test(m)
           log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 500)}`)
           if (!retriable) throw e
+          if (/WebSocket|not connected|disconnected|Failed WS|socket/i.test(m)) {
+            try { await reconnect() } catch (e2) { log('turn-reconnect failed: ' + String(e2?.message || e2).slice(0, 120)) }
+          }
           await sleepMs(6000)
         }
       }
       if (!receipt) throw new Error(`turn ${i + 1} failed after 10 attempts`)
       receipts.push(receipt)
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)
-      if (Date.now() - started > timeoutMs) throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
+      if (Date.now() - started > timeoutMs) {
+        if (session.turnsVerified() >= 2) {
+          log(`session timeout ${timeoutMs / 1000}s after turn ${i + 1} — stopping early, settling ${session.turnsVerified()} verified turns`)
+          break
+        }
+        throw new Error(`session exceeded timeout ${timeoutMs / 1000}s after turn ${i + 1}`)
+      }
       // adaptive: keep enough blocks to finish the remaining turns, wait the allowance and close
       if (i + 1 < turns && i + 1 >= 40) {   // only after 20 turns: latency samples are meaningful then
         try {
