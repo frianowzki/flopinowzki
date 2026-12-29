@@ -603,11 +603,10 @@ async function allView(action, page = 0) {
     const tbl = (obj, kl, hdr) => hdr + '\n' + Object.entries(obj).sort((x, y) => y[1].v - x[1].v).slice(0, 6)
       .map(([k, v]) => String(k).slice(0, kl).padEnd(kl) + String(v.n).padStart(5) + v.v.toFixed(4).padStart(10)).join('\n')
     const avg = chs.length ? (t.voucher / chs.length) : 0
-    return `<b>🎟 Vouchers</b> · tariff (min(escrow, G_n×2e-8))\n\n` +
+    return `<b>🎟 Vouchers</b>\n\n` +
       `total <b>${t.voucher.toFixed(4)}</b> · ${chs.length} settled · avg ${avg.toFixed(4)}/ch\n\n` +
       `<b>By turns</b>\n<pre>${tbl(byTurns, 12, 'turns'.padEnd(12) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
-      `<b>By model</b>\n<pre>${tbl(byModel, 18, 'model'.padEnd(18) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
-      `<i>voucher = min(escrow, G_n × 2e-8)</i>`
+      `<b>By model</b>\n<pre>${tbl(byModel, 18, 'model'.padEnd(18) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n`
   }
 
   if (action === 'bal') {
@@ -652,14 +651,13 @@ async function allView(action, page = 0) {
   return `<b>🌐 ALL WALLETS</b> · ${online.length}/${parts.length} online\n` +
     `<i>${wibMs(Date.now())}</i>\n\n` +
     `<pre>💰 balance   ${_f2(bal).padStart(10)} FLOP\n` +
-    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}   tariff\n` +
+    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}\n` +
     `✅ settled   ${String(t.count).padStart(10)}   G_n ${(t.gn / 1e9).toFixed(2)}B\n` +
-    `💸 escrow    ${_f2(t.escrow).padStart(10)} FLOP → ${t.voucher.toFixed(4)} voucher\n` +
-    (estTok !== null ? `🧮 est. free tokens ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)}` : '') +
+    `💸 escrow    ${_f2(t.escrow).padStart(10)} FLOP\n` +
+    (estTok !== null ? `🧮 est. ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)} FLOP` : '') +
     `</pre>\n\n` +
     `<b>By wallet</b>\n<pre>${bwHead}\n${per.join('\n')}</pre>\n\n` +
-    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') +
-    `\n<i>voucher = min(escrow, G_n × 2e-8)</i>`
+    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') + `\n`
 }
 
 async function view(action) {
