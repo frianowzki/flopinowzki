@@ -20,6 +20,18 @@ import urllib.error
 import urllib.request
 
 FLOP = '/data/workspace/flop'
+
+
+def _main_name():
+    n = os.environ.get('FLOP_MAIN_NAME')
+    if n:
+        return n
+    try:
+        b = json.load(open('/data/workspace/flop/boxes.json'))
+        return (b[0] or {}).get('name') or ''
+    except Exception:
+        return ''
+
 STATE = FLOP + '/state/watchdog.json'
 LOG = FLOP + '/logs/watchdog.log'
 BOXES = FLOP + '/boxes.json'
@@ -266,7 +278,7 @@ def main():
         # active channels per wallet -> sniper reservation guard (state/active_main.txt etc.)
         try:
             _w = {x.get('name'): x for x in (b.get('wallets') or [])}
-            _ma = _w.get('walletA', {}).get('active')
+            _ma = _w.get(_main_name(), {}).get('active')
             if _ma is not None:
                 with open(FLOP + '/state/active_main.txt', 'w') as fh:
                     fh.write(str(int(_ma)) + '\n')
@@ -291,7 +303,7 @@ def main():
     box_states = st.get('boxes') or {}
     for bx in boxes:
         name = bx.get('name')
-        if name == 'walletA':
+        if name == _main_name():
             continue
         _nm = re.sub(r'[^a-z0-9]', '', str(name).lower())
         sb = sb_by_wallet.get(name) or sb_by_wallet.get(_nm) or sb_by_wallet.get(_nm[1:] if _nm.startswith('5') else _nm)
@@ -314,7 +326,7 @@ def main():
                 _act_now = _abw.get(name)
                 if _act_now is None and str(name)[:1] != '5':
                     _act_now = _abw.get('5' + str(name))
-                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+                _cap = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))
                 _bmc = 6
                 try:
                     _bmc = int((json.load(open('/data/workspace/flop/state/maxc_boxes.json')).get(name) or {}).get('maxc') or 6)
@@ -340,7 +352,7 @@ def main():
                     _act = st.get('active_by_wallet', {}).get('5' + str(name)) if str(name)[:1] != '5' else None
                 if _act is not None:
                     _pushed = st.setdefault('active_pushed', {})
-                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '120'))
+                    _cap_p = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))
                     _prev_p = _pushed.get(name)
                     _cross = _prev_p is not None and (int(_prev_p) >= _cap_p) != (int(_act) >= _cap_p)
                     # boxsniper adds its own fires-since-file-mtime to the pushed count, so a

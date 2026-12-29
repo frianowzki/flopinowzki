@@ -6,6 +6,18 @@ import time
 import urllib.request
 
 FLOP = '/data/workspace/flop'
+
+
+def _main_name():
+    n = os.environ.get('FLOP_MAIN_NAME')
+    if n:
+        return n
+    try:
+        b = json.load(open('/data/workspace/flop/boxes.json'))
+        return (b[0] or {}).get('name') or ''
+    except Exception:
+        return ''
+
 OUT = os.path.join(FLOP, 'logs', 'rate.jsonl')
 
 
@@ -24,7 +36,7 @@ def main():
     if not d:
         return
     ws = d.get('wallets') or []
-    main = next((w for w in ws if w.get('name') == 'walletA'), {})
+    main = next((w for w in ws if w.get('name') == _main_name()), {})
     tot = d.get('totals') or {}
     row = {
         't': int(time.time()),

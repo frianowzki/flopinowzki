@@ -29,7 +29,7 @@ BOXES = FLOP + '/boxes.json'
 KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
 LOG = FLOP + '/logs/maxc_balance.log'
 MEM = STATE + '/maxc_boxes.json'
-MAIN_WALLET = 'walletA'
+MAIN_WALLET = (os.environ.get('FLOP_MAIN_NAME') or ((json.load(open('/data/workspace/flop/boxes.json'))[0] or {}).get('name') if os.path.exists('/data/workspace/flop/boxes.json') else '') or 'walletA')
 
 BASE_MAIN, BASE_BOX = 50, 30
 CAP_MAIN, CAP_BOX = 70, 48

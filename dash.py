@@ -28,6 +28,18 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+
+
+def _main_name():
+    n = os.environ.get('FLOP_MAIN_NAME')
+    if n:
+        return n
+    try:
+        b = json.load(open('/data/workspace/flop/boxes.json'))
+        return (b[0] or {}).get('name') or ''
+    except Exception:
+        return ''
+
 WORK = "/data/workspace/flop"
 STATE = WORK + "/state"
 LOGS = WORK + "/logs"
@@ -1391,10 +1403,10 @@ def _board_leaderboard(our):
             lv = float(st.get("vouchers") or 0)
             if lv > 0:
                 for r in lb.get("agents") or []:
-                    if r.get("ours") == "walletA":
+                    if r.get("ours") == _main_name():
                         r["voucher_scan"] = r.get("voucher")
                         r["voucher"] = round(lv, 2)
-                lb["note"] = "scan partial — walletA live %.2f vouchers" % lv
+                lb["note"] = "scan partial — main live %.2f vouchers" % lv
     except Exception:
         pass
     sp = _board_scan_progress()
