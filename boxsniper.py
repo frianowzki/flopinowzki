@@ -342,10 +342,10 @@ def fire(h, o, dur, ep, esc, turns=None):
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
         tiptxt = '60000000000000000'
-    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_KEY_PASSWORD=pw, FLOP_STATE=STATE,
+    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_STATE=STATE,
                FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
-    cmd = ['node', SESSION_JS, '--keystore', KEYSTORE,
+    cmd = ['node', SESSION_JS, '--keystore', KEYSTORE, '--passfile', PASSFILE,
            '--rpc', RPC, '--indexer', h, '--miner', m, '--endpoint', e,
            '--model', model_arg, '--max-tokens', '256',
            '--turns', str(int(turns if turns is not None else (_haul().get('short_turns') or 6))), *(['--policy-index', '1'] if is_deep else []),
@@ -517,7 +517,9 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(500.0, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
+                esc = round(min(float(os.environ.get('SNIPER_MAX_ESCROW_FLOP', '50')), max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
+                if esc + 0.01 < minme * 1.05:
+                    log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 if _open_lock_held():
                     # lock busy: allow ONE queued waiter (takes over the moment the lock frees);

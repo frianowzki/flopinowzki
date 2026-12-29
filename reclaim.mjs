@@ -43,19 +43,21 @@ async function pass(w) {
   const lines = (r.out || '').split('\n').filter((l) => l.trim().startsWith('{'))
   let back = 0
   let closed = 0
+  let pendingFinal = 0
   for (const l of lines) {
     let j
     try { j = JSON.parse(l) } catch { continue }
-    // expireForceOpen closes a pendingAck channel and gives the escrow back too
-    if (j.ok && (j.call === 'timeout' || j.call === 'expireForceOpen')) { back += Number(j.escrowFlop || 0); closed++ }
+    if (j.ok && j.call === 'timeout') { back += Number(j.escrowFlop || 0); closed++ }
     else if (j.ok && /finalize/i.test(j.call || '')) closed++
     // NOT_DUE is the normal state of a channel waiting for its deadline: logging it every sweep
     // buried the real errors
+    else if (j.code === 'IN_BLOCK_UNFINALIZED') { pendingFinal++ }
     else if (j.code && !['NOT_EXPIRED', 'SKIP_NOT_WORTH_FEE', 'NOT_DUE', 'NOT_TIMEOUTABLE'].includes(j.code)) {
       log(w, 'reclaim', `${(j.channel || '').slice(0, 12)} ${j.call || ''} ${j.code} ${j.message || ''}`.trim())
     }
   }
   if (closed) log(w, 'reclaim', `${closed} channel(s) closed, ~${back.toFixed(2)} FLOP returning`)
+  if (pendingFinal) log(w, 'reclaim', `${pendingFinal} channel(s) in block, awaiting finality — reconcile next sweep`)
 }
 
 do {

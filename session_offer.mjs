@@ -347,8 +347,23 @@ async function main() {
           // never steal from a LIVE owner just because the dir mtime is old (a live session may
           // hold it >15 min legitimately); only a dead or pid-less-old lock is stale
           if (ownerDead || (!hasPid && Date.now() - statSync(openLockDir).mtimeMs > 600000)) {
-            log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
-            rmSync(openLockDir, { recursive: true, force: true }); continue
+            // exclusive takeover marker: only the winner of mkdir(.takeover) may clear the stale lock,
+            // and it re-checks the owner pid afterwards (fix F-01 / A-C5 TOCTOU)
+            const _tk = openLockDir + '.takeover'
+            try {
+              mkdirSync(_tk)
+              let _still = ownerDead
+              try {
+                const _p2 = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
+                if (_p2 > 0) { try { process.kill(_p2, 0) } catch (ke2) { if (ke2 && ke2.code === 'ESRCH') _still = true } }
+              } catch {}
+              if (_still) {
+                log(`open lock stale (ownerDead=${ownerDead} hasPid=${hasPid}) — taking over`)
+                rmSync(openLockDir, { recursive: true, force: true })
+              }
+              try { rmSync(_tk, { recursive: true, force: true }) } catch {}
+            } catch {}
+            continue
           }
         } catch {}
         await new Promise((r) => setTimeout(r, 1000))
@@ -358,21 +373,26 @@ async function main() {
     try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
     // wait for the wallet nonce lane to be clear: a pending tx (e.g. a drainer timeout) at the
     // chain nonce makes our open collide -> 1014 priority clash / unconfirmed
+    let _laneClear = false
     for (let w = 0; w < 40; w++) {
       try {
         const _cn = (await api.query.system.account(account.address)).nonce.toNumber()
         const _nx = (await api.rpc.system.accountNextIndex(account.address)).toNumber()
-        if (_nx <= _cn) break
+        if (_nx <= _cn) { _laneClear = true; break }
         if (w === 0) log(`waiting nonce lane: chain=${_cn} next=${_nx}`)
       } catch {}
       await new Promise((r) => setTimeout(r, 3000))
+    }
+    if (!_laneClear) {
+      releaseOpenLock()
+      throw new Error('nonce lane blocked/unreadable after wait — aborting open (fail-closed)')
     }
     const headBeforeOpen = await api.rpc.chain.getHeader().then((h) => h.number.toNumber()).catch(() => 0)
     const recoverOpened = async () => {
       try {
         const head = (await api.rpc.chain.getHeader()).number.toNumber()
         const wantModel = u8aToHex(identity.modelHash).toLowerCase()
-        for (let n = head; n >= Math.max(1, headBeforeOpen - 1, head - 120); n--) {
+        for (let n = head; n >= Math.max(1, headBeforeOpen - 1); n--) {
           const bh = await api.rpc.chain.getBlockHash(n)
           const evs = await api.at(bh).then((a) => a.query.system.events())
           for (const rec of evs) {
@@ -454,7 +474,7 @@ async function main() {
     const waitForNonce = [15000, 30000, 45000, 60000, 60000, 60000]
     for (let at = 0; at < 7; at++) {
       let _pt = null
-      if (!process.env.FLOP_TIP_OPEN) { try { const _pt = await poolTipFor(); if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString() } catch {} }
+      if (!process.env.FLOP_TIP_OPEN) { try { _pt = await poolTipFor(); if (_pt) process.env.FLOP_TIP_OPEN = _pt.toString() } catch {} }
       let _baseNonce = 0
       try { _baseNonce = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
       try { await refreshOfferBeforeSubmit() } catch (e) {
@@ -486,6 +506,8 @@ async function main() {
         try { log(`open err detail: status=${e && e.status || ''} code=${e && e.code || ''} cause=${String(e && e.cause && (e.cause.message || e.cause) || '').slice(0, 160)}`) } catch {}
         const _det = m + ' ' + String(e && e.cause && (e.cause.message || e.cause) || '')
         if (at < 6 && /1016|Immediately Dropped|couldn't enter the pool|could not enter the pool/i.test(_det)) {
+          // the drop might have landed on another backend: recover before retrying (fix A-C4 double-open)
+          try { const _r1016 = await recoverOpened(); if (_r1016) { opened = _r1016; break } } catch {}
           log(`pool limit drop (1016) -> backoff + retry ${at + 1}/6`)
           for (let _w2 = 0; _w2 < 30; _w2++) {
             try {
