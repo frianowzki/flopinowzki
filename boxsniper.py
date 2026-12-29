@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 MH = '0x4f8fcb1427199f8eaeaab751b6df123366a5792d021a695223c2c78e9e2634ce'
 DH = '0x7cc5e6b564d0c7ab77e8e0dbfe7a9ee7b1cbd70eb861e1f82bfed9ed398920f9'  # deepseek v4.1 flash 763B
+MH32 = '0x68ea6d37ba07a5725bd9ec63053ea7b3cca2a224282b816b66fd43e73696bd8e'  # qwen3-32b-fp8
 HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', 'https://flopmesh.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app']
 
 KEYSTORE = os.environ.get('SNIPER_KEYSTORE', '/data/workspace/flop/wallet.json')
@@ -244,7 +245,7 @@ def ds_direct():
 
 def poll_host(h):
     rows = []
-    for mh in (DH, MH):
+    for mh in (DH, MH, MH32):
         try:
             d = get(h + '/api/session-offers?model=%s&limit=100' % mh, 5)
             for r in (d.get('data') or []):
@@ -472,7 +473,7 @@ def main():
                 if is_d:
                     turns_est = min(1024, int(dur * 1.57 / 18)); gnt = 12e6   # DS 763B full prompt: measured 12M gN/turn
                 else:
-                    turns_est = min(1024, int(dur * 1.57 / 20)); gnt = 1.28e6   # Qwen full prompt: measured 1.28M gN/turn
+                    turns_est = min(1024, int(dur * 1.57 / 20)); gnt = (2.56e6 if str(o.get('modelHash') or '').lower() == MH32 else 1.28e6)   # Qwen full prompt: measured 1.28M gN/turn
                 mt = int(o.get('maxTurns') or 0)
                 _hv = _haul()
                 _band = 'short'
