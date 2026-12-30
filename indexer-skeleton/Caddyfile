@@ -1,0 +1,5 @@
+idx.example.com {
+	reverse_proxy 127.0.0.1:8787
+	encode gzip zstd
+	header Access-Control-Allow-Origin *
+}
