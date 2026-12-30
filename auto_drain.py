@@ -99,7 +99,7 @@ def main():
     if n <= TARGET:
         return
     try:
-        if os.path.exists(FLOP + '/state/drain_cooldown.txt') and time.time() - os.path.getmtime(FLOP + '/state/drain_cooldown.txt') < 300:
+        if os.path.exists(FLOP + '/state/drain_cooldown.txt') and time.time() - os.path.getmtime(FLOP + '/state/drain_cooldown.txt') < 60:
             return
     except OSError:
         pass
@@ -107,7 +107,7 @@ def main():
         try:
             pf = FLOP + '/state/drain_pause_until'
             last = os.path.getmtime(pf) if os.path.exists(pf) else 0
-            if time.time() - last > 600:
+            if time.time() - last > 300:
                 open(pf, 'w').write(str(int(time.time() + 300)))
                 log('drain pause window requested: sniper paused 300s')
         except Exception:
