@@ -15,7 +15,7 @@ while true; do
   FLOP_KEY_PASSWORD="$PASS" timeout 240 node batch_force.mjs --keystore "$KSF" --chunk 32 --tip-flop 0.5 --wait-ms 120000 >> "$D/logs/auto_drain.log" 2>&1
   if tail -c 400 "$D/logs/auto_drain.log" | grep -q '"code":"OPEN_LOCK"'; then
     NOW=$(date +%s); LAST=$(stat -c %Y "$D/state/drain_pause_until" 2>/dev/null || echo 0)
-    if [ $((NOW-LAST)) -gt 600 ]; then echo $((NOW+150)) > "$D/state/drain_pause_until"; fi
+    if [ $((NOW-LAST)) -gt 600 ]; then echo $((NOW+300)) > "$D/state/drain_pause_until"; fi
   fi
   sleep 180
 done

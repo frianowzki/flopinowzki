@@ -108,8 +108,8 @@ def main():
             pf = FLOP + '/state/drain_pause_until'
             last = os.path.getmtime(pf) if os.path.exists(pf) else 0
             if time.time() - last > 600:
-                open(pf, 'w').write(str(int(time.time() + 150)))
-                log('drain pause window requested: sniper paused 150s')
+                open(pf, 'w').write(str(int(time.time() + 300)))
+                log('drain pause window requested: sniper paused 300s')
         except Exception:
             pass
         log('active=%d target=%d -> open lock held (session opening) -> skip tick' % (n, TARGET))
