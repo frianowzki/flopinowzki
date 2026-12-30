@@ -203,13 +203,14 @@ async function main() {
           try { base = (await rt.offers(identity)) || [] } catch (e0) { log('rt.offers failed: ' + String(e0?.message || e0).slice(0, 90)) }
           try {
             const mh = u8aToHex(identity.modelHash)
-            const seen = new Set((base || []).map((c) => c && c.offer && String(c.offer.nonce)))
+            const _keyOf = (o) => String((o && o.miner) || '') + ':' + String((o && o.nonce) || '')   // A3-M3: dedupe per miner+nonce
+            const seen = new Set((base || []).map((c) => c && c.offer && _keyOf(c.offer)))
             for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app', 'https://live.138-201-203-184.sslip.io']) {
               try {
                 const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
                 if (!r.ok) continue
                 const d = await r.json()
-                for (const x of (d.data || [])) if (x && x.offer && !seen.has(String(x.offer.nonce))) { try { base.push(offerFromRow(x)); seen.add(String(x.offer.nonce)) } catch {} }
+                for (const x of (d.data || [])) if (x && x.offer && !seen.has(_keyOf(x.offer))) { try { base.push(offerFromRow(x)); seen.add(_keyOf(x.offer)) } catch {} }
               } catch {}
             }
             // ask the miner itself for a fresh signed offer (direct quote; indexers may lag/be stale)
@@ -217,7 +218,7 @@ async function main() {
               const dr = await fetch(`${endpoint}/session/offer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) })
               if (dr.ok) {
                 const dj = await dr.json()
-                if (dj && dj.offer && dj.minerSignature && !seen.has(String(dj.offer.nonce))) { try { base.push(offerFromRow(dj)); seen.add(String(dj.offer.nonce)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) } catch {} }
+                if (dj && dj.offer && dj.minerSignature && !seen.has(_keyOf(dj.offer))) { try { base.push(offerFromRow(dj)); seen.add(_keyOf(dj.offer)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) } catch {} }
               }
             } catch {}
           } catch {}

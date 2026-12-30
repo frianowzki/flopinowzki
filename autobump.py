@@ -86,5 +86,6 @@ if __name__ == '__main__':
     import sys as _sys
     if '--execute' not in _sys.argv:
         print('autobump disabled (C3-H3): pass --execute to actually bump')
+        _sys.exit(2)   # A3-M12: non-zero so callers cannot mistake a dry refusal for success
         raise SystemExit(0)
     main()

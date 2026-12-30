@@ -78,6 +78,24 @@ for (let i = 0; i < open.length; i += 32) {
   }))
   for (const r of res) if (r && r.st === 'open' && r.left < 0) due.push(r)
 }
+// A3-M5: also drain channels recorded as orphans (open without a session)
+try {
+  const _orph = JSON.parse(readFileSync('/data/workspace/flop/state/orphan-channels.json', 'utf8'))
+  const known = new Set(due.map((d) => String(d.id)))
+  for (const o of (Array.isArray(_orph) ? _orph : [])) {
+    const id = o && (o.channelId || o.id)
+    if (!id || known.has(String(id))) continue
+    try {
+      const raw = await api.query.computeChannel.channels(id)
+      const j = raw?.toJSON?.()
+      if (!j || stateOf(j) !== 'open') continue
+      const openedAt = Number(j.openedAt ?? 0)
+      const maxDuration = Number((j.sla && j.sla.maxDuration) ?? j.maxDuration ?? 0)
+      const left = openedAt + maxDuration - head
+      if (left < 0) { due.push({ id: String(id), st: 'open', left }); known.add(String(id)) }
+    } catch {}
+  }
+} catch {}
 due.sort((a, b) => a.left - b.left)
 out({ head, open: open.length, due: due.length, mode: 'forceBatch', chunk: CHUNK, tipFlop: TIP_FLOP, agent: AGENT })
 if (DRY || !due.length) { await api.disconnect(); process.exit(0) }

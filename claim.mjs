@@ -97,8 +97,14 @@ async function pollReceipt(w, st) {
     const status = String(pj.status || '')
     const waitSeconds = Math.max(5, retryAfter(pr, 20))
     if (/included|finalized/i.test(status)) {
-      log(w, 'claim', `finalized tx=${pj.txHash || pj.tx_hash || ''}`)
-      grantOk(w, pj.txHash || pj.tx_hash, 'receipt')
+      const _rtx = pj.txHash || pj.tx_hash
+      if (!/^0x[0-9a-f]{64}$/i.test(String(_rtx || ''))) {   // A3-H10: no grant without a well-formed txHash
+        log(w, 'claim', `receipt status=${status} without a valid txHash — waiting`)
+        await sleep(waitSeconds * 1000)
+        continue
+      }
+      log(w, 'claim', `finalized tx=${_rtx}`)
+      grantOk(w, _rtx, 'receipt')
       st.lastClaim = Date.now()
       st.nonce = null
       st.receipt = null
@@ -184,8 +190,8 @@ async function claimOnce(w) {
       // a grant: without a txHash the faucet has not moved funds, so keep the nonce and retry
       const _okFlag = j.success === true || j.granted === true || j.ok === true
         || (typeof j.status === 'string' && /^(granted?|success|ok|claimed)$/i.test(j.status.trim()))
-      if (!_tx) {
-        log(w, 'claim', `200 without txHash (okFlag=${_okFlag} ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
+      if (!/^0x[0-9a-f]{64}$/i.test(String(_tx || ''))) {   // A3-H10: reject garbage txHash
+        log(w, 'claim', `200 without a valid txHash (okFlag=${_okFlag} ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
         return { r: 'retry' }
       }
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null

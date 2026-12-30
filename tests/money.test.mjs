@@ -167,7 +167,7 @@ const faucet = createServer(async (req, res) => {
     if (mode === 'ok') return json(202, { status: 'pending', receipt: 'r1' })
     return json(500, {})
   }
-  if (u.pathname === '/v1/testnet/agent-claims/status') return json(200, { status: 'finalized', txHash: '0xfeed' })
+  if (u.pathname === '/v1/testnet/agent-claims/status') return json(200, { status: 'finalized', txHash: '0x' + 'feed'.repeat(16) })   // A3-H10: a real 32-byte txHash
   res.writeHead(404).end('{}')
 })
 let faucetBase = ''

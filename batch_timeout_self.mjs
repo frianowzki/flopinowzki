@@ -16,7 +16,7 @@ const WAIT_MS = Number(flag('wait-ms','180000'))||180000
 const TIP_FLOP = Number(flag('tip-flop', process.env.RECLAIM_TIP_FLOP || '0.15')) || 0
 // Tip cap: 20 FLOP = 2e19 planck, above u64::MAX (1.8446744e19), so pool priority saturates and
 // the tx can no longer be replaced (1014 max vs max). Stay in the range that landed before the stall.
-const TIP_CAP_FLOP = Number(process.env.FLOP_DRAIN_TIP_CAP_FLOP || '0.15')
+const TIP_CAP_FLOP = Math.min(0.5, Math.max(0, Number(process.env.FLOP_DRAIN_TIP_CAP_FLOP || '0.15')) || 0.15)   // TC-M6: hard ceiling on the env cap
 // Mortal era only. era: 0 (immortal) never expires, so a stuck immortal tx stays in the pool forever.
 const ERA_PERIOD = Number(flag('era', process.env.FLOP_DRAIN_ERA || '64'))
 const MODE = flag('mode', process.env.FLOP_DRAIN_MODE || 'single') // single = computeChannel.timeout, batch = batchTimeout
@@ -118,12 +118,12 @@ if (pendingHere || lastStillOpen) {
   await api.disconnect()
   process.exit(3)
 }
-if (!(ERA_PERIOD >= 4) || !Number.isInteger(ERA_PERIOD)) {
+if (!Number.isInteger(ERA_PERIOD) || ![4, 8, 16, 32, 64, 128].includes(ERA_PERIOD)) {   // TC-M6: mortal power-of-two era only
   out({ skipped: true, code: 'BAD_ERA', era: ERA_PERIOD })
   await api.disconnect()
   process.exit(2)
 }
-const tipFlop = Math.min(TIP_FLOP, TIP_CAP_FLOP)
+const tipFlop = Math.min(0.5, Math.max(0, TIP_FLOP), TIP_CAP_FLOP)
 const tip = tipFlop > 0 ? BigInt(Math.round(tipFlop * 1e6)) * 10n ** 12n : 0n
 const nonce = chainNonce
 let okCount = 0
