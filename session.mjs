@@ -27,7 +27,6 @@ import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { connectFlopApi, getFlopNetworkProfile, runDirectSession } from '@flop-labs/sdk'
-import { writeSecretAtomic } from './secure_fs.mjs'
 
 // 90 s: the CLI needed this much to survive slow finality, and the SDK path shares it
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
@@ -75,8 +74,7 @@ const via = flag('via', 'force')
 const timeoutMs = Number(flag('timeout', '300')) * 1000
 const durationSec = Number(flag('duration', '900'))
 const indexerUrl = flag('indexer', 'https://mailbox.testnet.flop.network')
-const PWFILE = flag('passfile', process.env.FLOP_PASSFILE || '')
-const password = process.env.FLOP_KEY_PASSWORD || (PWFILE ? readFileSync(PWFILE, 'utf8').trim() : undefined)
+const password = process.env.FLOP_KEY_PASSWORD
 const DEBUG = args.includes('--debug')
 
 if (DEBUG) {
@@ -160,7 +158,7 @@ async function main() {
       ? readFileSync(promptFile, 'utf8')
       : flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
     if (!miner || !endpoint || !model || !password) {
-      out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and --passfile/FLOP_KEY_PASSWORD' })
+      out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and FLOP_KEY_PASSWORD' })
       process.exitCode = 2
       return
     }
@@ -198,7 +196,8 @@ async function main() {
                 // other's recovery intent, and 0644 left the seed readable by every user
                 mkdirSync(STATE, { recursive: true })
                 const _ip = join(STATE, `sdk-intent-${account.address}.json`)
-                writeSecretAtomic(_ip, JSON.stringify(intent, null, 2))
+                writeFileSync(_ip + '.tmp', JSON.stringify(intent, null, 2), { mode: 0o600 })
+                renameSync(_ip + '.tmp', _ip)
               },
             }
           : {}),

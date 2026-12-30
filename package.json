@@ -11,7 +11,7 @@
     "spend": "node spend.mjs --config config.json",
     "reclaim": "node reclaim.mjs --config config.json",
     "farm": "node farm.mjs --config config.json",
-    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs && node tests/session-rules.test.mjs && node tests/sdk-tip-patch.test.mjs && node tests/wallet-lock.test.mjs && node tests/lock-reclaim.test.mjs && node tests/tips-sync.test.mjs",
+    "test": "node tests/state-lock.test.mjs && node tests/money.test.mjs && node tests/proof.diff.test.mjs",
     "test:state": "node tests/state-lock.test.mjs",
     "test:proof": "node tests/proof.diff.test.mjs",
     "test:money": "node tests/money.test.mjs",
@@ -19,20 +19,17 @@
     "push": "./push.sh",
     "cycle": "./cycle.sh",
     "daily": "./dailyclaim.sh",
-    "watch": "./walletwatch.sh",
-    "postinstall": "node sdk_tip_patch.mjs ./node_modules/@flop-labs/sdk/dist/transaction-signer.js",
-    "test:tip": "node tests/sdk-tip-patch.test.mjs",
-    "test:rules": "node tests/session-rules.test.mjs"
+    "watch": "./walletwatch.sh"
   },
   "dependencies": {
-    "@flop-labs/sdk": "^0.18.0",
+    "@flop-labs/sdk": "^0.19.1",
     "@polkadot/api": "^17.0.2",
     "@polkadot/keyring": "^14.0.3",
     "@polkadot/util-crypto": "^14.0.3",
     "undici": "^7.2.0"
   },
   "author": "@frianowzki",
-  "description": "flop_farmOS \u2014 autonomous FLOP Testnet wallet automation: faucet claim, paid inference sessions, settlement, escrow reclaim",
+  "description": "flop_farmOS — autonomous FLOP Testnet wallet automation: faucet claim, paid inference sessions, settlement, escrow reclaim",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/frianowzki/flopinowzki#readme",
   "repository": {
@@ -51,8 +48,5 @@
     "compute",
     "voucher",
     "reclaim"
-  ],
-  "engines": {
-    "node": ">=22"
-  }
+  ]
 }

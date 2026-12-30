@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // nonce_guard.mjs — every 120s: if our wallet has a pending tx stuck (same nonce still pending),
 // flush it with a tipped self-transfer to advance the nonce (max 1 flush / 15 min).
-import { readFileSync, readdirSync, appendFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, appendFileSync } from 'node:fs'
 import { join as pjoin } from 'node:path'
 import { ApiPromise } from '@polkadot/api'
 import { HttpProvider } from '@polkadot/rpc-provider'
@@ -49,54 +49,25 @@ async function main() {
       account.decodePkcs8(pw)
       const api = await ApiPromise.create({ provider: new HttpProvider(RPC), noInitWarn: true })
       try {
-        // H-7: a leftover marker must not block flush forever — ignore it once it is older than 10 min
-        { const _mk = '/tmp/flop-openlock-' + account.address
-          let _held = false
-          try { const st = statSync(_mk); _held = Date.now() - st.mtimeMs < 600000 } catch {}
-          if (_held) { log('open lock held by a session -> skip flush'); await sleep(120000); continue } }
-      const nonce = (await api.query.system.account(account.address)).nonce.toNumber()
+        const nonce = (await api.query.system.account(account.address)).nonce.toNumber()
         const pend = await api.rpc.author.pendingExtrinsics()
-        const mineAll = pend.filter((t) => t.isSigned && t.signer.toString() === account.address)
-        const mine = mineAll.filter((t) => t.nonce.toNumber() === nonce)
-        // C6: a pending tx ABOVE the chain nonce (gap) is invisible to the check below — report it
-        let nextIdx = nonce
-        try { nextIdx = Number((await api.rpc.system.accountNextIndex(account.address)).toString()) } catch {}
-        if (mine.length === 0 && (nextIdx > nonce + 1 || mineAll.length > 0)) {
-          log(`nonce GAP: chain=${nonce} next=${nextIdx} pending=${mineAll.length} — report only (no flush)`)
-          streak = 0
-          await sleep(120000)
-          continue
-        }
+        const mine = pend.filter((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === nonce)
         if (mine.length === 0) { streak = 0; }
         else {
           streak++
           log(`${account.address.slice(0, 8)} pending at nonce ${nonce} (${mine[0].method.section}.${mine[0].method.method}) streak=${streak}`)
           const isOpen = mine.some((t) => String(t.method.section) === 'computeChannel' && /^openChannel/.test(String(t.method.method)))
-          // H-7: allowlist — only replace a pending tx whose method is safe to replace (a stuck
-          // timeout/batchTimeout/finalize). openChannel and everything else is left to land/expire.
-          const replaceable = mine.every((t) => String(t.method.section) === 'computeChannel' && /^(batchTimeout|timeout|finalize|reclaim)/.test(String(t.method.method)))
           if (isOpen) { log(`skip flush: pending tx at nonce ${nonce} is ${mine[0].method.method} — let it land/expire`); }
-          else if (!replaceable) { log(`skip flush: pending tx at nonce ${nonce} is ${mine[0].method.section}.${mine[0].method.method} — outside allowlist`); }
-          else if (streak >= 2 && Date.now() - lastFlush > 8 * 60000 && process.env.NONCE_GUARD_FLUSH !== '1') {
-            log(`flush DISABLED (report-only) — set NONCE_GUARD_FLUSH=1 to let the guard replace pending non-open txs`)
-          }
           else if (streak >= 2 && Date.now() - lastFlush > 8 * 60000) {
             const tx = api.tx.balances.transferKeepAlive(account.address, 1000000)
             const info = await tx.paymentInfo(account.address)
             const mult = streak >= 4 ? 50n : 10n
             const t0 = BigInt(info.partialFee.toString()) * mult
-            const cap = 150000000000000000n
+            const cap = 170000000000000000n
             const tip = t0 > cap ? cap : t0
             log(`flushing nonce ${nonce} with tip ${tip} (x${mult})`)
-            // Do not try to replace a pending tx whose priority is already saturated, and do not use era 0.
-            const headTip = BigInt(mine[0].tip.toString())
-            if (headTip >= tip || headTip >= 150000000000000000n) {
-              log(`skip flush: pending tx at nonce ${nonce} tip ${headTip} >= our tip ${tip} — cannot replace`)
-              await sleep(120000)
-              continue
-            }
-            await tx.signAndSend(account, { nonce, tip, era: 64 }, () => {})
-            log(`flush submitted ${tx.hash.toHex()} — nonce should advance`)
+            const h = await tx.signAndSend(account, { nonce, tip, era: 64 })
+            log(`flush submitted ${h.toHex()} — nonce should advance`)
             lastFlush = Date.now(); streak = 0
             await sleep(30000)
           }

@@ -84,6 +84,44 @@ function retryAfter(res, fallback) {
   return fallback
 }
 
+// A replayed grant hash is NOT a grant: the faucet sometimes answers 200 "granted" (or a
+// receipt finalized) with the wallet's PREVIOUS grant tx. Verify the tx is a fresh block and
+// actually pays this wallet before treating it as a grant.
+async function verifyGrantTx(w, txHash) {
+  try {
+    const r = await fetch(`https://testnet.flopscan.io/api/transactions/${txHash}`,
+      { headers: { 'user-agent': 'flop-claim/2' }, signal: AbortSignal.timeout(20000) })
+    if (!r.ok) return { ok: false, why: `explorer ${r.status}` }
+    const d = await r.json()
+    const bn = Number(d.blockNumber || 0)
+    if (!bn) return { ok: false, why: 'no blockNumber' }
+    if (!JSON.stringify(d).includes(w.address)) return { ok: false, why: 'tx does not pay this wallet' }
+    try {
+      const hr = await fetch('https://testnet.flop.network', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'chain_getHeader', params: [] }),
+        signal: AbortSignal.timeout(12000) })
+      const hj = await hr.json()
+      const head = parseInt(hj && hj.result && hj.result.number, 16)
+      if (Number.isFinite(head) && head - bn > 1200) return { ok: false, why: `old block ${bn} (head ${head})` }
+    } catch {}
+    return { ok: true, block: bn }
+  } catch (e) { return { ok: false, why: 'verify error ' + String((e && e.message) || e).slice(0, 60) } }
+}
+
+// queue-aware pacing: read the faucet's claim-queue depth (cached 30 s) so a nearly full queue
+// backs off longer instead of hammering the edge into a Cloudflare 429.
+let _qCache = { t: 0, v: null }
+async function queueInfo() {
+  if (Date.now() - _qCache.t < 30000) return _qCache.v
+  try {
+    const r = await fetch(`${FAUCET}/limits`, { headers: { 'user-agent': 'flop-claim/2' }, signal: AbortSignal.timeout(8000) })
+    const j = await r.json()
+    _qCache = { t: Date.now(), v: (((j || {}).faucet || {}).agent || {}).queue || null }
+  } catch { _qCache = { t: Date.now(), v: _qCache.v } }
+  return _qCache.v
+}
+
 async function pollReceipt(w, st) {
   // a receipt is the only handle on an accepted claim: poll it until it resolves, and if the
   // faucet side failed, drop it so the next cycle is not stuck re-polling a dead receipt
@@ -102,6 +140,14 @@ async function pollReceipt(w, st) {
         log(w, 'claim', `receipt status=${status} without a valid txHash — waiting`)
         await sleep(waitSeconds * 1000)
         continue
+      }
+      const _vg = await verifyGrantTx(w, _rtx)
+      if (!_vg.ok) {
+        log(w, 'claim', `finalized tx=${_rtx} rejected: ${_vg.why} — NOT a fresh grant; receipt cleared, fresh nonce`)
+        st.receipt = null
+        st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
+        writeState(w, 'claim', st)
+        return 'failed'
       }
       log(w, 'claim', `finalized tx=${_rtx}`)
       grantOk(w, _rtx, 'receipt')
@@ -194,9 +240,16 @@ async function claimOnce(w) {
         log(w, 'claim', `200 without a valid txHash (okFlag=${_okFlag} ctype=${ctype || '?'} body=${text.slice(0, 40).replace(/\s+/g, ' ')}) — UNKNOWN, nonce kept`)
         return { r: 'retry' }
       }
+      const _vg = await verifyGrantTx(w, _tx)
+      if (!_vg.ok) {
+        log(w, 'claim', `200 granted tx=${_tx} rejected: ${_vg.why} — NOT a fresh grant; fresh nonce, retry`)
+        st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
+        writeState(w, 'claim', st)
+        return { r: 'retry' }
+      }
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
       writeState(w, 'claim', st)
-      log(w, 'claim', `200 granted tx=${_tx || '?'}`)
+      log(w, 'claim', `200 granted tx=${_tx || '?'} block=${_vg.block}`)
       grantOk(w, _tx, 'accepted')
       return { r: 'granted' }
     }
@@ -215,7 +268,16 @@ async function claimOnce(w) {
     // the faucet tells us when to come back; retrying on our own fast cadence instead only burns
     // requests and walks into the edge rate limit
     const ra = Number(j.retryAfterSeconds)
-    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 120) : retryAfter(r, 30)
+    let wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 120) : retryAfter(r, 30)
+    try {
+      const q = await queueInfo()
+      if (q) {
+        const w = Number(q.waiting || 0), cap = Number(q.capacity || 0)
+        if (q.accepting === false) wait = Math.max(wait, 90)
+        else if (cap > 0 && w / cap > 0.85) wait = Math.max(wait, 60)
+      }
+    } catch {}
+    wait += Math.floor(Math.random() * 15)   // de-sync the 13 wallets
     log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — same nonce, retry in ${wait}s`)
     return { r: 'retry', wait: wait * 1000 }
   }

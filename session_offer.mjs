@@ -128,7 +128,7 @@ async function main() {
     openFlock = null
   }
   try {
-    const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
+    let miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
     let prompt = readFileSync(flag('prompt-file'), 'utf8')
     let MODELN = 'qwen/qwen3-14b'
     try { MODELN = String(flag('model') || MODELN) } catch (e) {}
@@ -237,7 +237,7 @@ async function main() {
     // OfferNonceUsed fix: skip offers whose miner-scoped nonce is already accepted on-chain,
     // and offers that are expired (or about to expire) at the current head.
     const usedNonces = new Set()
-    const pickOffer = async () => {
+    const pickOffer = async (allowForeign = true) => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0 }
       const firsts = []
@@ -249,14 +249,15 @@ async function main() {
       for (const cand of candidates) {
         dbg.n++
         const offer = cand.offer
-        if (offer.forward || offer.miner !== miner) { dbg.fwd++; continue }
+        if (offer.forward) { dbg.fwd++; continue }
+        if (offer.miner !== miner && !allowForeign) { dbg.fwd++; continue }
         if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) { dbg.mod++; continue }
         if (!(offer.minEscrow <= maxFlop)) { dbg.esc++; if (firsts.length < 3) firsts.push('esc ' + offer.minEscrow + '>' + maxFlop); continue }
         if (!(offer.maxDuration >= rt.maxDuration)) { dbg.dur++; if (firsts.length < 3) firsts.push('dur ' + offer.maxDuration + '<' + rt.maxDuration); continue }
         if (Number(offer.expiry) <= head + 5) { dbg.exp++; if (firsts.length < 3) firsts.push('exp ' + offer.expiry + '<=' + (head + 5)); continue }
         if (usedNonces.has(String(offer.nonce))) { dbg.usedn++; continue }
         try {
-          const used = await api.query.computeChannel.usedOfferNonces(miner, offer.nonce)
+          const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
           if (used.isSome) { usedNonces.add(String(offer.nonce)); continue }
         } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
         return cand
@@ -264,11 +265,48 @@ async function main() {
       log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
     }
-    let signed = await pickOffer()
+    // adoptOffer switches to another miner when the targeted one has no live offer: the miner's
+    // own endpoint must move with it, otherwise the pre-open info-proof check hits the OLD miner.
+    const lookupEndpoint = async (addr) => {
+      try {
+        const db = JSON.parse(readFileSync('/data/workspace/flop/miners_db.json', 'utf8')).miners || {}
+        if (db[addr] && typeof db[addr].endpoint === 'string' && db[addr].endpoint) return db[addr].endpoint
+      } catch {}
+      try {
+        const mw = JSON.parse(readFileSync('/data/workspace/flop/state/minerwatch.json', 'utf8')).miners || {}
+        if (mw[addr] && typeof mw[addr].endpoint === 'string' && mw[addr].endpoint) return mw[addr].endpoint
+      } catch {}
+      for (const u of ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners', 'https://api.floprouter.com/v1/miners?limit=1000']) {
+        try {
+          const r = await fetch(u, { headers: { 'user-agent': 'x' }, signal: AbortSignal.timeout(8000) })
+          const d = await r.json()
+          for (const x of (d.data || d.miners || [])) {
+            const a = x.miner || x.address || x.account || ''
+            if (a === addr && typeof x.endpoint === 'string' && x.endpoint) return x.endpoint
+          }
+        } catch {}
+      }
+      return ''
+    }
+    const adoptOffer = async (pick) => {
+      if (!pick) return pick
+      const pm = String(pick.offer.miner)
+      if (pm && pm !== miner) {
+        log(`offer from other miner ${pm.slice(0, 10)} (target ${miner.slice(0, 10)}) -> switching miner`)
+        miner = pm
+        const ne = await lookupEndpoint(pm)
+        if (ne) { endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`) }
+        else log(`no endpoint found for ${pm.slice(0, 10)} — keeping ${String(endpoint).slice(0, 40)}`)
+        rt = await mkRt()
+        try { identity = await rt.resolveIdentity() } catch (e) { log('identity re-resolve failed: ' + String(e?.message || e).slice(0, 80)) }
+      }
+      return pick
+    }
+    let signed = await adoptOffer(await pickOffer())
     for (let _att = 0; !signed && _att < 4; _att++) {
       log(`pickOffer retry ${_att + 1}/4 in 2.5s (waiting for a fresh signed offer)`)
       await new Promise((r) => setTimeout(r, 2500))
-      signed = await pickOffer()
+      signed = await adoptOffer(await pickOffer())
     }
     if (!signed) throw new Error('no live signed offer matches (escrow/duration/model)')
 
@@ -293,7 +331,7 @@ async function main() {
         await sleep(2500)
       }
       if (!capOk) throw new Error('wait-capacity timed out before an open')
-      const repicked = await pickOffer()
+      const repicked = await adoptOffer(await pickOffer())
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
     }
@@ -468,7 +506,7 @@ async function main() {
       }
       if (!stale) return
       usedNonces.add(String(signed.offer.nonce))
-      const next = await pickOffer()
+      const next = await adoptOffer(await pickOffer())
       if (!next) throw new Error(`offer nonce ${signed.offer.nonce} used/expired before submit and no other unused offer for this miner`)
       signed = next
       accepted = { ...accepted, offer: signed.offer }
@@ -507,8 +545,11 @@ async function main() {
       let _poolOk = false
       for (let _pg = 0; _pg < 20; _pg++) {
         try {
-          const _pend = await api.rpc.author.pendingExtrinsics()
-          const _own = _pend.filter((t) => t.isSigned && t.signer.toString() === account.address).length
+          // RPC max-response: pendingExtrinsics() blows past 15 MB when the pool is big.
+          // accountNextIndex - chainNonce gives the same "own pending count" in one tiny call.
+          const _cn = (await api.query.system.account(account.address)).nonce.toNumber()
+          const _nx = Number((await api.rpc.system.accountNextIndex(account.address)).toString())
+          const _own = Math.max(0, _nx - _cn)
           if (_own === 0) { _poolOk = true; break }
           if (_pg === 0) log(`pool gate: ${_own} own tx pending — waiting before submit`)
         } catch {}
@@ -527,9 +568,9 @@ async function main() {
           log(`pool limit drop (1016) -> backoff + retry ${at + 1}/6`)
           for (let _w2 = 0; _w2 < 30; _w2++) {
             try {
-              const _pend = await api.rpc.author.pendingExtrinsics()
-              const _own = _pend.filter((t) => t.isSigned && t.signer.toString() === account.address).length
-              if (_own === 0) break
+              const _cn2 = (await api.query.system.account(account.address)).nonce.toNumber()
+              const _nx2 = Number((await api.rpc.system.accountNextIndex(account.address)).toString())
+              if (_nx2 <= _cn2) break
             } catch {}
             await new Promise((r) => setTimeout(r, 2000))
           }
@@ -558,9 +599,8 @@ async function main() {
             try {
               const n1 = (await api.query.system.account(account.address)).nonce.toNumber()
               if (n1 > n0) break
-              const pend = await api.rpc.author.pendingExtrinsics()
-              const still = pend.some((t) => t.isSigned && t.signer.toString() === account.address && t.nonce.toNumber() === n0)
-              if (!still) break
+              const _nx14 = Number((await api.rpc.system.accountNextIndex(account.address)).toString())
+              if (_nx14 <= n0) break          // nothing pending at that nonce any more
             } catch {}
           }
           // A3-H1: if the nonce moved during the wait, the tx may have landed — recover or refuse
@@ -578,7 +618,7 @@ async function main() {
           try { _r0 = await recoverOpened() } catch (e4) { log('recover scan failed after OfferNonceUsed: ' + String(e4?.message || e4).slice(0, 90)); throw new Error('recover scan failed after OfferNonceUsed — refusing resubmit') }
           if (_r0) { opened = _r0; break }
           usedNonces.add(String(signed.offer.nonce))
-          const next = await pickOffer()
+          const next = await adoptOffer(await pickOffer())
           if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
           signed = next
           accepted = { ...accepted, offer: signed.offer }
@@ -599,9 +639,8 @@ async function main() {
             try { nnow = (await api.query.system.account(account.address)).nonce.toNumber() } catch {}
             if (nnow > _baseNonce) { _included = true; log(`open tx landed at nonce ${_baseNonce} but no ChannelOpened (failed on-chain, fee paid)`); break }
             try {
-              const pend = await api.rpc.author.pendingExtrinsics()
-              const still = pend.some((tx) => tx.isSigned && tx.signer.toString() === account.address && tx.nonce.toNumber() === _baseNonce)
-              if (!still) { log(`open tx dropped from pool (nonce ${_baseNonce} not advanced)`); break }
+              const _nxU = Number((await api.rpc.system.accountNextIndex(account.address)).toString())
+              if (_nxU <= _baseNonce) { log(`open tx dropped from pool (nonce ${_baseNonce} not advanced)`); break }
             } catch {}
           }
           if (_included) {
@@ -610,7 +649,7 @@ async function main() {
             // nonce was consumed by an older/stale tx that landed but dispatched-failed
             // (e.g. leftover immortal-era open, offer expired). Lane is clear now -> fresh offer + retry
             if (at < 6) {
-              const next = await pickOffer().catch(() => null)
+              const next = await adoptOffer(await pickOffer().catch(() => null))
               if (next) {
                 signed = next
                 accepted = { ...accepted, offer: signed.offer }
