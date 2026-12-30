@@ -35,7 +35,7 @@ BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_timeout_self.mjs'
 PENDING = os.environ.get('AUTO_DRAIN_PENDING') or _pick('pendingcnt.mjs')
 BASE = os.environ.get('AUTO_DRAIN_BASE', 'http://127.0.0.1:3000')
 TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
-TIP = str(min(0.25, max(0.0, float(os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15') or 0.15))))  # hard cap 0.25 FLOP (HARD_CAP)
+TIP = str(min(0.5, max(0.0, float(os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15') or 0.15))))  # drain cap 0.5 FLOP (batch tx)
 CHUNK = os.environ.get('AUTO_DRAIN_CHUNK', '32')
 WAIT_MS = os.environ.get('AUTO_DRAIN_WAIT_MS', '120000')
 ERA = '64'  # hard-pinned: never immortal (era 0)
@@ -104,6 +104,14 @@ def main():
     except OSError:
         pass
     if open_lock_held():
+        try:
+            pf = FLOP + '/state/drain_pause_until'
+            last = os.path.getmtime(pf) if os.path.exists(pf) else 0
+            if time.time() - last > 600:
+                open(pf, 'w').write(str(int(time.time() + 150)))
+                log('drain pause window requested: sniper paused 150s')
+        except Exception:
+            pass
         log('active=%d target=%d -> open lock held (session opening) -> skip tick' % (n, TARGET))
         return
     try:

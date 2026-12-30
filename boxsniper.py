@@ -437,6 +437,12 @@ def main():
             if time.time() - _last_hb >= 240:
                 _last_hb = time.time()
                 log('hb procs=%d lim=%d last_fire=%ds' % (len(procs), _lim, int(time.time() - last_fire)))
+            try:
+                if time.time() < float(open(STATE + '/state/drain_pause_until').read().strip() or 0):
+                    time.sleep(0.5)
+                    continue
+            except Exception:
+                pass
             if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue

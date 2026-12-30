@@ -459,6 +459,12 @@ def main():
             # session_offer.mjs (~300MB each) run at once; do not start new ones when tight
             if _mem_available_mb() < int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200')):
                 _lim = 0
+            try:
+                if time.time() < float(open('/data/workspace/flop/state/drain_pause_until').read().strip() or 0):
+                    time.sleep(0.5)
+                    continue
+            except Exception:
+                pass
             if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
