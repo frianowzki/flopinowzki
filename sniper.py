@@ -465,6 +465,16 @@ def main():
                     continue
             except Exception:
                 pass
+            try:
+                _tpj = json.load(open('/data/workspace/flop/state/txpool.json'))
+                if int(_tpj.get('pending') or 0) >= int(os.environ.get('SNIPER_POOL_GATE', '7500')):
+                    if time.time() - globals().get('_TPG_LOG', 0) > 300:
+                        globals()['_TPG_LOG'] = time.time()
+                        log('txpool %s/%s >= gate -> hold fire' % (_tpj.get('pending'), _tpj.get('cap')))
+                    time.sleep(2)
+                    continue
+            except Exception:
+                pass
             if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
                 time.sleep(0.5)
                 continue
