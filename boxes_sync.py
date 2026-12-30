@@ -159,7 +159,9 @@ def main():
             row['diff'] = diff
             if sync:
                 for dst in diff:
-                    b64 = base64.b64encode(open(FILES[dst], 'rb').read()).decode()
+                    _raw = open(FILES[dst], 'rb').read()
+                    _want = hashlib.md5(_raw).hexdigest()   # hash at push time: txpool.json changes every minute
+                    b64 = base64.b64encode(_raw).decode()
                     # chunk the payload: instabox exec rejects commands > 65536 bytes (session_offer.mjs is 48 KB -> 65 KB b64)
                     _tmp = '%s.b64.%d' % (dst, os.getpid())
                     _new = dst + '.new'
@@ -170,7 +172,7 @@ def main():
                     # (the old code wrote `> dst` in place: a partial/truncated b64 left a broken file)
                     out = sh(sb, api_key, 'base64 -d ' + _tmp + ' > ' + _new + ' ; md5sum ' + _new + " 2>/dev/null | cut -d' ' -f1")
                     got = out.strip().splitlines()[-1].strip() if out.strip() else ''
-                    if got == lmd5[dst] and sh(sb, api_key, 'mv -f ' + _new + ' ' + dst + ' && rm -f ' + _tmp + ' && echo ok').strip().splitlines()[-1:] == ['ok']:
+                    if got == _want and sh(sb, api_key, 'mv -f ' + _new + ' ' + dst + ' && rm -f ' + _tmp + ' && echo ok').strip().splitlines()[-1:] == ['ok']:
                         row['pushed'].append(os.path.basename(dst))
                     else:
                         sh(sb, api_key, 'rm -f ' + _tmp + ' ' + _new)
@@ -178,7 +180,7 @@ def main():
                 if row.get('push_failed'):
                     # A-H11: never restart a box on a partial/failed push
                     row['restart'] = 'skipped-push-failed'
-                elif row['pushed'] or force or snipers != 1:
+                elif any(os.path.basename(p) != 'txpool.json' for p in row['pushed']) or force or snipers != 1:
                     out = sh(sb, api_key, "bash /data/workspace/flop/restart_bs.sh")
                     row['restart'] = out.strip().splitlines()[-1][:40] if out.strip() else '?'
         rows.append(row)
