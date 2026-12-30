@@ -11,6 +11,8 @@
 #
 #   ./claim-until-granted.sh [rounds] [minutes-per-round]
 set -uo pipefail
+# one claim loop per box: a second instance only doubles the faucet requests
+if command -v flock >/dev/null 2>&1; then exec 8>/tmp/claim-until-granted.lock; flock -n 8 || exit 0; fi
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}

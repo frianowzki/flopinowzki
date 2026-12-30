@@ -38,9 +38,10 @@ TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
 TIP = str(min(0.5, max(0.0, float(os.environ.get('AUTO_DRAIN_TIP_FLOP', '0.15') or 0.15))))  # drain cap 0.5 FLOP (batch tx)
 CHUNK = os.environ.get('AUTO_DRAIN_CHUNK', '32')
 WAIT_MS = os.environ.get('AUTO_DRAIN_WAIT_MS', '120000')
-ERA = '64'  # hard-pinned: never immortal (era 0)
+ERA = '32'  # short mortal era: same priority as the pack but the smallest valid_till -> queue front
 MODE = 'single'  # hard-pinned: one timeout per nonce
 PENDING_MAX = int(os.environ.get('AUTO_DRAIN_PENDING_MAX', '1'))
+PAUSE_S = int(os.environ.get('AUTO_DRAIN_PAUSE_S', '900'))  # how long the sniper stays quiet so a running session can finish and free the open lock
 
 
 def pending_count():
@@ -107,9 +108,9 @@ def main():
         try:
             pf = FLOP + '/state/drain_pause_until'
             last = os.path.getmtime(pf) if os.path.exists(pf) else 0
-            if time.time() - last > 300:
-                open(pf, 'w').write(str(int(time.time() + 300)))
-                log('drain pause window requested: sniper paused 300s')
+            if time.time() - last > max(120, PAUSE_S - 60):
+                open(pf, 'w').write(str(int(time.time() + PAUSE_S)))
+                log('drain pause window requested: sniper paused %ds' % PAUSE_S)
         except Exception:
             pass
         log('active=%d target=%d -> open lock held (session opening) -> skip tick' % (n, TARGET))
@@ -131,6 +132,7 @@ def main():
         log('passfile empty -> skip tick')
         return
     env = dict(os.environ)
+    env['FLOP_ERA_TX'] = ERA
     env.pop('FLOP_KEY_PASSWORD', None)   # A3-H11: password via --passfile, not env
     cmd = ['node', BATCHER, '--keystore', KS, '--passfile', PW, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS, '--era', ERA, '--mode', MODE, '--max-tx', '1']
     try:

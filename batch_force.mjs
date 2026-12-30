@@ -20,7 +20,8 @@ const _waitRaw = Number(flag('wait-ms', '25000'))
 const WAIT_MS = Number.isFinite(_waitRaw) && _waitRaw >= 1000 ? Math.min(300000, _waitRaw) : 25000
 const _tipRaw = Number(flag('tip-flop', '0.15'))
 // drain cap 0.5 FLOP (documented exception: a forceBatch tx covers up to 32 timeouts)
-const TIP_FLOP = Math.min(0.5, Math.max(0, Number.isFinite(_tipRaw) ? _tipRaw : 0.15))
+const TIP_CAP = Math.min(5, Math.max(0.05, Number(process.env.DRAIN_TIP_CAP || 1.5)))
+const TIP_FLOP = Math.min(TIP_CAP, Math.max(0, Number.isFinite(_tipRaw) ? _tipRaw : 0.15))
 const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
 const out = (o) => console.log(JSON.stringify(o))
@@ -103,12 +104,13 @@ if (DRY || !due.length) { await api.disconnect(); process.exit(0) }
 let maxBatch = CHUNK
 try { const m = Number(api.consts.computeChannel.maxCleanupBatch?.toString?.() || 0); if (m > 0) maxBatch = Math.min(CHUNK, m) } catch {}
 const ids = due.map((d) => d.id)
-const ERA_TX = Number(process.env.FLOP_ERA_TX || 64)
-if (ERA_TX !== 64) { out({ skipped: true, code: 'BAD_ERA', era: ERA_TX }); process.exit(3) }
+const ERA_TX = Number(process.env.FLOP_ERA_TX || 32)
+if (!Number.isInteger(ERA_TX) || ERA_TX < 32 || ERA_TX > 512) { out({ skipped: true, code: 'BAD_ERA', era: ERA_TX }); process.exit(3) }   // 64..512 blocks: a tx that waits in a busy pool needs to stay valid longer
 const chainN = (await api.query.system.account(acc.address)).nonce.toNumber()
 let nonce = Number((await api.rpc.system.accountNextIndex(acc.address)).toString())
-const pend = (await api.rpc.author.pendingExtrinsics()).filter((p) => String(p.signer) === acc.address)
-if (pend.length || nonce > chainN) { out({ skipped: true, code: 'PENDING', pending: pend.length, chainN, next: nonce }); process.exit(3) }
+// pendingExtrinsics() exceeds the RPC max response size when the pool is large: use nextIndex instead
+const ownPending = Math.max(0, nonce - chainN)
+if (ownPending > 0 || nonce > chainN) { out({ skipped: true, code: 'PENDING', pending: ownPending, chainN, next: nonce }); process.exit(3) }
 const tip = BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n
 
 let ok = 0

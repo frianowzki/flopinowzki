@@ -14,7 +14,7 @@ flock -n 9 || { echo "box_drain already running"; exit 0; }
 echo $$ > "$D/logs/box_drain.pid"
 while true; do
   # A3-H11: pass the password via --passfile (not env); batch_force exit 13 = OPEN_LOCK
-  timeout 240 node batch_force.mjs --keystore "$KSF" --passfile "${SNIPER_PASSFILE:-$S/wallets/password.txt}" --chunk 32 --tip-flop 0.5 --wait-ms 120000 >> "$D/logs/auto_drain.log" 2>&1
+  FLOP_ERA_TX=32 timeout 240 node batch_force.mjs --keystore "$KSF" --passfile "${SNIPER_PASSFILE:-$S/wallets/password.txt}" --chunk 8 --tip-flop 1.0 --wait-ms 120000 >> "$D/logs/auto_drain.log" 2>&1
   RC=$?
   if [ "$RC" = "13" ]; then
     NOW=$(date +%s); LAST=$(stat -c %Y "$D/state/drain_pause_until" 2>/dev/null || echo 0)

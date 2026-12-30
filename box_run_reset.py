@@ -18,7 +18,7 @@ FLOP = '/data/workspace/flop'
 KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
 LOG = FLOP + '/logs/box_run_reset.log'
 RESET_AFTER_MIN = int(os.environ.get('RESET_AFTER_MIN', '180'))
-NAMES = ['5walletb', 'walletc', 'walletd', 'wallete', 'walletf', 'walletg', 'walleth', 'walleti', 'walletj', 'boxA', 'boxB']
+NAMES = ['5walletb', 'walletc', 'walletd', 'wallete', 'walletf', 'walletg', 'walleth', 'walleti', 'walletj', 'boxA', 'boxB', 'boxC']
 
 
 def log(msg):
