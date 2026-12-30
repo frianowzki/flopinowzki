@@ -3,7 +3,7 @@
 Edge-triggered: sends one Telegram message when the miner goes ready (and one when it drops).
 State: state/watch_miner.json  Log: logs/watch_miner.log
 """
-import json, os, time, urllib.request
+import json, os, time, threading, urllib.request
 
 FLOP = '/data/workspace/flop'
 STATE = FLOP + '/state/watch_miner.json'
@@ -22,15 +22,28 @@ def log(msg):
         f.write('%s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()), msg))
 
 
-def tg(text):
+def tg(text, ttl=60):
+    mid = None
     try:
         data = json.dumps({'chat_id': TG_CHAT, 'text': text}).encode()
         req = urllib.request.Request(
             'https://api.telegram.org/bot%s/sendMessage' % TG_TOKEN, data=data,
             headers={'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36'})
-        urllib.request.urlopen(req, timeout=15).read()
+        r = json.loads(urllib.request.urlopen(req, timeout=15).read() or b'{}')
+        mid = (r.get('result') or {}).get('message_id')
     except Exception as e:
         log('tg send error: %s' % e)
+    if mid and ttl:
+        def _del():
+            time.sleep(ttl)
+            try:
+                d = json.dumps({'chat_id': TG_CHAT, 'message_id': mid}).encode()
+                urllib.request.urlopen(urllib.request.Request(
+                    'https://api.telegram.org/bot%s/deleteMessage' % TG_TOKEN, data=d,
+                    headers={'content-type': 'application/json'}), timeout=15).read()
+            except Exception as e:
+                log('tg delete error: %s' % e)
+        threading.Thread(target=_del, daemon=True).start()
 
 
 def probe_endpoint(ep):
