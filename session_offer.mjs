@@ -191,11 +191,12 @@ async function main() {
     const offersWithRetry = async () => {
       for (let i = 0; i < 14; i++) {
         try {
-          const base = await rt.offers(identity)
+          let base = []
+          try { base = (await rt.offers(identity)) || [] } catch (e0) { log('rt.offers failed: ' + String(e0?.message || e0).slice(0, 90)) }
           try {
             const mh = u8aToHex(identity.modelHash)
             const seen = new Set((base || []).map((c) => c && c.offer && String(c.offer.nonce)))
-            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app']) {
+            for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app', 'https://live.138-201-203-184.sslip.io']) {
               try {
                 const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
                 if (!r.ok) continue
@@ -212,6 +213,7 @@ async function main() {
               }
             } catch {}
           } catch {}
+          if (!base.length) throw new Error('no offers from any indexer or miner')
           return base
         } catch (e) {
           const msg = String(e?.message || e)
