@@ -95,6 +95,19 @@ async function main() {
   const started = Date.now()
   let session = null
   let channelId = null
+  // A3-C1: declared in main() scope — the catch/salvage path also calls it
+    const _settleProof = async (cid) => {
+      try {
+        const _fh = await api.rpc.chain.getFinalizedHead()
+        const _raw = await api.at(_fh).then((a) => a.query.computeChannel.channels(cid))
+        const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
+        const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
+        return { state: _st, closed: /closed|settled/i.test(_st), finalized: true }
+      } catch (e) {
+        log('settle proof query failed: ' + String(e?.message || e).slice(0, 80))
+        return null
+      }
+    }
   let salvageSettle = null
   let openLockDir = null
   let openLockHeld = false
@@ -109,15 +122,10 @@ async function main() {
     // to a second session). Only delete a marker that carries our pid.
     try {
       const _owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-      if (!(_owner > 0) || _owner === process.pid) rmSync(openLockDir, { recursive: true, force: true })
-    } catch {}
+      if (_owner === process.pid) rmSync(openLockDir, { recursive: true, force: true })
+    } catch { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
     try { if (openFlock) openFlock.release() } catch {}
     openFlock = null
-    try {
-      const owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
-      if (owner > 0 && owner !== process.pid) return
-    } catch {}
-    try { rmSync(openLockDir, { recursive: true, force: true }) } catch {}
   }
   try {
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
@@ -217,7 +225,7 @@ async function main() {
           return base
         } catch (e) {
           const msg = String(e?.message || e)
-          if (i === 13 || !/503|502|504|discovery HTTP|fetch failed|timeout|TimeoutError/i.test(msg)) throw e
+          if (i === 13 || !/503|502|504|discovery HTTP|fetch failed|timeout|TimeoutError|no offers from any/i.test(msg)) throw e
           log(`offers retry ${i + 2}/14: ${msg.slice(0, 90)}`)
           await new Promise((r) => setTimeout(r, Math.min(12000, 1500 + i * 1000) + Math.random() * 900))
         }
@@ -320,6 +328,9 @@ async function main() {
           if (!proof || proof.ready !== true) throw new Error('miner not ready (proof.ready!=true)')
           const v = await verifyInfoProof(proof, { challenge, miner, model, genesis: u8aToHex(rt.genesisHash) })
           if (!v.ok) throw new Error(`proof invalid: ${v.reason}`)
+          const _nh = (x) => (typeof x === 'string' ? x.toLowerCase() : u8aToHex(x).toLowerCase())
+          if (_nh(v.enclaveKey) !== _nh(signed.offer.enclaveKey)) throw new Error('proof enclave key != offer enclaveKey')
+          if (_nh(v.modelIdentity && v.modelIdentity.modelHash) !== _nh(signed.offer.modelHash)) throw new Error('proof modelHash != offer modelHash')
           okProbe = true
         } catch (e) { lastErr = String(e?.message || e).slice(0, 90) }
         if (!okProbe) await new Promise((rr) => setTimeout(rr, 2000 * (pr + 1)))
@@ -503,6 +514,7 @@ async function main() {
         await new Promise((r) => setTimeout(r, 3000))
       }
       if (!_poolOk) throw new Error('own pending tx still in pool after wait — aborting before submit')
+      if (!openFlock || !openFlock.isAlive()) throw new Error('open lock lost before submit (flock helper exited)')
       try { opened = await rt.chain.openChannelWithOffer(open); break }
       catch (e) {
         const m = String(e && e.message || e)
@@ -550,11 +562,20 @@ async function main() {
               if (!still) break
             } catch {}
           }
+          // A3-H1: if the nonce moved during the wait, the tx may have landed — recover or refuse
+          const _nNow14 = (await api.query.system.account(account.address)).nonce.toNumber()
+          if (_nNow14 > _baseNonce) {
+            const _r14 = await recoverOpened()
+            if (_r14) { opened = _r14; break }
+            throw new Error(`nonce advanced ${_baseNonce}->${_nNow14} after 1014 retry without ChannelOpened — refusing resubmit`)
+          }
           continue
         }
         if (/OfferNonceUsed/.test(m) && at < 6) {
           // the offer nonce may be used by OUR OWN channel from a previous attempt: recover first
-          try { const _r0 = await recoverOpened(); if (_r0) { opened = _r0; break } } catch {}
+          let _r0 = null
+          try { _r0 = await recoverOpened() } catch (e4) { log('recover scan failed after OfferNonceUsed: ' + String(e4?.message || e4).slice(0, 90)); throw new Error('recover scan failed after OfferNonceUsed — refusing resubmit') }
+          if (_r0) { opened = _r0; break }
           usedNonces.add(String(signed.offer.nonce))
           const next = await pickOffer()
           if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
@@ -868,23 +889,10 @@ async function main() {
     const after = (await api.query.system.account(account.address)).data.free.toBigInt()
     // C06/C-3: ok:true needs a settle proof read at the FINALIZED head (best-chain state can be
     // reorged away), or a settle txHash
-    const _settleProof = async (cid) => {
-      try {
-        const _fh = await api.rpc.chain.getFinalizedHead()
-        const _raw = await api.at(_fh).then((a) => a.query.computeChannel.channels(cid))
-        const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
-        const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
-        return { state: _st, closed: /closed|settled/i.test(_st), finalized: true }
-      } catch (e) {
-        log('settle proof query failed: ' + String(e?.message || e).slice(0, 80))
-        return null
-      }
-    }
     const _proof = await _settleProof(channelId)
-    const _hasTx = settlement && typeof settlement.txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(settlement.txHash)
-    const _settledOk = Boolean((_proof && _proof.closed) || _hasTx)
+    const _settledOk = Boolean(_proof && _proof.closed)
     if (!_settledOk) {
-      log('UNSETTLED: settlement returned without finalized Closed state or txHash — not counting as ok')
+      log('UNSETTLED: settlement returned without a finalized Closed channel state — not counting as ok')
     }
     out(_settledOk ? {
       ok: true, mode: 'offer-session', ms: Date.now() - started, miner, endpoint, model,
@@ -895,7 +903,7 @@ async function main() {
     } : {
       ok: false, code: 'UNSETTLED_NO_PROOF', mode: 'offer-session', ms: Date.now() - started,
       channelId: u8aToHex(channelId), gn: String(gn), settlement, settleProof: _proof,
-      message: 'settlement returned but no finalized Closed state / settle txHash — treat as UNKNOWN',
+      message: 'settlement returned but no finalized Closed channel state — treat as UNKNOWN',
     })
     if (!_settledOk) process.exitCode = 1
   } catch (err) {
@@ -912,8 +920,7 @@ async function main() {
     }
     let _salvageProof = null
     if (salvaged && channelId) _salvageProof = await _settleProof(channelId)
-    const _salvageOk = Boolean(salvaged && ((_salvageProof && _salvageProof.closed) ||
-      (salvaged && typeof salvaged.txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(salvaged.txHash))))
+    const _salvageOk = Boolean(salvaged && _salvageProof && _salvageProof.closed)
     if (salvaged && !_salvageOk) log('salvage returned without a finalized Closed state / txHash — not counting as ok')
     if (_salvageOk) {
       out({

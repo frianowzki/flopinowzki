@@ -146,7 +146,9 @@ async function spendOne(w) {
       pool = slice.length >= 3 ? slice : usable
     }
     log(w, 'spend', `${model}: ${cat.length} endpoint(s), ${usable.length} usable, ${pool.length} in this worker's slice`)
-    if (await tryModel(w, model, pool, fails)) return true
+    const _tm = await tryModel(w, model, pool, fails)
+    if (_tm === true) return true
+    if (_tm === 'unknown') { log(w, 'spend', 'UNKNOWN — round stopped for reconciliation (no further spend this round)'); return false }
   }
   log(w, 'spend', 'no verified miner with a free slot this round')
   return false
@@ -225,11 +227,16 @@ async function tryModel(w, model, usable, fails) {
       ? `SETTLED (${st.settled}/${st.sessions})`
       : `no settle (${st.settled}/${st.sessions}) — strike ${fails[key]}/2 for ${m.miner.slice(0, 8)}`)
     if (settled) return true
-    // C-2: UNKNOWN means the channel may be open and the nonce spent — do NOT move on to another
-    // miner/escrow until the intent is reconciled; stop this round instead
-    if (result && (result.code === 'UNKNOWN' || result.state === 'UNKNOWN_TIMEOUT')) {
-      log(w, 'spend', 'UNKNOWN outcome — stopping the round to reconcile before spending again')
-      return false
+    // F-02/A3-C3: anything that might have submitted a tx is ambiguous; stop the whole round
+    // (not just this miner/model) until reconciled. Only a clean, parsed failure with no channel
+    // (`result && !result.channelId` and exit code 0/1) may continue to another miner.
+    const _ambiguous = !result || r.code === null ||
+      result.code === 'UNKNOWN' || result.state === 'UNKNOWN_TIMEOUT' ||
+      result.code === 'UNSETTLED_NO_PROOF' || (result.ok === true && !settled) ||
+      Boolean(result.channelId && !settled)
+    if (_ambiguous) {
+      log(w, 'spend', 'ambiguous/UNKNOWN outcome — stopping the round to reconcile before spending again')
+      return 'unknown'
     }
   }
   return false

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const mod = join(here, '..', '..', 'tips_sync.py')
+const mod = join(here, '..', 'tips_sync.py')
 const py = `
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('ts', sys.argv[1])

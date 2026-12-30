@@ -58,19 +58,18 @@ def _mem_cap():
                 avail = int(ln.split()[1]) // 1024
         # one session_offer node is 420-460 MB (measured), not 280: the old formula allowed 19
         # procs on an 8 GB box and drove 5dood to 124 MB available. Keep ~1.2 GB headroom.
-        if avail is not None and avail < 800:
-            return 2
+        if avail is None or avail < 800:
+            return 0                                     # A3-H8: fail-closed, no sessions under memory pressure
         caps = []
         if tot:
-            caps.append(int((tot * 0.80 - 1200) / 450))   # 8 GB box -> 11 sessions
+            caps.append(max(0, int((tot * 0.80 - 1200) / 450)))   # 8 GB box -> 11 sessions
         if avail is not None:
-            caps.append(max(2, int((avail - 800) / 450)))  # leave ~800 MB free (a restarted sniper
-            #                                                  loses track of running sessions)
+            caps.append(max(0, int((avail - 800) / 450)))   # leave ~800 MB free
         if caps:
-            return max(2, min(caps))
+            return min(caps)
     except Exception:
         pass
-    return 99
+    return 0
 
 def dyn_maxc():
     try:
@@ -102,9 +101,9 @@ def bypass_slots():
     # H-9: an inactive bypass (active:false) counts as 0 whatever slots says
     try:
         b = _haul().get('bypass') or {}
-        if not b.get('active'):
+        if b.get('active') is not True:
             return 0
-        return int(b.get('slots') or 0)
+        return max(0, min(8, int(b.get('slots') or 0)))   # A3-H12: hard cap 8
     except Exception:
         return 0
 MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
@@ -428,7 +427,7 @@ def main():
                     GAP = 8.0 if time.time() - last_fire < 90 else 25.0
             procs = still
             DS_LGS.intersection_update({x[2] for x in procs})
-            _lim = bypass_slots() if active_blocked() else dyn_maxc()
+            _lim = min(bypass_slots(), _mem_cap()) if active_blocked() else dyn_maxc()
             # RAM guard: an 8GB box OOMs (sessions die rc=1, no error line) when too many
             # session_offer.mjs procs pile up on the wallet open lock (2026-12-27 21:50 UTC:
             # 25 procs = 8GB RSS). Do not start new ones while memory is tight.
@@ -444,24 +443,41 @@ def main():
             except Exception:
                 pass
             try:
-                _tpj = json.load(open(STATE + '/state/txpool.json'))
-                if int(_tpj.get('pending') or 0) >= int(os.environ.get('SNIPER_POOL_GATE', '7500')):
-                    if time.time() - globals().get('_TPG_LOG', 0) > 300:
-                        globals()['_TPG_LOG'] = time.time()
-                        log('txpool %s/%s >= gate -> hold fire' % (_tpj.get('pending'), _tpj.get('cap')))
-                    time.sleep(2)
-                    continue
-            except Exception:
-                pass
-            if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
-                time.sleep(0.5)
-                continue
-            results = list(ex.map(poll_host, HOSTS))
-            try:
-                _dd = ds_direct()
-                if _dd:
-                    results.append((HOSTS[0], _dd))
-            except Exception:
+                _pending = None
+                try:
+                    _tpj = json.load(open('STATE/state/txpool.json'))
+                    _tpt = float(_tpj.get('t') or _tpj.get('at') or 0)
+                    if _tpt > 1e11: _tpt /= 1000.0
+                    if _tpt and (time.time() - _tpt) <= 600:
+                        _pending = int(_tpj.get('pending') or 0)
+                except Exception:
+                    _pending = None
+                if _pending is None:
+                    # fallback: oracle mempool pendingCount (cached 120s; A3-H5 producer/age)
+                    try:
+                        if time.time() - globals().get('_TPG_ORACLE_TS', 0) > 120:
+                            globals()['_TPG_ORACLE_TS'] = time.time()
+                            _od = json.load(urllib.request.urlopen(urllib.request.Request('https://flop-miner-doctor.vercel.app/api/v1/tips', headers={'user-agent': 'flop-poolgate/1.0'}), timeout=6))
+                            globals()['_TPG_ORACLE'] = int((_od.get('mempool') or {}).get('pendingCount') or 0)
+                        _pending = int(globals().get('_TPG_ORACLE') or 0) or None
+                    except Exception:
+                        _pending = None
+                if _pending is not None:
+                    try:
+                        _gate = int(float(os.environ.get('SNIPER_POOL_GATE', '7500')))
+                    except Exception:
+                        _gate = 7500
+                    if not (0 < _gate <= 20000): _gate = 7500
+                    if _pending >= _gate:
+                        if time.time() - globals().get('_TPG_LOG', 0) > 300:
+                            globals()['_TPG_LOG'] = time.time()
+                            log('pool %d >= gate %d -> hold fire' % (_pending, _gate))
+                        time.sleep(2)
+                        continue
+                elif time.time() - globals().get('_TPG_LOG', 0) > 600:
+                    globals()['_TPG_LOG'] = time.time()
+                    log('pool gate: no fresh pool data — firing')
+            except Exception as _pge:
                 pass
             ep = endpoints()
             st = settlers()

@@ -41,6 +41,14 @@ FILES = {
     '/data/workspace/flop/flop_farmOS/livesnap.mjs': FLOP + '/flop_farmOS/livesnap.mjs',
     '/data/workspace/flop/boxsniper.py': FLOP + '/boxsniper.py',
     '/data/workspace/flop/state/haul.json': FLOP + '/state/haul.json',
+    # TC-H3: the drain/pool surface that the box actually runs must be synced too
+    '/data/workspace/flop/state/txpool.json': FLOP + '/state/txpool.json',
+    '/data/workspace/flop/flop_farmOS/batch_force.mjs': FLOP + '/flop_farmOS/batch_force.mjs',
+    '/data/workspace/flop/flop_farmOS/batch_timeout_self.mjs': FLOP + '/flop_farmOS/batch_timeout_self.mjs',
+    '/data/workspace/flop/flop_farmOS/nonce_watch.mjs': FLOP + '/flop_farmOS/nonce_watch.mjs',
+    '/data/workspace/flop/auto_drain.py': FLOP + '/auto_drain.py',
+    '/data/workspace/flop/box_drain.sh': FLOP + '/box_drain.sh',
+    '/data/workspace/flop/box_noncewatch.sh': FLOP + '/box_noncewatch.sh',
 }
 
 

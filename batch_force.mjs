@@ -13,9 +13,14 @@ const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const DRY = args.includes('--dry-run')
 const KS = flag('keystore', '/data/workspace/flop/wallet.json')
-const CHUNK = Number(flag('chunk', '20')) || 20
-const TIP_FLOP = Math.min(0.5, Math.max(0, Number(flag('tip-flop', '0.15')) || 0.15))  // drain cap 0.5 FLOP (covers 32 timeouts/tx)
-const WAIT_MS = Number(flag('wait-ms', '25000')) || 25000
+const PASSFILE = flag('passfile', '')
+const _chunkRaw = Number(flag('chunk', '20'))
+const CHUNK = Number.isInteger(_chunkRaw) && _chunkRaw >= 1 ? Math.min(32, _chunkRaw) : 20   // A3-H7: validated 1..32
+const _waitRaw = Number(flag('wait-ms', '25000'))
+const WAIT_MS = Number.isFinite(_waitRaw) && _waitRaw >= 1000 ? Math.min(300000, _waitRaw) : 25000
+const _tipRaw = Number(flag('tip-flop', '0.15'))
+// drain cap 0.5 FLOP (documented exception: a forceBatch tx covers up to 32 timeouts)
+const TIP_FLOP = Math.min(0.5, Math.max(0, Number.isFinite(_tipRaw) ? _tipRaw : 0.15))
 const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
 const out = (o) => console.log(JSON.stringify(o))
@@ -25,8 +30,12 @@ await cryptoWaitReady()
 const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
 const acc = kr.addFromJson(JSON.parse(readFileSync(KS, 'utf8')))
 const AGENT = flag('agent', acc.address)
-if (existsSync(`/tmp/flop-openlock-${AGENT}`)) { console.log(JSON.stringify({ skipped: true, code: 'OPEN_LOCK' })); process.exit(3) }
-if (!DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
+if (existsSync(`/tmp/flop-openlock-${AGENT}`)) { console.log(JSON.stringify({ skipped: true, code: 'OPEN_LOCK' })); process.exit(13) }   // 13 = OPEN_LOCK (distinct from other exits)
+if (!DRY) {
+  // A3-H11: prefer a passfile over the password in the process environment
+  const _pw = PASSFILE ? readFileSync(PASSFILE, 'utf8').trim() : process.env.FLOP_KEY_PASSWORD
+  acc.decodePkcs8(_pw)
+}
 
 const api = await ApiPromise.create({ provider: new WsProvider(RPC), noInitWarn: true })
 
@@ -85,6 +94,7 @@ if (pend.length || nonce > chainN) { out({ skipped: true, code: 'PENDING', pendi
 const tip = BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n
 
 let ok = 0
+let exitCode = 3
 for (let i = 0; i < ids.length; i += maxBatch) {
   const chunk = ids.slice(i, i + maxBatch)
   const calls = chunk.map((id) => api.tx.computeChannel.timeout(id))
@@ -98,21 +108,30 @@ for (let i = 0; i < ids.length; i += maxBatch) {
       else if (status.isInBlock) {
         clearTimeout(t)
         let evs = []
+        let itemFailed = 0
         try {
-          evs = (events || []).map((e) => {
-            const s = e.event.section + '.' + e.event.method
-            if (s === 'utility.ItemFailed') { try { return 'ItemFailed:' + JSON.stringify(e.event.data.toJSON()).slice(0, 110) } catch { return 'ItemFailed' } }
-            return s
-          }).filter((s) => /ItemFailed|ItemCompleted|ExtrinsicFailed|ExtrinsicSuccess|Timeout|Channel/.test(s)).slice(0, 12)
+          for (const e of (events || [])) {
+            const sec = e.event.section, met = e.event.method
+            if (sec === 'utility' && met === 'ItemFailed') {
+              itemFailed++          // A3-H7/L3: count ALL ItemFailed events, not only the first 12
+              if (evs.length < 12) { try { evs.push('ItemFailed:' + JSON.stringify(e.event.data.toJSON()).slice(0, 110)) } catch { evs.push('ItemFailed') } }
+              continue
+            }
+            const sName = sec + '.' + met
+            if (/ItemCompleted|ExtrinsicFailed|ExtrinsicSuccess|Timeout/.test(met) && evs.length < 12) evs.push(sName)
+          }
         } catch (e) { evs = ['ev-err:' + String(e.message || e).slice(0, 60)] }
-        resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14), txHash: lastHash, itemFailed: evs.filter((s) => s.startsWith('ItemFailed')).length, events: evs })
+        resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14), txHash: lastHash, itemFailed, events: evs })
       }
     }).catch((e) => { clearTimeout(t); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 160) }) })
   })
   out({ batch: chunk.length, nonce, ...r })
-  if (r.ok) ok += chunk.length
+  if (r.ok) {
+    ok += chunk.length - (r.itemFailed || 0)   // A3-H7: failed items are not counted as drained
+    exitCode = (r.itemFailed || 0) > 0 ? 4 : 0
+  }
   break  // one tx per invocation: never append a second nonce behind a pending waiver
 }
 out({ done: true, okChannels: ok, attempted: ids.length })
 await api.disconnect()
-process.exit(0)
+process.exit(exitCode)   // A3-H7: non-zero when the timeout tx did not land cleanly

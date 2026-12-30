@@ -8,7 +8,7 @@
  * and clear attribution to @frianowzki. Removing this notice is not permitted.
  */
 // Shared helpers for the FLOP farm scripts: config, per-wallet logs, proxy fetch, child runs.
-import { readFileSync, existsSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, unlinkSync } from 'node:fs'
+import { readFileSync, existsSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, unlinkSync, linkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -196,7 +196,18 @@ export function takeLock(w, name) {
   // F-01: stale takeover must be atomic. rename() is the single atomic winner: only the process
   // that moved the stale path away may create the new lock; every other contender gets ENOENT.
   const q = `${file}.stale.${process.pid}.${Date.now()}`
+  // A3-H2: capture the exact stale lock we inspected; after the rename verify we moved THAT file.
+  // If the old owner released and someone else created a fresh lock in between, put it back and lose.
+  let before = ''
+  try { before = readFileSync(file, 'utf8') } catch { return false }
   try { renameSync(file, q) } catch { return false }
+  let after = ''
+  try { after = readFileSync(q, 'utf8') } catch {}
+  if (after !== before) {
+    try { linkSync(q, file) } catch {}
+    try { unlinkSync(q) } catch {}
+    return false
+  }
   try { unlinkSync(q) } catch {}
   try { create(); return true } catch { return false }
 }

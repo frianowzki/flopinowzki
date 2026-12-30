@@ -76,3 +76,18 @@ era_period.txt
 spend-journal.jsonl
 pass.txt
 prompt-vyn*.txt
+
+# A3-M12/TC-M7: runtime state that must never be committed
+orphan-channels.json
+txpool.json
+drain_pause_until
+drain_cooldown.txt
+maxc_main.txt
+maxc_box.txt
+maxc_cap_override.txt
+haul_test.json
+*.b64.*
+*.stale.*
+*.new
+indexer-skeleton/snapshot.json
+indexer-skeleton/snapshot.json.*

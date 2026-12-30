@@ -31,7 +31,7 @@ def _pick(name):
         if os.path.exists(p):
             return p
     return os.path.join(NODE_DIR, name)
-BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_timeout_self.mjs')
+BATCHER = os.environ.get('AUTO_DRAIN_BATCHER') or _pick('batch_force.mjs') or _pick('batch_timeout_self.mjs')
 PENDING = os.environ.get('AUTO_DRAIN_PENDING') or _pick('pendingcnt.mjs')
 BASE = os.environ.get('AUTO_DRAIN_BASE', 'http://127.0.0.1:3000')
 TOKEN = os.environ.get('AUTO_DRAIN_TOKEN', '')
@@ -130,8 +130,9 @@ def main():
     if not pw:
         log('passfile empty -> skip tick')
         return
-    env = dict(os.environ, FLOP_KEY_PASSWORD=pw)
-    cmd = ['node', BATCHER, '--keystore', KS, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS, '--era', ERA, '--mode', MODE, '--max-tx', '1']
+    env = dict(os.environ)
+    env.pop('FLOP_KEY_PASSWORD', None)   # A3-H11: password via --passfile, not env
+    cmd = ['node', BATCHER, '--keystore', KS, '--passfile', PW, '--tip-flop', TIP, '--chunk', CHUNK, '--wait-ms', WAIT_MS, '--era', ERA, '--mode', MODE, '--max-tx', '1']
     try:
         r = subprocess.run(cmd, cwd=os.path.dirname(BATCHER) or '.', env=env, capture_output=True, text=True, timeout=420)
         lines = [l for l in (r.stdout or '').strip().splitlines() if l.strip()]

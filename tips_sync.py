@@ -58,8 +58,15 @@ def compute_open_tip(oracle_open, gp50, cap, mult, prev):
     want = max(oracle_open, round(g * mult, 4)) if g else oracle_open
     if prev and prev > 0:
         want = min(want, round(prev * RATCHET_MAX, 4))   # no runaway ratchet
-    final = round(min(HARD_CAP, cap, want), 4)
-    return final, round(want, 4), bool(want > min(HARD_CAP, cap))
+    _lim = min(HARD_CAP, cap)
+    final = min(round(min(_lim, want), 4), _lim)   # rounding must never exceed the cap
+    return final, round(want, 4), bool(want > _lim)
+
+
+def num_pos(v, default, hi):
+    """A3-M2: oracle 0 (or negative/non-finite) is treated as missing -> default."""
+    x = num(v, 0.0, hi)
+    return x if x > 0 else default
 
 
 def clean_nums(d):
@@ -115,10 +122,10 @@ def main():
         'stale': False,
         'recommended': {
             # 4x oracle rec for open (lock is the bottleneck), capped
-            'openChannel': min(0.5, num(oracle.get('openChannel'), FALLBACK_OPEN, 0.5) * 4),
-            'settle': num(oracle.get('settle'), FALLBACK_SETTLE, HARD_CAP),
-            'timeout': num(oracle.get('timeout'), FALLBACK_TIMEOUT, HARD_CAP),
-            'registerEvidence': num(oracle.get('registerEvidence'), FALLBACK_EVIDENCE, HARD_CAP),
+            'openChannel': min(0.5, num_pos(oracle.get('openChannel'), FALLBACK_OPEN, 0.5) * 4),
+            'settle': num_pos(oracle.get('settle'), FALLBACK_SETTLE, HARD_CAP),
+            'timeout': num_pos(oracle.get('timeout'), FALLBACK_TIMEOUT, HARD_CAP),
+            'registerEvidence': num_pos(oracle.get('registerEvidence'), FALLBACK_EVIDENCE, HARD_CAP),
         },
     }
     out.update(clean_nums(extra))
@@ -131,11 +138,10 @@ def main():
             out['gp50Source'] = 'byCall.openChannel'
     except Exception:
         gp50 = 0.0
+    # F-05: when the per-call openChannel sample is missing/small do NOT fall back to the
+    # global p50 (it mixes transfers/settles) — use the oracle's own openChannel value only.
     if gp50 <= 0:
-        try:
-            gp50 = float((out.get('global') or {}).get('p50') or 0)
-        except Exception:
-            gp50 = 0.0
+        out['gp50Source'] = 'oracle-only'
     if not math.isfinite(gp50) or gp50 < 0:
         gp50 = 0.0
     out['oracle_openChannel'] = out['recommended']['openChannel']
@@ -150,13 +156,15 @@ def main():
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     # A-H4: validate both planck strings BEFORE replacing anything, and refuse NaN/inf in the JSON
     _pl = [planck(out['recommended']['openChannel']), planck(out['recommended']['settle'])]
-    tmp = STATE + '.tmp'
-    json.dump(clean_nums(out), open(tmp, 'w'), indent=2, allow_nan=False)
-    os.replace(tmp, STATE)
+    # F-04: publish the consumed text files first and the JSON (commit marker) last, so a crash
+    # in between leaves the JSON pointing at the previous generation, never a torn read.
     for _fn, _p in (('tip_open.txt', _pl[0]), ('tip_settle.txt', _pl[1])):
         _tmp = FLOP + '/' + _fn + '.tmp'
         open(_tmp, 'w').write(_p)
         os.replace(_tmp, FLOP + '/' + _fn)
+    tmp = STATE + '.tmp'
+    json.dump(clean_nums(out), open(tmp, 'w'), indent=2, allow_nan=False)
+    os.replace(tmp, STATE)
     try:
         sync_rosie()
         try:

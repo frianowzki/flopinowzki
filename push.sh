@@ -80,13 +80,15 @@ for i in $(seq 1 "$ROUNDS"); do
     wait)
       echo "fee gate: multiplier ${feemult}x is above the fee limit - no new session this round"
       break;;
-    unknown)
-      # C-H2: an unreadable multiplier is fail-CLOSED (fees.mjs --gate does the same)
-      echo "fee gate: fee multiplier unknown - no new session this round"
+    ok|low|mid|high)
+      : ;;   # A3-H13: explicit allowlist of known fee modes
+    *)
+      # C-H2 + A3-H13: any unrecognised mode is fail-CLOSED
+      echo "fee gate: mode '${feemode:-unknown}' is not a known fee mode - no new session this round"
       break;;
   esac
-  if [ -n "${feefloor:-}" ] && awk "BEGIN{exit !($feefloor > $ESCROW)}"; then
-    if awk "BEGIN{exit !($feefloor > $ESCROW_CAP)}"; then
+  if [ -n "${feefloor:-}" ] && awk -v f="$feefloor" -v e="$ESCROW" 'BEGIN{exit !(f+0 > e+0)}'; then
+    if awk -v f="$feefloor" -v c="$ESCROW_CAP" 'BEGIN{exit !(f+0 > c+0)}'; then
       echo "fee floor $feefloor is above the escrow cap $ESCROW_CAP - no new session this round"
       break
     fi
@@ -120,7 +122,7 @@ for i in $(seq 1 "$ROUNDS"); do
   settled=0
   case "$out" in *'"ok":true'*) settled=1;; esac
   # C-2: an UNKNOWN outcome may still have opened a channel — stop the rounds and reconcile
-  case "$out" in *'"code":"UNKNOWN"'*) echo "  UNKNOWN outcome — stopping rounds to reconcile"; break;; esac
+  case "$out" in *'"code":"UNKNOWN"'*|*'"code":"UNSETTLED_NO_PROOF"'*|*'"state":"UNKNOWN_TIMEOUT"'*) echo "  UNKNOWN outcome — stopping rounds to reconcile"; break;; esac
 
   # "cooperative settlement outcome unknown" describes the client's confirmation, not the chain:
   # the payment and the voucher mint have been observed to land anyway. Ask the chain before

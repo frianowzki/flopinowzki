@@ -1,64 +1,105 @@
 #!/usr/bin/env node
-// flop-indexer — minimal signed-offer indexer for FLOP testnet.
-// Node >= 20, zero npm dependencies (uses global fetch).
-// Env: PORT (8787) · REFRESH_MS (20000) · TIMEOUT_MS (8000) · PRUNE_MS (30 min)
-//      MAX_MINERS (200) · SEED_SOURCES (comma list) · MINERS_FILE (./miners.json)
-//      SNAPSHOT_FILE ('' = off; e.g. ./snapshot.json) · BIND (0.0.0.0)
+// flop-indexer — minimal signed-offer indexer for FLOP testnet (hardened skeleton).
+// Node >= 20, zero npm dependencies (global fetch).
+// Env: PORT (8787) · BIND (127.0.0.1) · REFRESH_MS (20000) · TIMEOUT_MS (8000)
+//      PRUNE_MS (30 min) · MAX_MINERS (200) · MAX_OFFERS (20000) · MAX_BODY_BYTES (2MB)
+//      SEED_SOURCES (comma list) · MINERS_FILE (./miners.json) · SNAPSHOT_FILE ('' = off)
+//      ALLOWED_HOSTS (comma list of extra hostnames allowed as miner endpoints)
 
 import http from 'node:http'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs'
+import { isIP } from 'node:net'
 
-const PORT = Number(process.env.PORT || 8787)
-const BIND = process.env.BIND || '0.0.0.0'
-const REFRESH_MS = Number(process.env.REFRESH_MS || 20000)
-const TIMEOUT_MS = Number(process.env.TIMEOUT_MS || 8000)
-const PRUNE_MS = Number(process.env.PRUNE_MS || 30 * 60 * 1000)
-const MAX_MINERS = Number(process.env.MAX_MINERS || 200)
+function intEnv(name, def, lo, hi) {
+  const n = Number(process.env[name])
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < lo || n > hi) return def
+  return n
+}
+const PORT = intEnv('PORT', 8787, 1, 65535)
+const BIND = process.env.BIND || '127.0.0.1'      // TC-L3: loopback by default; put Caddy/nginx in front
+const REFRESH_MS = intEnv('REFRESH_MS', 20000, 2000, 600000)
+const TIMEOUT_MS = intEnv('TIMEOUT_MS', 8000, 500, 60000)
+const PRUNE_MS = intEnv('PRUNE_MS', 30 * 60 * 1000, 60000, 86400000)
+const MAX_MINERS = intEnv('MAX_MINERS', 200, 1, 1000)
+const MAX_OFFERS = intEnv('MAX_OFFERS', 20000, 100, 200000)
+const MAX_BODY_BYTES = intEnv('MAX_BODY_BYTES', 2 * 1024 * 1024, 1024, 32 * 1024 * 1024)
 const SEED_SOURCES = (process.env.SEED_SOURCES ??
   'https://mailbox.testnet.flop.network,https://flopmesh.com,https://hayesfloptribe.com')
   .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean)
 const MINERS_FILE = process.env.MINERS_FILE || './miners.json'
 const SNAPSHOT_FILE = process.env.SNAPSHOT_FILE || ''
+const ALLOWED_HOSTS = new Set((process.env.ALLOWED_HOSTS || '')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
 
 // ---- state ---------------------------------------------------------------
 const miners = new Map()   // miner ss58 -> endpoint
 const offers = new Map()   // `${miner}:${nonce}` -> { row, endpoint, src, lastSeen }
 let updatedAt = 0
+let ticking = false
 const stats = { ticks: 0, seedOk: 0, seedErr: 0, quoteOk: 0, quoteErr: 0, lastError: null }
 
-if (existsSync(MINERS_FILE)) {
+// ---- endpoint policy (A3-C2/TC-H1) --------------------------------------
+function safeEndpoint(raw) {
   try {
-    for (const m of JSON.parse(readFileSync(MINERS_FILE, 'utf8'))) {
-      if (m && m.miner && m.endpoint) miners.set(String(m.miner), String(m.endpoint).replace(/\/$/, ''))
-    }
-  } catch (e) { console.error('[miners.json]', e.message) }
+    const u = new URL(String(raw))
+    if (u.protocol !== 'https:' || u.username || u.password) return null
+    if (u.port && u.port !== '443') return null
+    const h = u.hostname.toLowerCase()
+    if (!h || !h.includes('.')) return null
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return null
+    if (isIP(h)) return ALLOWED_HOSTS.has(h) ? u.origin : null   // IP-literal endpoints denied unless allow-listed
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return null
+    return u.origin
+  } catch { return null }
+}
+
+async function readJsonCapped(url, opts) {
+  const r = await fetch(url, opts)
+  if (!r.ok) throw new Error(`http ${r.status}`)
+  const len = Number(r.headers.get('content-length') || 0)
+  if (len > MAX_BODY_BYTES) throw new Error('body too large')
+  const text = await r.text()
+  if (text.length > MAX_BODY_BYTES) throw new Error('body too large')
+  return JSON.parse(text)
 }
 
 function addRow(row, endpoint, src) {
   if (!row || !row.offer || !row.minerSignature) return false
   const o = row.offer
   if (!o.miner || !o.nonce || !o.modelHash) return false
+  const ep = safeEndpoint(row.endpoint) || safeEndpoint(endpoint)
+  if (!ep) return false
   const key = `${o.miner}:${o.nonce}`
-  offers.set(key, {
-    row,
-    endpoint: endpoint || row.endpoint || offers.get(key)?.endpoint || null,
-    src,
-    lastSeen: Date.now(),
-  })
-  const ep = row.endpoint || endpoint
-  if (ep) miners.set(String(o.miner), String(ep).replace(/\/$/, ''))
+  if (offers.size >= MAX_OFFERS && !offers.has(key)) return false
+  offers.set(key, { row, endpoint: ep, src, lastSeen: Date.now() })
+  if (miners.size < MAX_MINERS || miners.has(String(o.miner))) miners.set(String(o.miner), ep)
   return true
 }
 
+try {
+  if (existsSync(MINERS_FILE)) {
+    for (const m of JSON.parse(readFileSync(MINERS_FILE, 'utf8'))) {
+      const ep = m && safeEndpoint(m.endpoint)
+      if (m && m.miner && ep) miners.set(String(m.miner), ep)
+    }
+  }
+} catch (e) { console.error('[miners.json]', e.message) }
+
+try {
+  if (SNAPSHOT_FILE && existsSync(SNAPSHOT_FILE)) {
+    const snap = JSON.parse(readFileSync(SNAPSHOT_FILE, 'utf8'))
+    for (const row of (snap.rows || [])) addRow(row, row && row.endpoint, 'snapshot')
+    if (snap.updatedAt) updatedAt = snap.updatedAt
+  }
+} catch (e) { console.error('[snapshot load]', e.message) }
+
 async function pollSeed(host) {
   try {
-    const r = await fetch(`${host}/api/session-offers?limit=100`, {
+    const j = await readJsonCapped(`${host}/api/session-offers?limit=100`, {
       headers: { 'user-agent': 'flop-indexer/1.0' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (!r.ok) throw new Error(`http ${r.status}`)
-    const j = await r.json()
-    for (const x of (j.data || [])) addRow(x, x.endpoint, host)
+    for (const x of (j.data || [])) addRow(x, x && x.endpoint, host)
     stats.seedOk++
   } catch (e) {
     stats.seedErr++
@@ -68,15 +109,13 @@ async function pollSeed(host) {
 
 async function quoteMiner(miner, endpoint) {
   try {
-    const r = await fetch(`${endpoint}/session/offer`, {
+    const j = await readJsonCapped(`${endpoint}/session/offer`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (!r.ok) throw new Error(`http ${r.status}`)
-    const j = await r.json()
-    if (!addRow(j, endpoint, 'quote')) throw new Error('bad offer row')
+    if (!addRow(j, endpoint, 'quote')) throw new Error('bad offer row or endpoint rejected')
     stats.quoteOk++
   } catch (e) {
     stats.quoteErr++
@@ -85,19 +124,28 @@ async function quoteMiner(miner, endpoint) {
 }
 
 async function tick() {
-  await Promise.allSettled(SEED_SOURCES.map(pollSeed))
-  const targets = [...miners.entries()].slice(0, MAX_MINERS)
-  await Promise.allSettled(targets.map(([m, e]) => quoteMiner(m, e)))
-  const cutoff = Date.now() - PRUNE_MS
-  for (const [k, v] of offers) if (v.lastSeen < cutoff) offers.delete(k)
-  updatedAt = Date.now()
-  stats.ticks++
-  if (SNAPSHOT_FILE) {
-    try {
-      writeFileSync(`${SNAPSHOT_FILE}.tmp`,
-        JSON.stringify({ updatedAt, rows: [...offers.values()].map((v) => v.row) }))
-    } catch {}
-  }
+  if (ticking) return            // TC-M2: never overlap ticks
+  ticking = true
+  try {
+    await Promise.allSettled(SEED_SOURCES.map(pollSeed))
+    const targets = [...miners.entries()].slice(0, MAX_MINERS)
+    await Promise.allSettled(targets.map(([m, e]) => quoteMiner(m, e)))
+    const cutoff = Date.now() - PRUNE_MS
+    for (const [k, v] of offers) if (v.lastSeen < cutoff) offers.delete(k)
+    if (miners.size > MAX_MINERS) {
+      const keep = new Set([...offers.values()].map((v) => String(v.row.offer.miner)))
+      for (const m of [...miners.keys()]) if (miners.size > MAX_MINERS && !keep.has(m)) miners.delete(m)
+    }
+    updatedAt = Date.now()
+    stats.ticks++
+    if (SNAPSHOT_FILE) {
+      try {
+        const tmp = `${SNAPSHOT_FILE}.${process.pid}.tmp`
+        writeFileSync(tmp, JSON.stringify({ updatedAt, rows: [...offers.values()].map((v) => ({ ...v.row, endpoint: v.endpoint })) }))
+        renameSync(tmp, SNAPSHOT_FILE)   // F-03: atomic publish to the configured path
+      } catch (e) { console.error('[snapshot write]', e.message) }
+    }
+  } finally { ticking = false }
 }
 
 // ---- HTTP ----------------------------------------------------------------
@@ -118,15 +166,19 @@ const server = http.createServer((req, res) => {
     return res.end()
   }
   if (u.pathname === '/healthz') {
-    return send(res, 200, { ok: true, offers: offers.size, miners: miners.size, updatedAt, ...stats })
+    // TC-L3: no endpoints / lastError in the public health payload
+    return send(res, 200, { ok: true, offers: offers.size, miners: miners.size, updatedAt, ticks: stats.ticks })
   }
   if (u.pathname !== '/api/session-offers') return send(res, 404, { error: 'not found' })
 
   const model = (u.searchParams.get('model') || '').toLowerCase()
   const miner = u.searchParams.get('miner') || ''
-  const minExpiry = Number(u.searchParams.get('minExpiry') || 0)
-  const limit = Math.max(1, Math.min(500, Number(u.searchParams.get('limit') || 100)))
-  const offset = Math.max(0, Number(u.searchParams.get('offset') || 0))
+  const minExpiryN = Number(u.searchParams.get('minExpiry') || 0)
+  const minExpiry = Number.isFinite(minExpiryN) && minExpiryN > 0 ? Math.floor(minExpiryN) : 0
+  const limN = Number(u.searchParams.get('limit') || 100)
+  const limit = Number.isFinite(limN) ? Math.max(1, Math.min(500, Math.floor(limN))) : 100
+  const offN = Number(u.searchParams.get('offset') || 0)
+  const offset = Number.isFinite(offN) && offN > 0 ? Math.floor(offN) : 0
 
   const rows = []
   for (const v of offers.values()) {
