@@ -48,7 +48,7 @@ def mem_available_mb():
     return 99999
 MEM_FLOOR_MB = int(os.environ.get('SNIPER_MEM_FLOOR_MB', '1200'))
 def _mem_cap():
-    # RAM-aware ceiling: each session_offer node (448MB heap) takes ~350-450 MB; keep >=1100 MB free
+    # A3-H8: fail-closed (0 sessions under memory pressure); ~450 MB/session measured
     try:
         tot = avail = None
         for ln in open('/proc/meminfo'):
@@ -56,20 +56,15 @@ def _mem_cap():
                 tot = int(ln.split()[1]) // 1024
             elif ln.startswith('MemAvailable:'):
                 avail = int(ln.split()[1]) // 1024
-        # one session_offer node is 420-460 MB (measured), not 280: the old formula allowed 19
-        # procs on an 8 GB box and drove 5dood to 124 MB available. Keep ~1.2 GB headroom.
         if avail is None or avail < 800:
-            return 0                                     # A3-H8: fail-closed, no sessions under memory pressure
+            return 0
         caps = []
         if tot:
-            caps.append(max(0, int((tot * 0.80 - 1200) / 450)))   # 8 GB box -> 11 sessions
-        if avail is not None:
-            caps.append(max(0, int((avail - 800) / 450)))   # leave ~800 MB free
-        if caps:
-            return min(caps)
+            caps.append(max(0, int((tot * 0.80 - 1200) / 450)))
+        caps.append(max(0, int((avail - 800) / 450)))
+        return min(caps)
     except Exception:
-        pass
-    return 0
+        return 0
 
 def dyn_maxc():
     try:
@@ -445,7 +440,7 @@ def main():
             try:
                 _pending = None
                 try:
-                    _tpj = json.load(open('STATE/state/txpool.json'))
+                    _tpj = json.load(open(STATE + '/state/txpool.json'))
                     _tpt = float(_tpj.get('t') or _tpj.get('at') or 0)
                     if _tpt > 1e11: _tpt /= 1000.0
                     if _tpt and (time.time() - _tpt) <= 600:
@@ -478,6 +473,16 @@ def main():
                     globals()['_TPG_LOG'] = time.time()
                     log('pool gate: no fresh pool data — firing')
             except Exception as _pge:
+                pass
+            if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
+                time.sleep(0.5)
+                continue
+            results = list(ex.map(poll_host, HOSTS))
+            try:
+                _dd = ds_direct()
+                if _dd:
+                    results.append((HOSTS[0], _dd))
+            except Exception:
                 pass
             ep = endpoints()
             st = settlers()

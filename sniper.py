@@ -467,7 +467,7 @@ def main():
             try:
                 _pending = None
                 try:
-                    _tpj = json.load(open('/data/workspace/flop/state/txpool.json'))
+                    _tpj = json.load(open('/data/workspace/flop' + '/state/txpool.json'))
                     _tpt = float(_tpj.get('t') or _tpj.get('at') or 0)
                     if _tpt > 1e11: _tpt /= 1000.0
                     if _tpt and (time.time() - _tpt) <= 600:
@@ -500,6 +500,19 @@ def main():
                     globals()['_TPG_LOG'] = time.time()
                     log('pool gate: no fresh pool data — firing')
             except Exception as _pge:
+                pass
+            if len(procs) >= _lim or (procs and time.time() - last_fire < GAP):
+                time.sleep(0.5)
+                continue
+            try:
+                DS_ONLY = (time.time() - os.path.getmtime('/tmp/flop_ds_only')) < 900
+            except Exception:
+                DS_ONLY = False
+            results = list(ex.map(poll_host, HOSTS))
+            try:
+                _dd = ds_direct()
+                if _dd: results.append((HOSTS[0], _dd))
+            except Exception:
                 pass
             try:
                 _ex = extra_direct()
