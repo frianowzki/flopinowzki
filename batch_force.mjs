@@ -90,10 +90,23 @@ for (let i = 0; i < ids.length; i += maxBatch) {
   const calls = chunk.map((id) => api.tx.computeChannel.timeout(id))
   const tx = api.tx.utility.forceBatch(calls)
   const r = await new Promise((resolve) => {
-    const t = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), WAIT_MS)
-    tx.signAndSend(acc, { nonce, era: ERA_TX, tip }, ({ status, dispatchError, txHash }) => {
-      if (dispatchError) { clearTimeout(t); resolve({ code: 'DISPATCH_ERROR', message: dispatchError.toString().slice(0, 120) }) }
-      else if (status.isInBlock) { clearTimeout(t); resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14) }) }
+    let lastHash = null
+    const t = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT', txHash: lastHash }), WAIT_MS)
+    tx.signAndSend(acc, { nonce, era: ERA_TX, tip }, ({ status, dispatchError, txHash, events }) => {
+      if (txHash && !lastHash) lastHash = txHash.toHex()
+      if (dispatchError) { clearTimeout(t); resolve({ code: 'DISPATCH_ERROR', message: dispatchError.toString().slice(0, 120), txHash: lastHash }) }
+      else if (status.isInBlock) {
+        clearTimeout(t)
+        let evs = []
+        try {
+          evs = (events || []).map((e) => {
+            const s = e.event.section + '.' + e.event.method
+            if (s === 'utility.ItemFailed') { try { return 'ItemFailed:' + JSON.stringify(e.event.data.toJSON()).slice(0, 110) } catch { return 'ItemFailed' } }
+            return s
+          }).filter((s) => /ItemFailed|ItemCompleted|ExtrinsicFailed|ExtrinsicSuccess|Timeout|Channel/.test(s)).slice(0, 12)
+        } catch (e) { evs = ['ev-err:' + String(e.message || e).slice(0, 60)] }
+        resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14), txHash: lastHash, itemFailed: evs.filter((s) => s.startsWith('ItemFailed')).length, events: evs })
+      }
     }).catch((e) => { clearTimeout(t); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 160) }) })
   })
   out({ batch: chunk.length, nonce, ...r })
