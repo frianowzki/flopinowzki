@@ -45,8 +45,8 @@ def _main_wallet_name():
 
 MAIN_WALLET = _main_wallet_name()
 
-BASE_MAIN, BASE_BOX = 50, 11   # box = 8 GB: 11 sessions x 450 MB + OS ~1.2 GB = ~1.8 GB free
-CAP_MAIN, CAP_BOX = 70, 12
+BASE_MAIN, BASE_BOX = 50, 15   # 8 GB box: 15 sessions (~336 MB each measured) leaves ~1.5 GB free
+CAP_MAIN, CAP_BOX = 70, 16
 
 
 def log(msg):
