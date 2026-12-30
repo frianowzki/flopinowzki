@@ -12,6 +12,6 @@ exec 9>"$D/logs/box_drain.lock"
 flock -n 9 || { echo "box_drain already running"; exit 0; }
 echo $$ > "$D/logs/box_drain.pid"
 while true; do
-  timeout 240 node batch_timeout_self.mjs --keystore "$KSF" --passfile "${SNIPER_PASSFILE:-$S/wallets/password.txt}" --tip-flop 0.15 --era 64 --mode single --max-tx 1 --chunk 32 --wait-ms 120000 >> "$D/logs/auto_drain.log" 2>&1
+  FLOP_KEY_PASSWORD="$PASS" timeout 240 node batch_force.mjs --keystore "$KSF" --chunk 32 --tip-flop 0.25 --wait-ms 120000 >> "$D/logs/auto_drain.log" 2>&1
   sleep 180
 done

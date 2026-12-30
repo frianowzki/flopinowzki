@@ -14,7 +14,7 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const DRY = args.includes('--dry-run')
 const KS = flag('keystore', '/data/workspace/flop/wallet.json')
 const CHUNK = Number(flag('chunk', '20')) || 20
-const TIP_FLOP = Math.min(0.15, Math.max(0, Number(flag('tip-flop', '0.15')) || 0.15))  // hard cap 0.15 FLOP
+const TIP_FLOP = Math.min(0.25, Math.max(0, Number(flag('tip-flop', '0.15')) || 0.15))  // hard cap 0.25 FLOP (HARD_CAP)
 const WAIT_MS = Number(flag('wait-ms', '25000')) || 25000
 const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
