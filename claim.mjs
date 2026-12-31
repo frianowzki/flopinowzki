@@ -24,6 +24,9 @@ const grantOk = (w, tx, via) => log(w, 'claim', `GRANT ok via=${via} tx=${tx || 
 
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
+// F-03: explorer override for tests / mirrors (--explorer or FLOP_EXPLORER)
+const EXPLORER = String(flag('explorer', process.env.FLOP_EXPLORER || 'https://testnet.flopscan.io')).replace(/\/$/, '')
+const RPC_URL = String(flag('rpc', process.env.FLOP_RPC || 'https://testnet.flop.network'))
 const ONCE = args.includes('--once')
 const only = flag('wallet', '')
 const cfg = loadConfig(flag('config', 'config.json'))
@@ -91,7 +94,7 @@ function retryAfter(res, fallback) {
 // actually pays this wallet before treating it as a grant.
 async function verifyGrantTx(w, txHash) {
   try {
-    const r = await fetch(`https://testnet.flopscan.io/api/transactions/${txHash}`,
+    const r = await fetch(`${EXPLORER}/api/transactions/${txHash}`,
       { headers: { 'user-agent': 'flop-claim/2' }, signal: AbortSignal.timeout(20000) })
     if (!r.ok) return { ok: false, inconclusive: true, why: `explorer ${r.status}` }
     const d = await r.json()
@@ -110,7 +113,7 @@ async function verifyGrantTx(w, txHash) {
     if (paid > 0 && paid < 1) return { ok: false, why: `tx pays only ${paid} FLOP` }
     let head = NaN
     try {
-      const hr = await fetch('https://testnet.flop.network', {
+      const hr = await fetch(RPC_URL, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'chain_getHeader', params: [] }),
         signal: AbortSignal.timeout(12000) })

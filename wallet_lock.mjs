@@ -27,6 +27,11 @@ export function acquireWalletFlock(address, timeoutMs = 3000) {
     const t = setTimeout(() => { try { cp.kill('SIGKILL') } catch {} ; finish(null) }, timeoutMs)
     let released = false
     let exited = false
+    cp.on('error', (e) => {
+      // F-05: missing util-linux flock is a setup error, not a busy lock
+      if (e && e.code === 'ENOENT') console.error('flock not found — install util-linux (this lock helper is Linux-only)')
+      finish(null)
+    })
     cp.on('exit', () => { exited = true })
     cp.stdout.on('data', (d) => {
       buf += d.toString()

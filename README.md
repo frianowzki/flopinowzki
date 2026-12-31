@@ -193,7 +193,7 @@ with its age; nothing is hardcoded.
 
 ## Safety model
 
-- keystore encrypted; password in a separate `chmod 600` file — never in argv, env or git
+- keystore encrypted; password in a separate `chmod 600` file — never in argv or git; short-lived child processes of the dashboard may still receive it via env (the rest use --passfile)
 - no secrets in logs; the tracker / status endpoints need no key at all
 - hard caps: per-tx escrow, session duration, open retries, reclaim guard `NOT_DUE`
 - the settlement signer only signs: `open`, `settle`, `timeout`, `forceack`, `toploc`

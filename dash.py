@@ -1544,7 +1544,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logs":
             query = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             job = (query.get("job", ["job"])[0] or "job").lower()
-            n = min(500, int(query.get("lines", ["160"])[0]))
+            try:
+                n = max(1, min(500, int(query.get("lines", ["160"])[0])))
+            except (TypeError, ValueError):
+                self._send(400, b"lines must be an integer", "text/plain")
+                return
             if job == "global":
                 rows = (spenders().get("rows") or [])[:40]
                 txt = "\n".join(
@@ -1599,10 +1603,17 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/spend":
             engine = (body.get("engine") or "sdk").lower()
-            sessions = max(1, min(10, int(body.get("sessions") or 1)))
-            escrow = max(0.425, min(100.0, float(body.get("escrow") or 2)))
-            tokens = max(64, min(1024, int(body.get("tokens") or 1024)))  # C-H3: 1024 is the network ceiling
-            ceiling = max(20.0, min(100.0, float(body.get("fee_ceiling") or 100)))
+            try:
+                sessions = max(1, min(10, int(body.get("sessions") or 1)))
+                escrow = max(0.425, min(100.0, float(body.get("escrow") or 2)))
+                tokens = max(64, min(1024, int(body.get("tokens") or 1024)))  # C-H3: 1024 is the network ceiling
+                ceiling = max(20.0, min(100.0, float(body.get("fee_ceiling") or 100)))
+            except (TypeError, ValueError):
+                self._send(400, b"numeric fields must be numbers", "text/plain")
+                return
+            if not all(isinstance(v, (int, float)) and v == v for v in (sessions, escrow, tokens, ceiling)):
+                self._send(400, b"numeric fields must be finite numbers", "text/plain")
+                return
             prompt = (body.get("prompt") or "").strip()
             mode = (body.get("prompt_mode") or "auto").lower()
             if mode == "manual" and len(prompt) < 10:

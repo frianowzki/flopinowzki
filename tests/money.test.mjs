@@ -170,9 +170,31 @@ const faucet = createServer(async (req, res) => {
   if (u.pathname === '/v1/testnet/agent-claims/status') return json(200, { status: 'finalized', txHash: '0x' + 'feed'.repeat(16) })   // A3-H10: a real 32-byte txHash
   res.writeHead(404).end('{}')
 })
+// F-02: local explorer + rpc stubs so the claim tests never touch the network
+const explorer = createServer((req, res) => {
+  const json = (c, b) => res.writeHead(c, { 'content-type': 'application/json' }).end(JSON.stringify(b))
+  const u = new URL(req.url, 'http://x')
+  if (u.pathname.startsWith('/api/transactions/')) {
+    return json(200, {
+      blockNumber: 1000000, success: true,
+      params: { dest: { Id: wallet.address }, value: '10000000000000000000' },
+    })
+  }
+  if (req.method === 'POST') {
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => json(200, { jsonrpc: '2.0', id: 1, result: { number: '0xf4240' } }))
+    return
+  }
+  res.writeHead(404).end('{}')
+})
 let faucetBase = ''
 await new Promise((r) => faucet.listen(0, '127.0.0.1', r))
 faucetBase = `http://127.0.0.1:${faucet.address().port}`
+await new Promise((r) => explorer.listen(0, '127.0.0.1', r))
+const explorerBase = `http://127.0.0.1:${explorer.address().port}`
+process.env.FLOP_EXPLORER = explorerBase
+process.env.FLOP_RPC = explorerBase
 const claimCfg = { ...cfg, faucet: faucetBase, claimMinHours: 0 }
 writeFileSync(join(dir, 'config.claim.json'), JSON.stringify(claimCfg, null, 1))
 const claimState = join(dir, 'wallets', 'state-w-claim.json')

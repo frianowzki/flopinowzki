@@ -507,7 +507,7 @@ def main():
                         _pending = None
                 if _pending is not None:
                     try:
-                        _gate = int(float(os.environ.get('SNIPER_POOL_GATE', '7500')))
+                        _gate = int(float(os.environ.get('SNIPER_POOL_GATE', '9000')))
                     except Exception:
                         _gate = 7500
                     if not (0 < _gate <= 20000): _gate = 7500

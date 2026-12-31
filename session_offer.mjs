@@ -273,13 +273,15 @@ async function main() {
       }
       return _epDb.get(addr) || ''
     }
+    // F-01: full-miner cache lives in the outer scope so both pickOffer() and markFull() see it
+    const _fullF = (process.env.FLOP_STATE || '/data/workspace/flop') + '/state/full_miners.json'
+    let _fullMap = {}
+    try { _fullMap = JSON.parse(readFileSync(_fullF, 'utf8')) || {} } catch {}
+    const isFullMiner = (m) => Number(_fullMap[m] || 0) > Date.now()
     const pickOffer = async (allowForeign = !noForeign) => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0, noep: 0 }
-      const _fullF = (process.env.FLOP_STATE || '/data/workspace/flop') + '/state/full_miners.json'
-      let _fullMap = {}
-      try { _fullMap = JSON.parse(readFileSync(_fullF, 'utf8')) || {} } catch {}
-      const isFullMiner = (m) => Number(_fullMap[m] || 0) > Date.now()
+      try { const _j = JSON.parse(readFileSync(_fullF, 'utf8')) || {}; if (_j && typeof _j === 'object') _fullMap = _j } catch {}
       const firsts = []
       const candidates = await offersWithRetry()
       for (let _i = candidates.length - 1; _i > 0; _i--) {
