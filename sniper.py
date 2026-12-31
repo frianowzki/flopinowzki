@@ -266,15 +266,27 @@ def extra_direct():
     return out
 
 def poll_host(h):
+    # paginate: the mailbox serves at most 100 rows per page and the pool holds ~1000 offers
     rows = []
+    seen = set()
     for mh in (DH, MH, MH32):
-        try:
-            d = get(h + '/api/session-offers?model=%s&limit=100' % mh, 5)
-            for r in (d.get('data') or []):
-                r['_mh'] = mh
-                rows.append(r)
-        except Exception:
-            pass
+        for off in range(0, 1000, 100):
+            try:
+                d = get(h + '/api/session-offers?model=%s&limit=100&offset=%d' % (mh, off), 6)
+            except Exception:
+                break
+            page = d.get('data') or []
+            if not page:
+                break
+            new = 0
+            for r in page:
+                o = r.get('offer') or r
+                k = (str(o.get('miner')), str(o.get('nonce')), mh)
+                if k in seen:
+                    continue
+                seen.add(k); r['_mh'] = mh; rows.append(r); new += 1
+            if new == 0 or len(page) < 100:   # host ignores offset or last page
+                break
     return h, rows
 
 HEAD = [0]

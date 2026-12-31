@@ -207,10 +207,15 @@ async function main() {
             const seen = new Set((base || []).map((c) => c && c.offer && _keyOf(c.offer)))
             for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app', 'https://live.138-201-203-184.sslip.io']) {
               try {
-                const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100`, { signal: AbortSignal.timeout(8000) })
-                if (!r.ok) continue
-                const d = await r.json()
-                for (const x of (d.data || [])) if (x && x.offer && !seen.has(_keyOf(x.offer))) { try { base.push(offerFromRow(x)); seen.add(_keyOf(x.offer)) } catch {} }
+                for (let _off = 0; _off < 1000; _off += 100) {   // mailbox caps at 100 rows/page
+                  const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100&offset=${_off}`, { signal: AbortSignal.timeout(8000) })
+                  if (!r.ok) break
+                  const d = await r.json()
+                  const page = d.data || []
+                  let added = 0
+                  for (const x of page) if (x && x.offer && !seen.has(_keyOf(x.offer))) { try { base.push(offerFromRow(x)); seen.add(_keyOf(x.offer)); added++ } catch {} }
+                  if (!page.length || page.length < 100 || added === 0) break
+                }
               } catch {}
             }
             // ask the miner itself for a fresh signed offer (direct quote; indexers may lag/be stale)
