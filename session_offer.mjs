@@ -237,6 +237,24 @@ async function main() {
     // OfferNonceUsed fix: skip offers whose miner-scoped nonce is already accepted on-chain,
     // and offers that are expired (or about to expire) at the current head.
     const usedNonces = new Set()
+    // capacity-aware pick: per-miner free channel slots, cached 30s (refresh on new finalized head)
+    const _capCache = new Map()
+    let _atCache = { b: -1, at: null }
+    const minerSlots = async (m, blockNow) => {
+      const c = _capCache.get(m)
+      if (c && Date.now() - c.t < 30000) return c.slots
+      if (!_atCache.at || Math.abs(blockNow - _atCache.b) > 5) {
+        _atCache = { b: blockNow, at: await api.at(await api.rpc.chain.getFinalizedHead()) }
+      }
+      const at = _atCache.at
+      const cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(m)).toJSON().capGflopsPerSec)
+      const rate = Number((await at.query.computeChannel.minerCapacityReservationRate(m)).toString()) || 1
+      const raw = (await at.query.computeChannel.minerCapacityReservations(m)).toJSON() || []
+      const sum = raw.filter((x) => Number(x.lapsesAt) > blockNow).reduce((a, x) => a + Number(x.rateGnPerSec), 0)
+      const slots = Math.floor(Math.max(0, cap - sum) / rate)
+      _capCache.set(m, { t: Date.now(), slots })
+      return slots
+    }
     let noForeign = false   // set when a foreign miner had no validated endpoint: stay on the target miner
     // Cheap, cached address->validated-endpoint map (no network). Used to filter foreign offers.
     let _epDb = null, _epDbAt = 0
@@ -293,6 +311,11 @@ async function main() {
             const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
             if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
           } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
+          // capacity-aware: pick miners with >= 2 free channel slots; skip full / nearly-full miners
+          try {
+            const _sl = await minerSlots(String(offer.miner), head)
+            if (_sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
+          } catch (e) { /* capacity read failed: don't block the pick */ }
           return cand
         }
         return undefined
