@@ -289,7 +289,7 @@ async function main() {
       // Two passes: the sniper chose THIS miner for a reason (capacity, escrow, settle history).
       // With one shuffled pass over all indexer offers a foreign miner wins almost every time,
       // and foreign miners usually have no known endpoint -> "no validated https endpoint" abort.
-      const _pass = async (wantTarget) => {
+      const _pass = async (wantTarget, relax = false) => {
         for (const cand of candidates) {
           dbg.n++
           const offer = cand.offer
@@ -312,15 +312,20 @@ async function main() {
             if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
           } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
           // capacity-aware: pick miners with >= 2 free channel slots; skip full / nearly-full miners
-          try {
-            const _sl = await minerSlots(String(offer.miner), head)
-            if (_sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
-          } catch (e) { /* capacity read failed: don't block the pick */ }
+          if (!relax) {
+            try {
+              const _sl = await minerSlots(String(offer.miner), head)
+              if (_sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
+            } catch (e) { /* capacity read failed: don't block the pick */ }
+          }
           return cand
         }
         return undefined
       }
+      // strict capacity pass first (>=2 free slots); if nothing is left, fall back to offers
+      // without the capacity gate rather than giving up the attempt
       const hit = (await _pass(true)) || (allowForeign ? await _pass(false) : undefined)
+        || (await _pass(true, true)) || (allowForeign ? await _pass(false, true) : undefined)
       if (hit) return hit
       log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
