@@ -288,6 +288,7 @@ async function main() {
       _capCache.set(m, { t: Date.now(), slots })
       return slots
     }
+    const noEp = new Set()   // foreign miners we could not find a validated endpoint for (skip, keep picking)
     let noForeign = false   // set when a foreign miner had no validated endpoint: stay on the target miner
     // Cheap, cached address->validated-endpoint map (no network). Used to filter foreign offers.
     let _epDb = null, _epDbAt = 0
@@ -330,6 +331,7 @@ async function main() {
           const offer = cand.offer
           if (offer.forward) { dbg.fwd++; continue }
         if (isFullMiner(String(offer.miner))) { dbg.full = (dbg.full || 0) + 1; continue }
+        if (noEp.has(String(offer.miner))) { dbg.noep++; continue }
           const _isT = offer.miner === miner
           if (wantTarget !== _isT) continue
           if (!_isT && !allowForeign) { dbg.fwd++; continue }
@@ -407,13 +409,13 @@ async function main() {
       const pm = String(pick.offer.miner)
       if (pm && pm !== miner) {
         log(`offer from other miner ${pm.slice(0, 10)} (target ${miner.slice(0, 10)}) -> switching miner`)
-        miner = pm
         const ne = epFromDb(pm) || await lookupEndpoint(pm)
         if (!ne) {
-          noForeign = true   // skip foreign offers from now on instead of failing the whole attempt
-          log(`no validated https endpoint for miner ${pm.slice(0, 10)} — staying on target miner ${miner.slice(0, 10)}`)
+          noEp.add(pm)   // skip THIS miner and keep picking other foreign offers
+          log(`no validated https endpoint for miner ${pm.slice(0, 10)} — skip miner, re-pick`)
           return null
         }
+        miner = pm
         endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`)
         rt = await mkRt()
         identity = await rt.resolveIdentity()   // H-2: fail closed, never keep the old identity
