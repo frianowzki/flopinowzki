@@ -258,6 +258,10 @@ async function main() {
     const pickOffer = async (allowForeign = !noForeign) => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0, noep: 0 }
+      const _fullF = (process.env.FLOP_STATE || '/data/workspace/flop') + '/state/full_miners.json'
+      let _fullMap = {}
+      try { _fullMap = JSON.parse(readFileSync(_fullF, 'utf8')) || {} } catch {}
+      const isFullMiner = (m) => Number(_fullMap[m] || 0) > Date.now()
       const firsts = []
       const candidates = await offersWithRetry()
       for (let _i = candidates.length - 1; _i > 0; _i--) {
@@ -272,6 +276,7 @@ async function main() {
           dbg.n++
           const offer = cand.offer
           if (offer.forward) { dbg.fwd++; continue }
+        if (isFullMiner(String(offer.miner))) { dbg.full = (dbg.full || 0) + 1; continue }
           const _isT = offer.miner === miner
           if (wantTarget !== _isT) continue
           if (!_isT && !allowForeign) { dbg.fwd++; continue }
@@ -363,8 +368,12 @@ async function main() {
     const waitCap = flag('wait-capacity', '0') === '1'
     if (waitCap) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '75000')) || 75000
+      const markFull = (m) => { try { _fullMap[m] = Date.now() + 240000; writeFileSync(_fullF, JSON.stringify(_fullMap)) } catch {} }
+      for (let _try = 0; ; _try++) {
+      const _tryStart = Date.now()
       let capOk = false
-      for (let i = 0; Date.now() - started < timeoutMs - 60000; i++) {
+      for (let i = 0; Date.now() - started < timeoutMs - 60000 && Date.now() - _tryStart < perTry; i++) {
         const at = await api.at(await api.rpc.chain.getFinalizedHead())
         const block = (await api.rpc.chain.getHeader()).number.toNumber()
         const cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON().capGflopsPerSec)
@@ -380,10 +389,14 @@ async function main() {
         if (i % 10 === 0) log(`waiting capacity: block=${block} free=${cap - sum} rate=${rate} n=${live.length}`)
         await sleep(2500)
       }
-      if (!capOk) throw new Error('wait-capacity timed out before an open')
+      if (capOk) break
+      markFull(miner)
+      if (_try >= 4) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
+      log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/4)`)
       const repicked = await adoptOffer(await pickOffer())
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
+      }
     }
     log(`offer nonce=${signed.offer.nonce} minEscrow=${Number(signed.offer.minEscrow) / 1e18} maxDuration=${signed.offer.maxDuration}`)
 
