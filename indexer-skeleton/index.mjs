@@ -9,6 +9,7 @@
 import http from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs'
 import { isIP } from 'node:net'
+import { lookup } from 'node:dns/promises'
 
 function intEnv(name, def, lo, hi) {
   const n = Number(process.env[name])
@@ -26,6 +27,7 @@ const MAX_BODY_BYTES = intEnv('MAX_BODY_BYTES', 2 * 1024 * 1024, 1024, 32 * 1024
 const SEED_SOURCES = (process.env.SEED_SOURCES ??
   'https://mailbox.testnet.flop.network,https://flopmesh.com,https://hayesfloptribe.com')
   .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean)
+  .filter((u) => safeEndpoint(u))
 const MINERS_FILE = process.env.MINERS_FILE || './peers.json'
 const SNAPSHOT_FILE = process.env.SNAPSHOT_FILE || ''
 const ALLOWED_HOSTS = new Set((process.env.ALLOWED_HOSTS || '')
@@ -55,8 +57,35 @@ function safeEndpoint(raw) {
   } catch { return null }
 }
 
+function isPrivateIp(ip) {
+  if (isIP(ip) === 6) {
+    const x = ip.toLowerCase()
+    if (x === '::1' || x === '::') return true
+    if (x.startsWith('fe80') || x.startsWith('fc') || x.startsWith('fd')) return true
+    const m = x.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    return m ? isPrivateIp(m[1]) : false
+  }
+  const [a, b] = ip.split('.').map(Number)
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  return a >= 224
+}
+
+// F-01: resolve the hostname and reject any private/loopback/link-local address before connecting
+// (DNS rebinding / nip.io style tricks). Re-checked per request.
+async function assertPublicHost(rawUrl) {
+  const u = new URL(rawUrl)
+  const h = u.hostname
+  const addrs = isIP(h) ? [{ address: h }] : await lookup(h, { all: true, verbatim: true })
+  if (!addrs.length) throw new Error('dns: no address for ' + h)
+  for (const a of addrs) if (isPrivateIp(a.address)) throw new Error('dns: private address ' + a.address + ' for ' + h)
+}
+
 async function readJsonCapped(url, opts) {
   // F-01/F-06: never follow redirects; count bytes while streaming so a chunked body cannot bypass the cap
+  await assertPublicHost(url)
   const r = await fetch(url, { ...opts, redirect: 'error' })
   if (!r.ok) throw new Error(`http ${r.status}`)
   const len = Number(r.headers.get('content-length') || 0)

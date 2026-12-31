@@ -49,6 +49,10 @@ FILES = {
     '/data/workspace/flop/auto_drain.py': FLOP + '/auto_drain.py',
     '/data/workspace/flop/box_drain.sh': FLOP + '/box_drain.sh',
     '/data/workspace/flop/box_noncewatch.sh': FLOP + '/box_noncewatch.sh',
+    # claim surface: flap/faucet retry logic must reach the boxes too
+    '/data/workspace/flop/highcap_peers.json': FLOP + '/highcap_peers.json',
+    '/data/workspace/flop/flop_farmOS/claim.mjs': FLOP + '/flop_farmOS/claim.mjs',
+    '/data/workspace/flop/flop_farmOS/claim-until-granted.sh': FLOP + '/flop_farmOS/claim-until-granted.sh',
 }
 
 

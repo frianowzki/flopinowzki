@@ -25,7 +25,7 @@ mkdir -p "$STATE/logs" "$STATE/state"
 
 export FLOP_DIR="$DIR" FLOP_STATE="$STATE" FLOP_CONFIG="$CFG"
 export FLOP_RPC=${FLOP_RPC:-https://testnet.flop.network}
-export CLAIM_FAST=${CLAIM_FAST:-0}
+export CLAIM_FAST=${CLAIM_FAST:-1}
 cd "$DIR" || exit 1
 
 # the wallet's name and keystore directory decide where claim.mjs keeps its nonce

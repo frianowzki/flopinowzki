@@ -111,7 +111,24 @@ const chainN = (await api.query.system.account(acc.address)).nonce.toNumber()
 let nonce = Number((await api.rpc.system.accountNextIndex(acc.address)).toString())
 // pendingExtrinsics() exceeds the RPC max response size when the pool is large: use nextIndex instead
 const ownPending = Math.max(0, nonce - chainN)
-if (ownPending > 0 || nonce > chainN) { out({ skipped: true, code: 'PENDING', pending: ownPending, chainN, next: nonce }); process.exit(3) }
+// H-3: accountNextIndex only counts a contiguous nonce prefix — a tx sitting in a nonce gap
+// (chainN+5 while chainN is free) is invisible to it. Ask the pool directly before assuming empty.
+let gapPending = 0
+if (ownPending === 0) {
+  try {
+    const pe = await Promise.race([
+      api.rpc.author.pendingExtrinsics(),
+      new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 8000)),
+    ])
+    for (const t of (pe || [])) {
+      const sg = String((t.signer && t.signer.toString && t.signer.toString()) || t.signer || '')
+      if (sg === String(acc.address)) gapPending++
+    }
+  } catch (e) { console.error('pendingExtrinsics check unavailable: ' + String((e && e.message) || e).slice(0, 60)) }
+}
+if (ownPending > 0 || gapPending > 0 || nonce > chainN) {
+  out({ skipped: true, code: 'PENDING', pending: ownPending + gapPending, gapPending, chainN, next: nonce }); process.exit(3)
+}
 const tip = BigInt(Math.round(TIP_FLOP * 1e6)) * 10n ** 12n
 
 let ok = 0

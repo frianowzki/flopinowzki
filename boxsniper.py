@@ -81,7 +81,9 @@ def _mem_cap():
 
 def dyn_maxc():
     try:
-        with open('/data/workspace/flop/state/maxc_box.txt') as fh:
+        _mf = '/data/workspace/flop/state/maxc_box.txt'
+        if time.time() - os.path.getmtime(_mf) > 900: raise RuntimeError('stale maxc')  # TC4-H4
+        with open(_mf) as fh:
             c = max(0, min(44, int(float(fh.read().strip()))))
     except Exception:
         c = MAXC
@@ -95,6 +97,8 @@ def active_blocked():
     try:
         _f = '/data/workspace/flop/state/active_box.txt'
         _mt = os.path.getmtime(_f)
+        if time.time() - _mt > 600:   # TC4-H4: stale active file = unknown -> hold fire
+            return True
         with open(_f) as fh:
             _v = int(float(fh.read().strip()))
         now = time.time()
@@ -164,7 +168,9 @@ def endpoints():
     except Exception:
         pass
     try:
-        mw = json.load(open('/data/workspace/flop/state/peerwatch.json')).get('miners', {})
+        _mwf = '/data/workspace/flop/state/peerwatch.json'
+        if not os.path.exists(_mwf): _mwf = '/data/workspace/flop/state/minerwatch.json'  # H-17 rename fallback
+        mw = json.load(open(_mwf)).get('miners', {})
         for a, v in mw.items():
             e = (v or {}).get('endpoint')
             if a and isinstance(e, str) and e and a not in EP:

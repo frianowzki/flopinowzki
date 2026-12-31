@@ -255,10 +255,10 @@ async function main() {
         if (!(offer.minEscrow <= maxFlop)) { dbg.esc++; if (firsts.length < 3) firsts.push('esc ' + offer.minEscrow + '>' + maxFlop); continue }
         if (!(offer.maxDuration >= rt.maxDuration)) { dbg.dur++; if (firsts.length < 3) firsts.push('dur ' + offer.maxDuration + '<' + rt.maxDuration); continue }
         if (Number(offer.expiry) <= head + 5) { dbg.exp++; if (firsts.length < 3) firsts.push('exp ' + offer.expiry + '<=' + (head + 5)); continue }
-        if (usedNonces.has(String(offer.nonce))) { dbg.usedn++; continue }
+        if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) { dbg.usedn++; continue }
         try {
           const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
-          if (used.isSome) { usedNonces.add(String(offer.nonce)); continue }
+          if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
         } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
         return cand
       }
@@ -267,14 +267,28 @@ async function main() {
     }
     // adoptOffer switches to another miner when the targeted one has no live offer: the miner's
     // own endpoint must move with it, otherwise the pre-open info-proof check hits the OLD miner.
+    // H-2: endpoints come from peers_db / third-party APIs — validate before we ever probe them
+    const safeEndpoint = (raw) => {
+      try {
+        const u = new URL(String(raw))
+        if (u.protocol !== 'https:' || u.username || u.password) return ''
+        if (u.port && u.port !== '443') return ''
+        const h = u.hostname.toLowerCase()
+        if (!h || !h.includes('.')) return ''
+        if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return ''
+        if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return ''
+        if (/(^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})([.-]|$)/.test(h)) return ''
+        return u.origin
+      } catch { return '' }
+    }
     const lookupEndpoint = async (addr) => {
       try {
         const db = JSON.parse(readFileSync('/data/workspace/flop/peers_db.json', 'utf8')).miners || {}
-        if (db[addr] && typeof db[addr].endpoint === 'string' && db[addr].endpoint) return db[addr].endpoint
+        if (db[addr] && typeof db[addr].endpoint === 'string' && db[addr].endpoint) { const _e = safeEndpoint(db[addr].endpoint); if (_e) return _e }
       } catch {}
       try {
         const mw = JSON.parse(readFileSync('/data/workspace/flop/state/peerwatch.json', 'utf8')).miners || {}
-        if (mw[addr] && typeof mw[addr].endpoint === 'string' && mw[addr].endpoint) return mw[addr].endpoint
+        if (mw[addr] && typeof mw[addr].endpoint === 'string' && mw[addr].endpoint) { const _e = safeEndpoint(mw[addr].endpoint); if (_e) return _e }
       } catch {}
       for (const u of ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners', 'https://api.floprouter.com/v1/miners?limit=1000']) {
         try {
@@ -282,7 +296,7 @@ async function main() {
           const d = await r.json()
           for (const x of (d.data || d.miners || [])) {
             const a = x.miner || x.address || x.account || ''
-            if (a === addr && typeof x.endpoint === 'string' && x.endpoint) return x.endpoint
+            if (a === addr && typeof x.endpoint === 'string' && x.endpoint) { const _e = safeEndpoint(x.endpoint); if (_e) return _e }
           }
         } catch {}
       }
@@ -295,10 +309,10 @@ async function main() {
         log(`offer from other miner ${pm.slice(0, 10)} (target ${miner.slice(0, 10)}) -> switching miner`)
         miner = pm
         const ne = await lookupEndpoint(pm)
-        if (ne) { endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`) }
-        else log(`no endpoint found for ${pm.slice(0, 10)} — keeping ${String(endpoint).slice(0, 40)}`)
+        if (!ne) throw new Error(`no validated https endpoint for miner ${pm.slice(0, 10)} — refusing to probe the old miner's endpoint`)
+        endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`)
         rt = await mkRt()
-        try { identity = await rt.resolveIdentity() } catch (e) { log('identity re-resolve failed: ' + String(e?.message || e).slice(0, 80)) }
+        identity = await rt.resolveIdentity()   // H-2: fail closed, never keep the old identity
       }
       return pick
     }
@@ -505,7 +519,7 @@ async function main() {
         }
       }
       if (!stale) return
-      usedNonces.add(String(signed.offer.nonce))
+      usedNonces.add(String(signed.offer.miner) + ':' + String(signed.offer.nonce))
       const next = await adoptOffer(await pickOffer())
       if (!next) throw new Error(`offer nonce ${signed.offer.nonce} used/expired before submit and no other unused offer for this miner`)
       signed = next
@@ -617,7 +631,7 @@ async function main() {
           let _r0 = null
           try { _r0 = await recoverOpened() } catch (e4) { log('recover scan failed after OfferNonceUsed: ' + String(e4?.message || e4).slice(0, 90)); throw new Error('recover scan failed after OfferNonceUsed — refusing resubmit') }
           if (_r0) { opened = _r0; break }
-          usedNonces.add(String(signed.offer.nonce))
+          usedNonces.add(String(signed.offer.miner) + ':' + String(signed.offer.nonce))
           const next = await adoptOffer(await pickOffer())
           if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
           signed = next
