@@ -60,7 +60,12 @@ async function connectWithRetry(rpc, opts) {
 const RPC_LIST = (() => {
   const env = String(process.env.FLOP_RPC_LIST || '').split(',').map((x) => x.trim()).filter(Boolean)
   const given = flag('rpc', '')
-  const defaults = ['wss://testnet.flop.network', 'https://testnet.flop.network']
+  const defaults = [
+    'wss://testnet.flop.network',                       // official wss
+    'https://testnet.flop.network',                     // official HTTP JSON-RPC
+    'https://flop.rpc.testnet.cumulo.me',               // Cumulo validator archive (public, safe methods)
+    'https://flop-testnet.api.onfinality.io/public',    // OnFinality public RPC
+  ]
   return [...new Set([...(given ? [given] : []), ...(env.length ? env : []), ...defaults])]
 })()
 let rpcIdx = 0
