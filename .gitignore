@@ -52,6 +52,11 @@ stage.json
 daily-budget.json
 step-pending.json
 miner-*.json
+peer-*.json
+ready-peers.json
+bad_peers.json
+highcap_peers.json
+state-*.json
 ready-miners.json
 cap_scan.json
 snap_stats.json

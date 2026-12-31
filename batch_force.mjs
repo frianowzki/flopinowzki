@@ -20,7 +20,8 @@ const _waitRaw = Number(flag('wait-ms', '25000'))
 const WAIT_MS = Number.isFinite(_waitRaw) && _waitRaw >= 1000 ? Math.min(300000, _waitRaw) : 25000
 const _tipRaw = Number(flag('tip-flop', '0.15'))
 // drain cap 0.5 FLOP (documented exception: a forceBatch tx covers up to 32 timeouts)
-const TIP_CAP = Math.min(5, Math.max(0.05, Number(process.env.DRAIN_TIP_CAP || 1.5)))
+const _capRaw = Number(process.env.DRAIN_TIP_CAP || 1.5)
+const TIP_CAP = Number.isFinite(_capRaw) ? Math.min(1.5, Math.max(0.05, _capRaw)) : 1.5
 const TIP_FLOP = Math.min(TIP_CAP, Math.max(0, Number.isFinite(_tipRaw) ? _tipRaw : 0.15))
 const RPC = flag('rpc', process.env.FLOP_RPC || 'wss://testnet.flop.network')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
@@ -105,7 +106,7 @@ let maxBatch = CHUNK
 try { const m = Number(api.consts.computeChannel.maxCleanupBatch?.toString?.() || 0); if (m > 0) maxBatch = Math.min(CHUNK, m) } catch {}
 const ids = due.map((d) => d.id)
 const ERA_TX = Number(process.env.FLOP_ERA_TX || 32)
-if (!Number.isInteger(ERA_TX) || ERA_TX < 32 || ERA_TX > 512) { out({ skipped: true, code: 'BAD_ERA', era: ERA_TX }); process.exit(3) }   // 64..512 blocks: a tx that waits in a busy pool needs to stay valid longer
+if (![32, 64, 128, 256, 512].includes(ERA_TX)) { out({ skipped: true, code: 'BAD_ERA', era: ERA_TX }); process.exit(3) }   // 64..512 blocks: a tx that waits in a busy pool needs to stay valid longer
 const chainN = (await api.query.system.account(acc.address)).nonce.toNumber()
 let nonce = Number((await api.rpc.system.accountNextIndex(acc.address)).toString())
 // pendingExtrinsics() exceeds the RPC max response size when the pool is large: use nextIndex instead
@@ -129,9 +130,11 @@ for (let i = 0; i < ids.length; i += maxBatch) {
         clearTimeout(t)
         let evs = []
         let itemFailed = 0
+        let extrinsicFailed = false
         try {
           for (const e of (events || [])) {
             const sec = e.event.section, met = e.event.method
+            if (sec === 'system' && met === 'ExtrinsicFailed') extrinsicFailed = true
             if (sec === 'utility' && met === 'ItemFailed') {
               itemFailed++          // A3-H7/L3: count ALL ItemFailed events, not only the first 12
               if (evs.length < 12) { try { evs.push('ItemFailed:' + JSON.stringify(e.event.data.toJSON()).slice(0, 110)) } catch { evs.push('ItemFailed') } }
@@ -141,7 +144,8 @@ for (let i = 0; i < ids.length; i += maxBatch) {
             if (/ItemCompleted|ExtrinsicFailed|ExtrinsicSuccess|Timeout/.test(met) && evs.length < 12) evs.push(sName)
           }
         } catch (e) { evs = ['ev-err:' + String(e.message || e).slice(0, 60)] }
-        resolve({ ok: true, block: status.asInBlock.toHex().slice(0, 14), txHash: lastHash, itemFailed, events: evs })
+        // A3-H13: a rejected extrinsic is not success — count every item as failed
+        resolve({ ok: !extrinsicFailed, block: status.asInBlock.toHex().slice(0, 14), txHash: lastHash, itemFailed: extrinsicFailed ? chunk.length : itemFailed, events: evs })
       }
     }).catch((e) => { clearTimeout(t); resolve({ code: 'TX_FAILED', message: String(e?.message || e).slice(0, 160) }) })
   })

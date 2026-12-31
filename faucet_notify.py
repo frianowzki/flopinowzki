@@ -258,7 +258,7 @@ def main():
             if key in seen:
                 continue
             seen.add(key)
-            if first and False:
+            if first:  # H-14: first run only seeds seen, never replays old grants
                 continue
             txh = ''
             mm = re.search(r'tx=(0x[0-9a-fA-F]{64})', line)

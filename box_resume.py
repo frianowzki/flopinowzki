@@ -13,7 +13,7 @@ import time
 
 KEYS = '/data/workspace/instabox-agent/instabox-keys.json'
 LOG = '/data/workspace/flop/logs/box_resume.log'
-NAMES = ['5walletb', 'walletc', 'walletd', 'wallete', 'walletf', 'walletg', 'walleth', 'walleti', 'walletj', 'boxA', 'boxB', 'boxC']
+NAMES = ['5walletb', 'walletc', 'walletd', 'wallete', 'walletf', 'walletg', 'walleth', 'walleti', 'walletj', 'boxA', 'boxB']
 
 
 def log(msg):

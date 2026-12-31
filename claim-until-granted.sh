@@ -14,14 +14,18 @@ set -uo pipefail
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
+# one claim loop per wallet/config: a second instance only doubles the faucet requests
+LOCKID=$(printf '%s|%s' "$STATE" "$CFG" | md5sum | cut -c1-12)
+if command -v flock >/dev/null 2>&1; then exec 8>"/tmp/claim-until-granted-$LOCKID.lock"; flock -n 8 || exit 0; fi
 ROUNDS=${1:-12}
 PER_ROUND=${2:-3}
+case "$PER_ROUND" in ''|*[!0-9]*) PER_ROUND=3;; esac
 LOG=$STATE/logs/claim-until-granted.log
 mkdir -p "$STATE/logs" "$STATE/state"
 
 export FLOP_DIR="$DIR" FLOP_STATE="$STATE" FLOP_CONFIG="$CFG"
 export FLOP_RPC=${FLOP_RPC:-https://testnet.flop.network}
-export CLAIM_FAST=${CLAIM_FAST:-1}
+export CLAIM_FAST=${CLAIM_FAST:-0}
 cd "$DIR" || exit 1
 
 # the wallet's name and keystore directory decide where claim.mjs keeps its nonce

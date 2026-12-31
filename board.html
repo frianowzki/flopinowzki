@@ -83,10 +83,6 @@
   .wcard:hover{border-color:rgba(132,195,65,.45);transform:translateY(-1px);box-shadow:0 12px 26px rgba(0,0,0,.3)}
   .wcard:hover{border-color:var(--line2)}
   .wcard.sel{border-color:var(--line2)}
-  .wcard.col .wrows,.wcard.col svg,.wcard.col .wtrend{display:none}
-  .wcard.col .big{margin-top:2px}
-  .wcolall{grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px}
-  .wcolall button{cursor:pointer;background:var(--panel);color:var(--dim,#8fa3b8);border:1px solid var(--line2,#2b3a4c);border-radius:6px;font-size:10px;padding:3px 8px}
   .wcard .weyebrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .wcard .weyebrow .wname{display:none}
 
@@ -736,9 +732,6 @@ const PAL = ['#2dd4a7','#5aa9ff','#f5b942','#a78bfa','#fb7185','#38bdf8','#f9731
 const NS = 'http://www.w3.org/2000/svg';
 let DATA = null, SEL = 'ALL', TAB = 'agents', COLOR = {};
 const WKEY='flop_wallet_labels_v1';
-let WCOL={}; try{ WCOL=JSON.parse(localStorage.getItem('flop_wcol')||'{}')||{}; }catch(e){ WCOL={}; }
-function toggleWCol(name,ev){ if(ev){ev.stopPropagation();} WCOL[name]=!WCOL[name]; try{localStorage.setItem('flop_wcol',JSON.stringify(WCOL));}catch(e){} wallets(); }
-function setAllWCol(v){ (DATA.wallets||[]).forEach(w=>{ WCOL[w.name]=!!v; }); try{localStorage.setItem('flop_wcol',JSON.stringify(WCOL));}catch(e){} wallets(); }
 let WLBL={}; try{ WLBL=JSON.parse(localStorage.getItem(WKEY)||'{}')||{} }catch(e){ WLBL={}; }
 const wLabel=(w)=> (w && (WLBL[w.addr]||WLBL[w.name])) || (w?w.name:'');
 function selName(){ if(SEL==='ALL') return 'ALL'; const w=(DATA&&DATA.wallets||[]).find(x=>x.name===SEL); return w? wLabel(w): SEL; }
@@ -848,21 +841,18 @@ function kpi(){
 
 function wallets(){
   const el = $('wallets'); el.innerHTML='';
-  if(SEL==='ALL'){ const h=document.createElement('div'); h.className='wcolall';
-    h.innerHTML='<button type="button" onclick="setAllWCol(true)">Collapse all</button><button type="button" onclick="setAllWCol(false)">Expand all</button>';
-    el.appendChild(h); }
   // single-wallet view shows only that wallet's card
   const sup=Number((((DATA.leaderboard||{}).supply||{}).agents))||0;
   (selWs()).forEach(w=>{
     const c = COLOR[w.name];
     const d = document.createElement('div');
-    d.className = 'wcard'+(SEL===w.name?' sel':'')+(WCOL[w.name]?' col':'');
+    d.className = 'wcard'+(SEL===w.name?' sel':'');
     d.style.setProperty('--c', c);
     d.onclick = ()=>{ SEL = (SEL===w.name) ? 'ALL' : w.name; buildSel(); renderAll(); };
     const sp=w.spark||[]; const d24 = sp.length ? sp[sp.length-1]-sp[0] : 0;
     const est = sup ? 0.25*1.2e9*w.vouchers/sup : 0;
     const acctUrl='https://testnet.flopscan.io/account/'+encodeURIComponent(w.addr||'');
-    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><span style="margin-left:auto"></span><button class="wedit" type="button" title="rename label" onclick="renameWallet('${esc(w.addr)}', event)">✎</button><button class="wedit" type="button" title="collapse / expand" onclick="toggleWCol('${esc(w.name)}', event)">${WCOL[w.name]?'▸':'▾'}</button></div>
+    d.innerHTML = `<div class="weyebrow"><a class="wname2" href="${acctUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open on flopscan"><span class="wd2"></span>${esc(wLabel(w))}<span class="wlink">↗</span></a><button class="wedit" type="button" title="rename label" data-addr="${esc(w.addr)}" onclick="renameWallet(this.dataset.addr, event)">✎</button></div>
       <div class="big"><i class="tn" data-tk="${w.vouchers}" data-dec="2" data-f="v">0.00</i><span>vouchers</span></div>
       <div class="wtrend ${d24<0?'dn':'up'}">${d24<0?'▼':'▲'} ${d24>=0?'+':''}<i class="tn" data-tk="${Math.abs(d24)}" data-dec="2" data-f="d24">0.00</i> · 24h</div>
       <div class="wrows">
@@ -871,7 +861,7 @@ function wallets(){
         <div class="wrow"><span>Balance</span><b><i class="tn" data-tk="${w.balance}" data-dec="0" data-f="bal">0</i> FLOP</b></div>
         <div class="wrow"><span>Est. airdrop</span><b><i class="tn" data-tk="${est}" data-dec="0" data-f="est">0</i> FLOP</b></div>
       </div>
-      <svg viewBox="0 0 200 30" preserveAspectRatio="none" data-spark="${w.name}"></svg>`;
+      <svg viewBox="0 0 200 30" preserveAspectRatio="none" data-spark="${esc(w.name)}"></svg>`;
     d.querySelectorAll('[data-tk]').forEach(e=> tickEl(e, Number(e.dataset.tk)||0, Number(e.dataset.dec)||0, w.name+'|'+e.dataset.f));
     el.appendChild(d);
   });
@@ -967,17 +957,17 @@ function lineChart(svgId, getVal, opts){
 function drawHist(){
   lineChart('hist', w=>w.spark, {H:310, Hm:330, useAll:true, dec:1});
   const ws=DATA.wallets||[];
-  legendMarquee('legend', (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join(''));
+  legendMarquee('legend', (DATA.wallets||[]).map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':(SEL!=='ALL'&&w.name!==SEL?'opacity:.4':'')}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}${VW<1000?'':' · <b>'+fmt((w.spark||[]).slice(-1)[0],2)+'</b>'}</span>`).join(''));
 }
 function drawGnHist(){ lineChart('gnhist', w=>w.gspark, {H:230, Hm:250, fmtY:fmtShort, fmtV:v=>fmt0(v)});
-  legendMarquee('gn-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
+  legendMarquee('gn-legend', selWs().map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join(''));
   $('gn-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 function drawCnt(){ lineChart('cnt', w=>w.cspark, {H:230, Hm:250, dec:0});
   const ws=selWs();
   const tot=ws.reduce((a,w)=>a+Number((w.cspark||[]).slice(-1)[0]||0),0);
   const d24=delta(ws,'cspark');
   $('cnt-note').textContent = fmt0(tot)+' settled · 24h +'+fmt0(Math.max(d24,0));
-  legendMarquee('cnt-legend', selWs().map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join(''));
+  legendMarquee('cnt-legend', selWs().map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join(''));
   $('cnt-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); }); }
 
 function drawGain(){
@@ -1031,7 +1021,7 @@ function drawGain(){
   svg.onpointermove = ev=>{ if(dragging) scrub(ev); };
   svg.onpointerup = ev=>{ dragging=false; };
   svg.onpointerleave = ()=>{ if(!dragging){ hl.setAttribute('visibility','hidden'); hideTip(); } };
-  $('gain-legend').innerHTML = ws.map(w=>`<span class="li" data-tg="${w.name}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${w.name}</span>`).join('');
+  $('gain-legend').innerHTML = ws.map(w=>`<span class="li" data-tg="${esc(w.name)}" style="cursor:pointer;${HIDDEN[w.name]?'opacity:.3;text-decoration:line-through;':''}"><span class="sw" style="background:${COLOR[w.name]}"></span>${esc(w.name)}</span>`).join('');
   $('gain-legend').querySelectorAll('[data-tg]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); const n=el.dataset.tg; HIDDEN[n]=!HIDDEN[n]; renderAll(); });
 }
 
@@ -1135,7 +1125,7 @@ function drawAirdrop(){
     const v=Number(w.vouchers||0); const frac=tot? Math.max(0,v/tot) : 0;
     const len=frac*C; const gap=len>2? 1.6 : 0;
     const col=COLOR[w.name]||'#84C341';
-    const seg=`<circle class="seg" cx="100" cy="100" r="${R}" stroke="${col}" stroke-width="${SW}" stroke-dasharray="${Math.max(0,len-gap).toFixed(2)} ${(C-Math.max(0,len-gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 100 100)"><title>${w.name} · ${fmt(v,2)} v · ${fmt(POOL*v/supply*TF,0)} FLOP</title></circle>`;
+    const seg=`<circle class="seg" cx="100" cy="100" r="${R}" stroke="${col}" stroke-width="${SW}" stroke-dasharray="${Math.max(0,len-gap).toFixed(2)} ${(C-Math.max(0,len-gap)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 100 100)"><title>${esc(w.name)} · ${fmt(v,2)} v · ${fmt(POOL*v/supply*TF,0)} FLOP</title></circle>`;
     off+=len;
     return seg;
   }).join('');
@@ -1341,7 +1331,7 @@ function drawTop10(){
 
 function drawSplit(){
   const ws=DATA.wallets||[]; const el=$('split');
-  const row=(name, v, max, color, txt)=>`<div class="sp-row"><span class="sp-n">${name}</span>`+
+  const row=(name, v, max, color, txt)=>`<div class="sp-row"><span class="sp-n">${esc(name)}</span>`+
     `<div class="sp-t"><i style="width:${(max? Math.min(100,v/max*100):0).toFixed(1)}%;background:linear-gradient(90deg,${shade(color,-28)},${color})"></i></div>`+
     `<span class="sp-v">${txt}</span></div>`;
   if(SEL!=='ALL'){
@@ -1385,7 +1375,7 @@ function renderBoard(){
     if (lb.rate) info += ` · ${lb.rate} p/s`;
     if (lb.etaMin!=null) info += lb.etaMin>=60 ? ` · ETA ~${(lb.etaMin/60).toFixed(1)}h` : ` · ETA ~${lb.etaMin}m`;
     sb.innerHTML=`<div class="scan"><span>${info}</span><div class="track"><i style="width:${lb.progress}%"></i></div></div>`;
-  } else if (lb.partial && lb.note) sb.innerHTML=`<div class="scan"><span>⚠ ${lb.note}</span></div>`;
+  } else if (lb.partial && lb.note) sb.innerHTML=`<div class="scan"><span>⚠ ${esc(lb.note)}</span></div>`;
   else sb.innerHTML='';
   const tb=$('lbody');
   if(!rows.length){ tb.innerHTML='<tr><td colspan="5" class="empty">top 1000 builds when the full-chain scan finishes</td></tr>'; return; }

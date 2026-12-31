@@ -456,7 +456,7 @@ def main():
                     _tpj = json.load(open(STATE + '/state/txpool.json'))
                     _tpt = float(_tpj.get('t') or _tpj.get('at') or 0)
                     if _tpt > 1e11: _tpt /= 1000.0
-                    if _tpt and (time.time() - _tpt) <= 600:
+                    if _tpt and 0 <= (time.time() - _tpt) <= 600:
                         _pending = int(_tpj.get('pending') or 0)
                 except Exception:
                     _pending = None

@@ -93,22 +93,34 @@ async function verifyGrantTx(w, txHash) {
   try {
     const r = await fetch(`https://testnet.flopscan.io/api/transactions/${txHash}`,
       { headers: { 'user-agent': 'flop-claim/2' }, signal: AbortSignal.timeout(20000) })
-    if (!r.ok) return { ok: false, why: `explorer ${r.status}` }
+    if (!r.ok) return { ok: false, inconclusive: true, why: `explorer ${r.status}` }
     const d = await r.json()
     const bn = Number(d.blockNumber || 0)
-    if (!bn) return { ok: false, why: 'no blockNumber' }
-    if (!JSON.stringify(d).includes(w.address)) return { ok: false, why: 'tx does not pay this wallet' }
+    if (!bn) return { ok: false, inconclusive: true, why: 'no blockNumber' }
+    if (d.success === false) return { ok: false, why: 'tx failed on chain' }
+    // H-5: prove the tx actually pays THIS wallet (dest == address, positive value) and succeeded
+    let paid = 0
+    try {
+      const pstr = JSON.stringify(d.params || {})
+      const re = new RegExp('"dest"\\s*:\\s*\\{[^}]*"Id"\\s*:\\s*"' + w.address + '"\\s*\\}[^}]*"value"\\s*:\\s*"?([0-9]+)', 'g')
+      let mm
+      while ((mm = re.exec(pstr))) paid += Number(mm[1]) / 1e18
+    } catch {}
+    if (!(paid > 0) && !JSON.stringify(d).includes(w.address)) return { ok: false, why: 'tx does not pay this wallet' }
+    if (paid > 0 && paid < 1) return { ok: false, why: `tx pays only ${paid} FLOP` }
+    let head = NaN
     try {
       const hr = await fetch('https://testnet.flop.network', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'chain_getHeader', params: [] }),
         signal: AbortSignal.timeout(12000) })
       const hj = await hr.json()
-      const head = parseInt(hj && hj.result && hj.result.number, 16)
-      if (Number.isFinite(head) && head - bn > 1200) return { ok: false, why: `old block ${bn} (head ${head})` }
-    } catch {}
-    return { ok: true, block: bn }
-  } catch (e) { return { ok: false, why: 'verify error ' + String((e && e.message) || e).slice(0, 60) } }
+      head = parseInt(hj && hj.result && hj.result.number, 16)
+    } catch { return { ok: false, inconclusive: true, why: 'head fetch failed' } }
+    if (!Number.isFinite(head)) return { ok: false, inconclusive: true, why: 'head unknown' }
+    if (head - bn > 1200) return { ok: false, why: `old block ${bn} (head ${head})` }
+    return { ok: true, block: bn, flop: paid }
+  } catch (e) { return { ok: false, inconclusive: true, why: 'verify error ' + String((e && e.message) || e).slice(0, 60) } }
 }
 
 // queue-aware pacing: read the faucet's claim-queue depth (cached 30 s) so a nearly full queue
@@ -144,6 +156,11 @@ async function pollReceipt(w, st) {
         continue
       }
       const _vg = await verifyGrantTx(w, _rtx)
+      if (!_vg.ok && _vg.inconclusive) {
+        log(w, 'claim', `finalized tx=${_rtx} unverified (${_vg.why}) — receipt kept, will re-check`)
+        await sleep(waitSeconds * 1000)
+        continue
+      }
       if (!_vg.ok) {
         log(w, 'claim', `finalized tx=${_rtx} rejected: ${_vg.why} — NOT a fresh grant; receipt cleared, fresh nonce`)
         st.receipt = null
@@ -243,6 +260,10 @@ async function claimOnce(w) {
         return { r: 'retry' }
       }
       const _vg = await verifyGrantTx(w, _tx)
+      if (!_vg.ok && _vg.inconclusive) {
+        log(w, 'claim', `200 granted tx=${_tx} unverified (${_vg.why}) — nonce kept, retry`)
+        return { r: 'retry' }
+      }
       if (!_vg.ok) {
         log(w, 'claim', `200 granted tx=${_tx} rejected: ${_vg.why} — NOT a fresh grant; fresh nonce, retry`)
         st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)

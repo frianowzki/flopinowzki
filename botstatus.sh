@@ -43,12 +43,14 @@ esac
 # each wallet writes its own <name>-claim.log; FLOP_CLAIM_LOG overrides, otherwise take the newest
 LOG=${FLOP_CLAIM_LOG:-}
 if [ -z "$LOG" ]; then
-  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log 2>/dev/null | head -1)
+  # claim.mjs writes <keystore folder>/logs/<name>-claim.log: look there too when the keystore
+  # lives outside the repo/state dir, otherwise the grant count stays 0
+  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log "$(dirname "$KS")"/logs/*-claim.log 2>/dev/null | head -1)
   LOG=${LOG:-$FLOP_STATE/logs/claim.log}
 fi
 TODAY=$(date -u +%Y-%m-%d)
 grants=0
-[ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
+[ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*GRANT ok" "$LOG" 2>/dev/null || echo 0)
 case "$grants" in ''|*[!0-9]*) grants=0;; esac
 
 # the budget file only counts if it belongs to today (UTC), otherwise it is yesterday's number

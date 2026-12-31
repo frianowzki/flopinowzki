@@ -11,7 +11,7 @@
 //   node journal.mjs add <miner> <endpoint> <voucherBefore>
 //   node journal.mjs list
 //   node journal.mjs drop <index>
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -26,6 +26,7 @@ const load = () => {
   catch { return [] }
 }
 const save = (a) => {
+  mkdirSync(dirname(FILE), { recursive: true })   // FLOP_STATE may not exist yet
   const tmp = `${FILE}.${process.pid}.tmp`
   writeFileSync(tmp, JSON.stringify(a, null, 1))
   renameSync(tmp, FILE)
@@ -43,7 +44,13 @@ if (cmd === 'add') {
   process.exit(0)
 }
 if (cmd === 'drop' && rest[0] !== undefined) {
-  list.splice(Number(rest[0]), 1)
+  // NaN or a negative index used to splice whatever happened to be at 0 or the tail
+  const idx = Number(rest[0])
+  if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) {
+    console.error(`drop: index ${rest[0]} is not an entry (0..${list.length - 1})`)
+    process.exit(2)
+  }
+  list.splice(idx, 1)
   save(list)
   process.exit(0)
 }

@@ -49,18 +49,28 @@ function safeEndpoint(raw) {
     if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return null
     if (isIP(h)) return ALLOWED_HOSTS.has(h) ? u.origin : null   // IP-literal endpoints denied unless allow-listed
     if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return null
+    // IP-embedded hostnames (127-0-0-1.sslip.io, 10.0.0.1.nip.io, ...) resolve to internal addresses
+    if (/(^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})([.-]|$)/.test(h)) return null
     return u.origin
   } catch { return null }
 }
 
 async function readJsonCapped(url, opts) {
-  const r = await fetch(url, opts)
+  // F-01/F-06: never follow redirects; count bytes while streaming so a chunked body cannot bypass the cap
+  const r = await fetch(url, { ...opts, redirect: 'error' })
   if (!r.ok) throw new Error(`http ${r.status}`)
   const len = Number(r.headers.get('content-length') || 0)
-  if (len > MAX_BODY_BYTES) throw new Error('body too large')
-  const text = await r.text()
-  if (text.length > MAX_BODY_BYTES) throw new Error('body too large')
-  return JSON.parse(text)
+  if (len > MAX_BODY_BYTES) { try { if (r.body) await r.body.cancel() } catch {} ; throw new Error('body too large') }
+  const reader = r.body.getReader()
+  const chunks = []; let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.length
+    if (total > MAX_BODY_BYTES) { try { await reader.cancel() } catch {} ; throw new Error('body too large') }
+    chunks.push(Buffer.from(value))
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
 function addRow(row, endpoint, src) {
@@ -193,7 +203,7 @@ const server = http.createServer((req, res) => {
     Number(b.row.offer.maxTurns) - Number(a.row.offer.maxTurns))
 
   const page = rows.slice(offset, offset + limit)
-    .map((v) => ({ ...v.row, endpoint: v.row.endpoint || v.endpoint }))
+    .map((v) => ({ ...v.row, endpoint: v.endpoint })) // only the validated endpoint leaves the API
   send(res, 200, {
     data: page,
     pagination: { total: rows.length, limit, offset, hasMore: offset + page.length < rows.length },

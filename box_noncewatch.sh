@@ -3,9 +3,9 @@
 D=/data/workspace/flop
 S=$D/flop_farmOS
 [ -f "$D/boxsniper.env" ] && . "$D/boxsniper.env"
-PASS=$(cat "${SNIPER_PASSFILE:-$S/wallets/password.txt}" 2>/dev/null)
 KSF="${SNIPER_KEYSTORE:-$S/wallets/w2.json}"
 cd "$S" || exit 1
+mkdir -p "$D/logs" "$D/state"
 exec 9>"$D/logs/noncewatch.lock"
 flock -n 9 || { echo "box_noncewatch already running"; exit 0; }
 echo $$ > "$D/logs/noncewatch.pid"

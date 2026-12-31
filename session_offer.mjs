@@ -123,7 +123,7 @@ async function main() {
     try {
       const _owner = Number(readFileSync(join(openLockDir, 'pid'), 'utf8').trim())
       if (_owner === process.pid) rmSync(openLockDir, { recursive: true, force: true })
-    } catch { try { rmSync(openLockDir, { recursive: true, force: true }) } catch {} }
+    } catch { /* pid unreadable -> not provably ours: leave the marker */ }
     try { if (openFlock) openFlock.release() } catch {}
     openFlock = null
   }
