@@ -237,31 +237,63 @@ async function main() {
     // OfferNonceUsed fix: skip offers whose miner-scoped nonce is already accepted on-chain,
     // and offers that are expired (or about to expire) at the current head.
     const usedNonces = new Set()
-    const pickOffer = async (allowForeign = true) => {
+    let noForeign = false   // set when a foreign miner had no validated endpoint: stay on the target miner
+    // Cheap, cached address->validated-endpoint map (no network). Used to filter foreign offers.
+    let _epDb = null, _epDbAt = 0
+    const epFromDb = (addr) => {
+      if (!_epDb || Date.now() - _epDbAt > 120000) {
+        const m = new Map()
+        for (const f of ['/data/workspace/flop/peers_db.json', '/data/workspace/flop/state/peerwatch.json']) {
+          try {
+            const mm = (JSON.parse(readFileSync(f, 'utf8')) || {}).miners || {}
+            for (const [a, v] of Object.entries(mm)) {
+              if (v && typeof v.endpoint === 'string') { const e = safeEndpoint(v.endpoint); if (e && !m.has(a)) m.set(a, e) }
+            }
+          } catch {}
+        }
+        _epDb = m; _epDbAt = Date.now()
+      }
+      return _epDb.get(addr) || ''
+    }
+    const pickOffer = async (allowForeign = !noForeign) => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
-      const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0 }
+      const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0, noep: 0 }
       const firsts = []
       const candidates = await offersWithRetry()
       for (let _i = candidates.length - 1; _i > 0; _i--) {
         const _j = Math.floor(Math.random() * (_i + 1))
         ;[candidates[_i], candidates[_j]] = [candidates[_j], candidates[_i]]
       }
-      for (const cand of candidates) {
-        dbg.n++
-        const offer = cand.offer
-        if (offer.forward) { dbg.fwd++; continue }
-        if (offer.miner !== miner && !allowForeign) { dbg.fwd++; continue }
-        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) { dbg.mod++; continue }
-        if (!(offer.minEscrow <= maxFlop)) { dbg.esc++; if (firsts.length < 3) firsts.push('esc ' + offer.minEscrow + '>' + maxFlop); continue }
-        if (!(offer.maxDuration >= rt.maxDuration)) { dbg.dur++; if (firsts.length < 3) firsts.push('dur ' + offer.maxDuration + '<' + rt.maxDuration); continue }
-        if (Number(offer.expiry) <= head + 5) { dbg.exp++; if (firsts.length < 3) firsts.push('exp ' + offer.expiry + '<=' + (head + 5)); continue }
-        if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) { dbg.usedn++; continue }
-        try {
-          const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
-          if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
-        } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
-        return cand
+      // Two passes: the sniper chose THIS miner for a reason (capacity, escrow, settle history).
+      // With one shuffled pass over all indexer offers a foreign miner wins almost every time,
+      // and foreign miners usually have no known endpoint -> "no validated https endpoint" abort.
+      const _pass = async (wantTarget) => {
+        for (const cand of candidates) {
+          dbg.n++
+          const offer = cand.offer
+          if (offer.forward) { dbg.fwd++; continue }
+          const _isT = offer.miner === miner
+          if (wantTarget !== _isT) continue
+          if (!_isT && !allowForeign) { dbg.fwd++; continue }
+          // Pass-2 foreign candidates must have a KNOWN validated endpoint, otherwise the switch
+          // aborts with "no validated https endpoint" and the attempt is wasted (measured: one
+          // miner whose only endpoint uses port 28646 was picked 34x in 30 min, 0 sessions).
+          if (!_isT && !epFromDb(offer.miner)) { dbg.noep++; continue }
+          if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) { dbg.mod++; continue }
+          if (!(offer.minEscrow <= maxFlop)) { dbg.esc++; if (firsts.length < 3) firsts.push('esc ' + offer.minEscrow + '>' + maxFlop); continue }
+          if (!(offer.maxDuration >= rt.maxDuration)) { dbg.dur++; if (firsts.length < 3) firsts.push('dur ' + offer.maxDuration + '<' + rt.maxDuration); continue }
+          if (Number(offer.expiry) <= head + 5) { dbg.exp++; if (firsts.length < 3) firsts.push('exp ' + offer.expiry + '<=' + (head + 5)); continue }
+          if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) { dbg.usedn++; continue }
+          try {
+            const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
+            if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
+          } catch (e) { log(`usedOfferNonces read failed, skipping offer: ${String(e?.message || e).slice(0, 60)}`); continue }
+          return cand
+        }
+        return undefined
       }
+      const hit = (await _pass(true)) || (allowForeign ? await _pass(false) : undefined)
+      if (hit) return hit
       log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
     }
@@ -308,8 +340,12 @@ async function main() {
       if (pm && pm !== miner) {
         log(`offer from other miner ${pm.slice(0, 10)} (target ${miner.slice(0, 10)}) -> switching miner`)
         miner = pm
-        const ne = await lookupEndpoint(pm)
-        if (!ne) throw new Error(`no validated https endpoint for miner ${pm.slice(0, 10)} — refusing to probe the old miner's endpoint`)
+        const ne = epFromDb(pm) || await lookupEndpoint(pm)
+        if (!ne) {
+          noForeign = true   // skip foreign offers from now on instead of failing the whole attempt
+          log(`no validated https endpoint for miner ${pm.slice(0, 10)} — staying on target miner ${miner.slice(0, 10)}`)
+          return null
+        }
         endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`)
         rt = await mkRt()
         identity = await rt.resolveIdentity()   // H-2: fail closed, never keep the old identity
