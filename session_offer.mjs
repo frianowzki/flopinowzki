@@ -55,6 +55,28 @@ async function connectWithRetry(rpc, opts) {
 }
 
 
+// RPC failover: the Cloudflare-fronted wss drops sockets (1006 / "WebSocket is not connected").
+// Try the official wss first, then the official HTTPS JSON-RPC, then any FLOP_RPC_LIST entries.
+const RPC_LIST = (() => {
+  const env = String(process.env.FLOP_RPC_LIST || '').split(',').map((x) => x.trim()).filter(Boolean)
+  const given = flag('rpc', '')
+  const defaults = ['wss://testnet.flop.network', 'https://testnet.flop.network']
+  return [...new Set([...(given ? [given] : []), ...(env.length ? env : []), ...defaults])]
+})()
+let rpcIdx = 0
+const rpcUrl = (i) => RPC_LIST[i % RPC_LIST.length]
+async function connectRpc(opts) {
+  let last
+  for (let i = 0; i < RPC_LIST.length; i++) {
+    const url = rpcUrl(rpcIdx + i)
+    try { return await connectWithRetry(url, opts) } catch (e) {
+      last = e
+      log(`rpc ${url.slice(0, 44)} failed: ${String(e?.message || e).slice(0, 80)}`)
+    }
+  }
+  throw last
+}
+
 const PRECISIONS = ['FP32', 'FP16', 'BF16', 'INT8', 'INT4', 'Mixed']
 
 async function resolveIdentityManual(api, model, polIdx) {
@@ -91,7 +113,7 @@ async function resolveIdentityManual(api, model, polIdx) {
 async function main() {
   await cryptoWaitReady()
   const profile = getFlopNetworkProfile('testnet')
-  let api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
+  let api = await connectRpc({ expectedGenesisHash: profile.expectedGenesisHash })
   const started = Date.now()
   let session = null
   let channelId = null
@@ -170,7 +192,8 @@ async function main() {
     const reconnect = async () => {
       log('rpc reconnect: rebuilding provider')
       try { await api.disconnect() } catch (e) {}
-      api = await connectWithRetry(flag('rpc', profile.rpc), { expectedGenesisHash: profile.expectedGenesisHash })
+      rpcIdx = (rpcIdx + 1) % RPC_LIST.length   // failover to the next endpoint
+      api = await connectRpc({ expectedGenesisHash: profile.expectedGenesisHash })
       rt = await mkRt()
       // a fresh runtime has no session-auth challenge until rt.info() runs; without it the
       // cooperative close throws "miner did not advertise a session authentication challenge"
@@ -409,11 +432,22 @@ async function main() {
       const _tryStart = Date.now()
       let capOk = false
       for (let i = 0; Date.now() - started < timeoutMs - 60000 && Date.now() - _tryStart < perTry; i++) {
-        const at = await api.at(await api.rpc.chain.getFinalizedHead())
-        const block = (await api.rpc.chain.getHeader()).number.toNumber()
-        const cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON().capGflopsPerSec)
-        const rate = Number((await at.query.computeChannel.minerCapacityReservationRate(miner)).toString())
-        const raw = (await at.query.computeChannel.minerCapacityReservations(miner)).toJSON() || []
+        let at, block, cap, rate, raw
+        try {
+          at = await api.at(await api.rpc.chain.getFinalizedHead())
+          block = (await api.rpc.chain.getHeader()).number.toNumber()
+          cap = Number((await at.query.hwCalibration.benchmarkBurstCaps(miner)).toJSON().capGflopsPerSec)
+          rate = Number((await at.query.computeChannel.minerCapacityReservationRate(miner)).toString())
+          raw = (await at.query.computeChannel.minerCapacityReservations(miner)).toJSON() || []
+        } catch (e) {
+          if (/WebSocket|Failed WS|1006|not connected|disconnected/i.test(String(e?.message || e))) {
+            log('ws dropped during capacity wait — reconnecting')
+            try { await reconnect() } catch (e2) { log('reconnect failed: ' + String(e2?.message || e2).slice(0, 80)) }
+            await sleep(2000)
+            continue
+          }
+          throw e
+        }
         const live = raw.filter((x) => Number(x.lapsesAt) > block)
         const sum = live.reduce((a, x) => a + Number(x.rateGnPerSec), 0)
         if (cap - sum >= rate) {
@@ -1085,6 +1119,10 @@ async function main() {
         } catch {}
         log(`orphan channel ${u8aToHex(channelId).slice(0, 10)} — open without a session, queued for reclaim`)
       }
+      // D-0542: the miner filled up between our check and our open — remember it for 2 min
+      if (/MinerCapacityFullyReserved/.test(String(err?.message || err))) {
+        try { _fullMap[miner] = Date.now() + 120000; writeFileSync(_fullF, JSON.stringify(_fullMap)); log('miner capacity full on open — marked full 2m') } catch {}
+      }
       out({
         ok: false, code: err?.code || err?.name || 'ERROR', message: String(err?.message || err).slice(0, 400),
         ms: Date.now() - started, channelId: channelId ? u8aToHex(channelId) : null,
@@ -1105,13 +1143,13 @@ const _RPCS = ['wss://38-9-98-155.sslip.io', 'https://testnet.flop.network']
 const _go = () => main().catch(async (e) => {
   console.error(e)
   const msg = String((e && (e.message || e)) || '')
-  if (_tries < 6 && /UnknownBlock|4003/.test(msg)) {
+  if (_tries < 6 && /UnknownBlock|4003|WebSocket|Failed WS|1006|not connected/i.test(msg)) {
     _tries++
+    rpcIdx = (_tries + 1) % RPC_LIST.length
     const i = args.indexOf('--rpc')
-    const url = _RPCS[_tries % 2]
-    if (i >= 0) args[i + 1] = url
-    log(`UnknownBlock — retry ${_tries}/6 on rpc ${url}`)
-    await new Promise((r) => setTimeout(r, 6000))
+    if (i >= 0) args[i + 1] = rpcUrl(rpcIdx)
+    log(`transient rpc error — retry ${_tries}/6 on rpc ${rpcUrl(rpcIdx)}`)
+    await new Promise((r) => setTimeout(r, 4000))
     return _go()
   }
   process.exit(1)
