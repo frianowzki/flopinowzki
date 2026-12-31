@@ -21,6 +21,6 @@
     "Escrow 10 adalah titik di mana 32B sudah memberi ~72.000 G_n; escrow 1 hanya ~3.400 karena sesi tidak bisa 'membeli' kerja sebanyak itu dengan saldo sekecil itu.",
     "pick.mjs memeringkat miner dengan skor = rata-rata G_n per sesi x tingkat settle (Laplace), jadi miner yang sering settle tapi menghasilkan sedikit G_n tidak lagi selalu menang.",
     "Kalau semua miner 32B diparkir 30 menit karena gagal, ronde berikutnya otomatis memakai 14B — tidak ada yang perlu diubah manual.",
-    "Setelah sesi settle, push.sh mencatat gn ke logs/settlements.log dan ke miner-stats.json, jadi peringkat miner makin akurat dengan sendirinya."
+    "Setelah sesi settle, push.sh mencatat gn ke logs/settlements.log dan ke peer-stats.json, jadi peringkat miner makin akurat dengan sendirinya."
   ]
 }

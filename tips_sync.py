@@ -213,7 +213,7 @@ def sync_rosie():
     return out
 
 
-MINERWATCH = FLOP + '/state/minerwatch.json'
+MINERWATCH = FLOP + '/state/peerwatch.json'
 
 
 def sync_minerwatch():

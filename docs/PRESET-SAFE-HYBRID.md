@@ -339,7 +339,7 @@ export function acquireWalletFlock(address, timeoutMs = 3000) {
 - Password tidak pernah lewat env di sniper/box: dikirim `--passfile <file 600>`.
   (`batch_timeout_self.mjs`, `nonce_watch.mjs`, `session.mjs`, `reclaim_extra.mjs` dukung `--passfile`.)
 - `.gitignore`: pola by-shape (`.keypass*`, `*keystore*.json`, `wallet*.json`, `*.key`, `*.pem`, `.env*`)
-  + file runtime (`tip_open.txt`, `tip_settle.txt`, `turn_alert_state.json`, `highcap_miners.json`,
+  + file runtime (`tip_open.txt`, `tip_settle.txt`, `turn_alert_state.json`, `highcap_peers.json`,
   `spend.py`, `spend_sdk.py`, `claim_job.py`, dst).
 
 ### 6.4 Proof miner pra-open (F-03)

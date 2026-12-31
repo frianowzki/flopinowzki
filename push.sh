@@ -44,7 +44,7 @@ KS=${FLOP_KEYSTORE:-$(_cfg_wallet "$CFG" keystore)}
 KS=${KS:-wallets/my-wallet.json}
 PASSFILE=${FLOP_PASSFILE:-$(_cfg_wallet "$CFG" passfile)}
 PASSFILE=${PASSFILE:-wallets/password.txt}
-COOLDOWN=$FLOP_STATE/miner-cooldown.json
+COOLDOWN=$FLOP_STATE/peer-cooldown.json
 FEE_CEILING=${FLOP_FEE_CEILING:-120}
 
 balance() {
@@ -57,7 +57,7 @@ balance() {
 }
 
 # refresh the ready list if it is older than ten minutes
-if [ ! -f ready-miners.json ] || [ "$(find ready-miners.json -mmin +10 2>/dev/null)" ]; then
+if [ ! -f ready-peers.json ] || [ "$(find ready-peers.json -mmin +10 2>/dev/null)" ]; then
   echo "refreshing the ready-miner list"
   node scan.mjs --config "$CFG" >/dev/null 2>&1 || echo "  scan failed, using the old list"
 fi

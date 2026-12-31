@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""watch_miner.py - poll a miner endpoint / mailbox until it starts offering sessions.
+"""watch_peer.py - poll a miner endpoint / mailbox until it starts offering sessions.
 Edge-triggered: sends one Telegram message when the miner goes ready (and one when it drops).
-State: state/watch_miner.json  Log: logs/watch_miner.log
+State: state/watch_peer.json  Log: logs/watch_peer.log
 """
 import json, os, time, threading, urllib.request
 
 FLOP = '/data/workspace/flop'
-STATE = FLOP + '/state/watch_miner.json'
-LOG = FLOP + '/logs/watch_miner.log'
+STATE = FLOP + '/state/watch_peer.json'
+LOG = FLOP + '/logs/watch_peer.log'
 TG_TOKEN = open(FLOP + '/tg/token').read().strip()
 TG_CHAT = open(FLOP + '/tg/chat').read().strip()
 

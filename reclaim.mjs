@@ -62,8 +62,8 @@ async function pass(w) {
 
 do {
   for (const w of wallets) {
-    if (!takeLock(w, 'wallet')) { log(w, 'reclaim', 'another reclaim is running for this wallet — skip'); continue }
-    try { await pass(w) } finally { dropLock(w, 'wallet') }
+    if (!takeLock(w, 'reclaim')) { log(w, 'reclaim', 'another reclaim is running for this wallet — skip'); continue }
+    try { await pass(w) } finally { dropLock(w, 'reclaim') }
   }
   if (ONCE) break
   await sleep(EVERY * 1000)

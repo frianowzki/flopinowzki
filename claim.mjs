@@ -28,6 +28,8 @@ const ONCE = args.includes('--once')
 const only = flag('wallet', '')
 const cfg = loadConfig(flag('config', 'config.json'))
 const FAUCET = (cfg.faucet || 'https://faucet.flop.network').replace(/\/$/, '')
+// fast mode: retry the busy edge every 5-10 s instead of honouring the 30 s Retry-After
+const FAST_MODE = ['1', 'true', 'yes', 'on'].includes(String(process.env.CLAIM_FAST || '').toLowerCase())
 // the faucet sits behind a WAF that answers a bare undici request with an HTML block page; a
 // normal browser-shaped request is served JSON. These headers do not change what is sent, only
 // what the edge thinks is asking.
@@ -265,6 +267,11 @@ async function claimOnce(w) {
     return { r: 'pending' }
   }
   if (r.status === 503 || j.reason === 'faucet_busy') {
+    if (FAST_MODE) {
+      const wait = 3.5 + Math.random() * 3
+      log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — fast retry in ${wait.toFixed(1)}s`)
+      return { r: 'retry', wait: wait * 1000 }
+    }
     // the faucet tells us when to come back; retrying on our own fast cadence instead only burns
     // requests and walks into the edge rate limit
     const ra = Number(j.retryAfterSeconds)

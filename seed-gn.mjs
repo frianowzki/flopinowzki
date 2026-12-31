@@ -6,7 +6,7 @@ import { loadConfig } from './common.mjs'
 
 const cfg = loadConfig(process.argv.includes('--config') ? process.argv[process.argv.indexOf('--config') + 1] : 'config.json')
 const STATE = process.env.FLOP_STATE || '.'
-const STATS = join(STATE, 'miner-stats.json')
+const STATS = join(STATE, 'peer-stats.json')
 const EXPLORER = 'https://testnet.flopscan.io'
 
 let stats = {}

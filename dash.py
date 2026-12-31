@@ -77,7 +77,7 @@ def _import(name, path):
     return mod
 
 
-miners_mod = _import("flop_miners", WORK + "/miners.py")
+miners_mod = _import("flop_miners", WORK + "/peers.py")
 reclaim_mod = _import("flop_reclaim", WORK + "/reclaim.py")
 
 
@@ -838,7 +838,7 @@ async function act(kind){
   setTimeout(()=>{refresh(); refreshLogs(); $('prog').style.width='100%';
     setTimeout(()=>{$('prog').style.width='0%'},2500);},1500);
 }
-function actionTok(){ let t = sessionStorage.getItem('flop_action_token') || ''; if (!t) { t = prompt('Action token (spend/claim/finalize)') || ''; if (t) sessionStorage.setItem('flop_action_token', t); } return t; }
+function actionTok(){ let t = localStorage.getItem('flop_action_token') || ''; if (!t) { t = prompt('Action token (spend/claim/finalize)') || ''; if (t) localStorage.setItem('flop_action_token', t); } return t; }
 async function fin(id){
   const r=await fetch('/api/finalize',{method:'POST',headers:{'content-type':'application/json','X-Action-Token':actionTok()},body:JSON.stringify({channel:id})});
   $('msg').textContent='reclaim '+id.slice(0,12)+'…: '+(await r.text()).slice(0,160);
@@ -1601,7 +1601,7 @@ class Handler(BaseHTTPRequestHandler):
             engine = (body.get("engine") or "sdk").lower()
             sessions = max(1, min(10, int(body.get("sessions") or 1)))
             escrow = max(0.425, min(100.0, float(body.get("escrow") or 2)))
-            tokens = max(64, min(1024, int(body.get("tokens") or 1024)))  # C-H3: 1024 is the network ceiling
+            tokens = max(64, min(32768, int(body.get("tokens") or 32768)))
             ceiling = max(20.0, min(100.0, float(body.get("fee_ceiling") or 100)))
             prompt = (body.get("prompt") or "").strip()
             mode = (body.get("prompt_mode") or "auto").lower()
@@ -1609,11 +1609,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, b"manual prompt too short", "text/plain")
                 return
             cap = round(sessions * (escrow + 2), 2)
-            # C-H3: the helper scripts live outside the repo — refuse clearly instead of failing per click
-            _helper = WORK + ("/spend.py" if engine == "cli" else "/spend_sdk.py")
-            if not os.path.exists(_helper):
-                self._send(503, ("spend helper missing: %s" % _helper).encode(), "text/plain")
-                return
             if engine == "cli":
                 cmd = [sys.executable, WORK + "/spend.py", "--sessions", str(sessions),
                        "--escrow", str(escrow), "--max-tokens", str(tokens),
@@ -1626,7 +1621,7 @@ class Handler(BaseHTTPRequestHandler):
                        "--escrow", str(escrow), "--max-tokens", str(tokens),
                        "--fee-ceiling", str(ceiling),                       "--timeout", "600", "--cap-flop", str(cap),
                        "--max-multiplier", str(ceiling),
-                       "--escrow-cap", str(max(escrow, min(100.0, float(body.get("escrow_cap") or max(escrow, 1.5))))),
+                       "--escrow-cap", str(max(escrow, float(body.get("escrow_cap") or max(escrow, 1.5)))),
                        "--wait-minutes", str(max(25, int(body.get("wait_minutes") or 25)))]
                 if mode == "manual":
                     cmd += ["--prompt", prompt]

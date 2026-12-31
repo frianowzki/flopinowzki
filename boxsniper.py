@@ -21,6 +21,19 @@ def _max_escrow_cap():
 
 
 MAX_ESCROW_FLOP = _max_escrow_cap()
+
+def _env_fl(name, default, lo, hi):
+    try:
+        v = float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    if v != v or v in (float('inf'), float('-inf')):
+        return default
+    return max(lo, min(hi, v))
+
+
+ESCROW_FLOOR = _env_fl('SNIPER_ESCROW_FLOOR', 1.1, 0.3, 50.0)          # minimum lock for a channel
+ESCROW_SOFT_CAP = _env_fl('SNIPER_ESCROW_SOFT_CAP', 0.0, 0.0, 50.0)    # >0: skip offers asking more than this
 from concurrent.futures import ThreadPoolExecutor
 os.environ.pop('FLOP_KEY_PASSWORD', None)  # password goes via --passfile, never env
 
@@ -105,7 +118,7 @@ MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
 MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
 ERA = os.environ.get('SNIPER_ERA', '64')
 RPC = os.environ.get('SNIPER_RPC', 'wss://testnet.flop.network')
-MINERS_DB = os.environ.get('SNIPER_MINERS_DB', '/data/workspace/flop/miners_db.json')
+MINERS_DB = os.environ.get('SNIPER_MINERS_DB', '/data/workspace/flop/peers_db.json')
 
 EP = {}
 EP_TS = 0
@@ -151,7 +164,7 @@ def endpoints():
     except Exception:
         pass
     try:
-        mw = json.load(open('/data/workspace/flop/state/minerwatch.json')).get('miners', {})
+        mw = json.load(open('/data/workspace/flop/state/peerwatch.json')).get('miners', {})
         for a, v in mw.items():
             e = (v or {}).get('endpoint')
             if a and isinstance(e, str) and e and a not in EP:
@@ -530,6 +543,9 @@ def main():
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 1:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
+                if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP:
+                    SEEN.add(n)
+                    continue
                 sn = snap_live(o.get('miner'), db)
                 # escrow only needs to cover the miner's minimum + the voucher we actually expect to earn
                 is_d = str(o.get('modelHash') or '').lower() == DH
@@ -592,7 +608,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MAX_ESCROW_FLOP, max(1.1, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))

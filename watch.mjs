@@ -39,7 +39,7 @@ const LOG = process.env.FLOP_CLAIM_LOG || (() => {
 })()
 const SEEN = join(STATE, 'tg', 'seen.json')
 // every pushed alert is deleted after this many seconds (default 15m) so the chat stays clean
-if (!process.env.FLOP_ALERT_TTL_S) process.env.FLOP_ALERT_TTL_S = '60'
+if (!process.env.FLOP_ALERT_TTL_S) process.env.FLOP_ALERT_TTL_S = '900'
 const TG_TOKEN = (() => { try { return readFileSync(join(STATE, 'tg', 'token'), 'utf8').trim() } catch { return '' } })()
 const DELETE_Q = join(STATE, 'tg', 'autodelete.json')
 const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
@@ -83,14 +83,19 @@ async function balance() {
 }
 
 const activeSession = () => new Promise((resolve) => {
-  execFile('bash', ['-c', 'pgrep -f "session.mjs|spend.mjs" >/dev/null && echo 1 || echo 0'],
+  execFile('bash', ['-c', 'pgrep -f "[s]ession(_offer)?\.mjs|[s]pend.mjs" >/dev/null && echo 1 || echo 0'],
     { timeout: 5000 }, (e, out) => resolve(String(out).trim() === '1'))
 })
 
-const notify = (text) => run([join(DIR, 'notify.mjs'), '--html', text], 25000)
+const notify = (text) => new Promise((resolve) => {
+  execFile('node', [join(DIR, 'notify.mjs'), '--html', text], { timeout: 25000 }, (e, out, err) => {
+    if (e) { log(`notify failed: ${String(err || e.message).slice(0, 120)}`); return resolve(false) }
+    resolve(true)
+  })
+})
 const fx = (n) => Number(n).toFixed(2)
 
-let seen = { voucher: null, lastLine: '', balance: null }
+let seen = { voucher: null, lastLine: '', claimOffset: 0, balance: null }
 try { if (existsSync(SEEN)) seen = { ...seen, ...JSON.parse(readFileSync(SEEN, 'utf8')) } } catch {}
 // write then rename: a half-written seen.json would replay or swallow an event after a restart
 const save = () => {
@@ -152,30 +157,39 @@ for (;;) {
       const gain = vou - seen.voucher
       const bal = await balance()
       if (bal !== null) seen.balance = bal
-      // settle notice handled by turn_alert.py (same detailed format as every other wallet)
+      const _ok = await notify(`<b>${LABEL}</b>\n✅ <b>Escrow settled</b>\n+${fx(gain)} vouchers → <b>${fx(vou)}</b>\nbalance ${bal === null ? '?' : fx(bal)} FLOP\n🕒 ${wib()}`)
       log(`settle +${fx(gain)} -> ${fx(vou)}`)
-      seen.voucher = vou
-      save()
+      if (_ok) { seen.voucher = vou; save() }
+      else { log('settle alert not delivered; retry next tick') }
     } else if (vou !== null && vou !== seen.voucher) {
       // persist even when nothing is announced, so a restart does not replay an old mint
       seen.voucher = vou
       save()
     }
 
-    // 2. a faucet grant: the claim log writes one line per finalized grant
-    const last = read(LOG).trim().split('\n').pop() || ''
-    if (last && last !== seen.lastLine) {
-      const tx = (last.match(/tx=(0x[0-9a-f]+)/) || [])[1] || ''
-      if (last.includes('GRANT ok')) {
+    // 2. a faucet grant: scan every NEW complete line of the claim log for "GRANT ok"
+    //    (more lines land between ticks, so checking only the last line can miss a grant)
+    const cl = read(LOG)
+    let off = Number(seen.claimOffset || 0)
+    if (cl.length < off) off = 0                      // log rotated/truncated
+    const fresh = cl.slice(off)
+    const nl = fresh.lastIndexOf('\n')
+    if (nl >= 0) {
+      const newLines = fresh.slice(0, nl).split('\n')
+      let advanced = off + nl + 1
+      let allOk = true
+      for (const line of newLines) {
+        if (!line.includes('GRANT ok')) continue
+        const tx = (line.match(/tx=(0x[0-9a-f]+)/) || [])[1] || ''
         const bal = await balance()
-        if (bal !== null) seen.balance = bal
         const today = new Date().toISOString().slice(0, 10)
-        const count = read(LOG).split('\n').filter((l) => l.startsWith(today) && l.includes('GRANT ok')).length
-      // legacy notify removed (only turn_alert.py sends alerts now)
+        const count = cl.split('\n').filter((l) => l.startsWith(today) && l.includes('GRANT ok')).length
+        const ok = await notify(`<b>${LABEL}</b>\n💰 <b>Faucet grant #${count}</b>\nbalance <b>${bal === null ? '?' : fx(bal)}</b> FLOP\ntx <code>${tx.slice(0, 14)}…</code>\n🕒 ${wib()}`)
+        if (!ok) { log('grant alert not delivered; will retry'); allOk = false; break }
+        if (bal !== null) seen.balance = bal
         log(`grant #${count} ${tx.slice(0, 12)}`)
       }
-      seen.lastLine = last
-      save()
+      if (allOk) { seen.claimOffset = advanced; save() }
     }
 
     // 3. an escrow coming back without a mint (the session timed out and the channel refunded).
@@ -185,8 +199,10 @@ for (;;) {
       const bal = await balance()
       if (bal !== null && seen.balance !== null && bal > seen.balance + 3) {
         const back = bal - seen.balance
-      // legacy notify removed (only turn_alert.py sends alerts now)
-        log(`escrow back +${fx(back)}`)
+        if (await notify(`<b>${LABEL}</b>\n↩️ <b>Escrow returned</b>\n+${fx(back)} FLOP → balance <b>${fx(bal)}</b>\n🕒 ${wib()}`)) {
+          log(`escrow back +${fx(back)}`)
+          seen.balance = bal; save()
+        } else { log('escrow-back alert not delivered; retry next tick') }
       }
       if (bal !== null) { seen.balance = bal; save() }
     }

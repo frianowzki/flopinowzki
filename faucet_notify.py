@@ -2,8 +2,8 @@
 """faucet_notify.py — Telegram alert whenever a farm wallet's faucet claim succeeds.
 
 Watches:
-  * main wallet  -> /data/workspace/flop/logs/claim-async-run.log  ("grant <X> FLOP recorded")
-  * worker boxes  -> <box>:/data/workspace/flop/flop_farmOS/wallets/logs/<name>-claim.log
+  * main  (walletA)  -> /data/workspace/flop/logs/claim-async-run.log  ("grant <X> FLOP recorded")
+  * 11 boxes       -> <box>:/data/workspace/flop/flop_farmOS/wallets/logs/<name>-claim.log
                       ("... [name] 200 granted tx=0x...")
 
 Sends via the Hermes Telegram bot (same chat as the agent) with the wallet label, the grant
@@ -56,17 +56,65 @@ TG_CHAT = _tokfile(FLOP + '/tg/chat') or E.get('TELEGRAM_HOME_CHANNEL') or (E.ge
 
 
 def tg(text):
+    """Send a Telegram message; return its message_id (for the 30-minute auto-delete)."""
     if not TG_TOKEN or not TG_CHAT:
         print('no telegram creds', flush=True)
-        return
+        return None
     try:
         req = urllib.request.Request(
             'https://api.telegram.org/bot%s/sendMessage' % TG_TOKEN,
             data=json.dumps({'chat_id': TG_CHAT, 'text': text, 'disable_web_page_preview': True}).encode(),
             headers={'content-type': 'application/json'})
-        urllib.request.urlopen(req, timeout=20).read()
+        resp = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        return (resp.get('result') or {}).get('message_id')
     except Exception as e:
         print('tg send failed:', str(e)[:100], flush=True)
+        return None
+
+
+def tg_delete(chat, mid):
+    try:
+        req = urllib.request.Request(
+            'https://api.telegram.org/bot%s/deleteMessage' % TG_TOKEN,
+            data=json.dumps({'chat_id': chat, 'message_id': mid}).encode(),
+            headers={'content-type': 'application/json'})
+        urllib.request.urlopen(req, timeout=20).read()
+        return True
+    except Exception as e:
+        print('tg delete failed:', str(e)[:80], flush=True)
+        return False
+
+
+def wallet_addrs():
+    """label -> ss58 address, from board_last.json"""
+    m = {}
+    try:
+        d = json.load(open(FLOP + '/board_last.json'))
+        for name, w in (d.get('wallets') or {}).items():
+            if isinstance(w, dict) and w.get('addr'):
+                m[name] = w['addr']
+    except Exception:
+        pass
+    return m
+
+
+def tx_amount(txhash, addr):
+    """FLOP paid to addr by this tx (parsed from the explorer params); None if unknown."""
+    if not txhash or not addr:
+        return None
+    try:
+        d = json.load(urllib.request.urlopen(urllib.request.Request(
+            'https://testnet.flopscan.io/api/transactions/' + txhash,
+            headers={'user-agent': 'flop-notify/1'}), timeout=20))
+        p = json.dumps(d.get('params') or {})
+        for mm in re.finditer(re.escape(addr), p):
+            seg = p[mm.end():mm.end() + 200]
+            v = re.search(r'"value": "?([0-9,]+)"?', seg)
+            if v:
+                return int(v.group(1).replace(',', '')) / 1e18
+    except Exception:
+        pass
+    return None
 
 
 def refill_amount():
@@ -97,18 +145,30 @@ def tx_block(txhash):
         return 0
 
 
-def load_seen():
+def load_state():
     try:
-        return set(json.load(open(STATE)).get('seen') or [])
+        return json.load(open(STATE))
     except Exception:
-        return set()
+        return {}
 
 
-def save_seen(s):
+def save_state(st):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
-    json.dump({'seen': sorted(s)[-2000:]}, open(tmp, 'w'))
+    json.dump(st, open(tmp, 'w'))
     os.replace(tmp, STATE)
+
+
+def load_seen():
+    return set(load_state().get('seen') or [])
+
+
+def save_seen(s, tdel=None):
+    st = load_state()
+    st['seen'] = sorted(s)[-2000:]
+    if tdel is not None:
+        st['tdel'] = tdel
+    save_state(st)
 
 
 def boxes():
@@ -121,13 +181,13 @@ def boxes():
     return out
 
 
-LINE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[.*?\] 200 granted tx=(0x[0-9a-fA-F]{64})')
+LINE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[.*?\] (?:GRANT ok via=\S+ tx=|200 granted tx=)(0x[0-9a-fA-F]{64})')
 
 
 def box_grants(label, box, tok):
     """Return list of (ts_epoch, txhash) from this box's wallet claim log."""
     try:
-        sh = "f=$(ls -t /data/workspace/flop/flop_farmOS/wallets/logs/*-claim.log 2>/dev/null | head -1); [ -n \"$f\" ] && tail -c 4000 \"$f\""
+        sh = "grep -hE 'GRANT ok via=|200 granted tx=' /data/workspace/flop/flop_farmOS/wallets/logs/*-claim.log 2>/dev/null | tail -40"
         r = subprocess.run(['instabox', 'exec', box, '--', 'bash', '-lc', sh],
                            env=dict(os.environ, INSTABOX_API_KEY=tok),
                            capture_output=True, text=True, timeout=60)
@@ -149,6 +209,9 @@ def box_grants(label, box, tok):
 MAIN_RE = re.compile(r'^(\d{2}:\d{2}:\d{2})Z grant ([\d.]+) FLOP recorded')
 
 
+MAIN_GRANT_RE = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[.*?\] GRANT ok via=\S+ tx=(0x[0-9a-fA-F]{64})')
+
+
 def main_grants():
     out = []
     try:
@@ -158,16 +221,37 @@ def main_grants():
                 out.append((m.group(2), ln.strip()))
     except OSError:
         pass
+    # main wallet's claim.mjs also writes GRANT ok lines to logs/win2-claim.log
+    try:
+        for ln in open(FLOP + '/logs/win2-claim.log', errors='ignore').read().splitlines()[-200:]:
+            m = MAIN_GRANT_RE.match(ln.strip())
+            if m:
+                out.append(('10', ln.strip()))
+    except OSError:
+        pass
     return out
 
 
 def main():
     seen = load_seen()
+    tdel = load_state().get('tdel') or []
     first = not seen
     now = time.time()
     while True:
+        # delete messages whose 30-minute life is over
+        if tdel:
+            keep = []
+            for it in tdel:
+                if it.get('at', 0) <= time.time():
+                    tg_delete(it.get('chat'), it.get('msg'))
+                else:
+                    keep.append(it)
+            if len(keep) != len(tdel):
+                tdel = keep
+                save_seen(seen, tdel)
         amt = refill_amount()
         new_msgs = []
+        addrs = wallet_addrs()
         # --- main (amount already in the log line) ---
         for amount, line in main_grants():
             key = 'main:' + line
@@ -176,7 +260,15 @@ def main():
             seen.add(key)
             if first and False:
                 continue
-            new_msgs.append('💧 Faucet refill OK — main\n+%s FLOP (claim_async)' % amount)
+            txh = ''
+            mm = re.search(r'tx=(0x[0-9a-fA-F]{64})', line)
+            if mm:
+                txh = mm.group(1).lower()
+            val = tx_amount(txh, addrs.get('walletA', '')) if txh else None
+            if val:
+                new_msgs.append('💧 Faucet refill OK — walletA\n+%s FLOP\ntx %s' % (format(val, ',.0f'), txh))
+            else:
+                new_msgs.append('💧 Faucet refill OK — walletA\n+%s FLOP (claim_async)' % amount)
         # --- boxes ---
         head = chain_head()
         bs = boxes()
@@ -191,15 +283,24 @@ def main():
                 if first and (now - ts) > CUTOFF_MIN * 60 and ts > 0:
                     continue
                 bn = tx_block(tx)
-                if head and bn and (head - bn) > 900:
-                    print('%s: stale grant tx %s (block %d, head %d) — ignored' % (label, tx[:14], bn, head), flush=True)
+                if not bn or (head and (head - bn) > 7200):
+                    # unverifiable (explorer 503) or old block -> never notify; drop from seen so a
+                    # real fresh grant can still be announced later when the explorer answers again
+                    seen.discard(key)
+                    print('%s: unverified/stale grant tx %s (block %s, head %s) — ignored' % (label, tx[:14], bn, head), flush=True)
                     continue
-                new_msgs.append('💧 Faucet refill OK — %s\n+%g FLOP\ntx %s' % (label, amt, tx))
+                val = tx_amount(tx, addrs.get(label, ''))
+                if val:
+                    new_msgs.append('💧 Faucet refill OK — %s\n+%s FLOP\ntx %s' % (label, format(val, ',.0f'), tx))
+                else:
+                    new_msgs.append('💧 Faucet refill OK — %s\ntx %s' % (label, tx))
         for m in new_msgs:
             print(m.replace('\n', ' | '), flush=True)
-            tg(m)
+            mid = tg(m)
+            if mid:
+                tdel.append({'chat': TG_CHAT, 'msg': mid, 'at': time.time() + 1800})
         if new_msgs:
-            save_seen(seen)
+            save_seen(seen, tdel)
         first = False
         time.sleep(POLL_S)
 

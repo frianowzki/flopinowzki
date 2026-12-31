@@ -43,14 +43,12 @@ esac
 # each wallet writes its own <name>-claim.log; FLOP_CLAIM_LOG overrides, otherwise take the newest
 LOG=${FLOP_CLAIM_LOG:-}
 if [ -z "$LOG" ]; then
-  # claim.mjs writes <keystore folder>/logs/<name>-claim.log: look there too when the keystore
-  # lives outside the repo/state dir, otherwise the grant count stays 0
-  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log "$(dirname "$KS")"/logs/*-claim.log 2>/dev/null | head -1)
+  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log 2>/dev/null | head -1)
   LOG=${LOG:-$FLOP_STATE/logs/claim.log}
 fi
 TODAY=$(date -u +%Y-%m-%d)
 grants=0
-[ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*GRANT ok" "$LOG" 2>/dev/null || echo 0)
+[ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
 case "$grants" in ''|*[!0-9]*) grants=0;; esac
 
 # the budget file only counts if it belongs to today (UTC), otherwise it is yesterday's number
@@ -67,7 +65,7 @@ pending=$(node "$FLOP_DIR/journal.mjs" list 2>/dev/null | wc -l | tr -d ' ')
 cool=$(python3 -c '
 import json, sys
 try: print(len(json.load(open(sys.argv[1]))))
-except Exception: print(0)' "$FLOP_STATE/miner-cooldown.json" 2>/dev/null || echo 0)
+except Exception: print(0)' "$FLOP_STATE/peer-cooldown.json" 2>/dev/null || echo 0)
 
 # the log writes UTC; the operator reads WIB
 last="—"

@@ -74,7 +74,7 @@ Consequences the stack is built around:
    (`mailbox`, `hayesfloptribe`, `flopmesh`) **plus a direct quote** (`POST /session/offer`) to
    the miner endpoint for models whose indexer listings lag (DeepSeek), filtered by
    `minEscrow ≤ 500`, `duration ≥ 900`, `expiry > head + 10`, not blacklisted, then sorted by
-   the miner's **snapshot cap** (`miners_db.json`).
+   the miner's **snapshot cap** (`peers_db.json`).
 2. **Open** — `openChannelWithProfiledOffer` (offer path, no force-open). Re-checks
    `usedOfferNonces` and re-picks if the nonce got taken while queued.
 3. **Snapshot gate** — reads `channelCalibrationSnapshots(channelId)`:
@@ -109,7 +109,7 @@ Consequences the stack is built around:
 | **minimal escrow** | expected voucher is computed first (`turns ≈ dur×1.57/18` for DeepSeek × 1.05M gN, `dur×1.57/90` for Qwen × 0.62M gN, × 2e-8), then `esc = min(2×minEscrow, max(1.1, minEscrow×1.05+0.01, expectedVoucher))` — never above twice the miner's minimum, never scaled by wallet balance. Escrow only caps the payout (`min(escrow, G_n×2e-8)`), so a 29 FLOP lock for a 0.2 voucher was wasted capital; Qwen sessions now lock ~1.1–1.6, DeepSeek stays at the miner's 45–60 minimum |
 | **model identity for 763B** | the on-chain `modelName` is hex bytes (`0x646565…` → `deepseek-ai/DeepSeek-V4.1-Flash-1017`); the miner serves the **lowercase** name, so the turn payload uses `info.model` from `/session/info` (`deepseek-ai/deepseek-v4.1-flash-1017`) — anything else is HTTP 500 "requested model … does not match …" |
 | **direct offer quote** | `POST /session/offer` to the miner endpoint when indexer offers are stale/consumed (`OfferNonceUsed`); DeepSeek miners return a fresh signed quote on demand |
-| **flop-miner-doctor feed** | `sync_market.py` pulls `/api/network`, `/api/agent`, `/api/miners` every 10 min → `lb/doctor.json` (`/api/doctor` on the dashboard), and merges `freeSlots`, `perSlotRateGn`, `healthTag`, `score` into `miners_db.json` (additive only, fields never overwritten) |
+| **flop-miner-doctor feed** | `sync_market.py` pulls `/api/network`, `/api/agent`, `/api/miners` every 10 min → `lb/doctor.json` (`/api/doctor` on the dashboard), and merges `freeSlots`, `perSlotRateGn`, `healthTag`, `score` into `peers_db.json` (additive only, fields never overwritten) |
 | **offer filter** `minEscrow ≤ 500` | miners asking 10–60+ FLOP minimums are eligible, escrow follows `minEscrow × 1.05` |
 | **RPC failover** | `UnknownBlock` / 4003 → up to 6 retries rotating between RPC endpoints, 6 s apart |
 | **tip policy in the SDK** | `flopTipFor` now also pays a tip for `computeChannel.timeout` (0.05); 30 tip-0 timeouts used to clog the nonce queue permanently |
@@ -124,7 +124,7 @@ Consequences the stack is built around:
 | `session_offer.mjs` | the session runner described above (offer → open → turns → settle) |
 | `claim.mjs`, `claim-until-granted.sh` | faucet claim with stable nonce across 503, rotation on 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | timeout / force-open expiry / refund sweeps |
-| `miners_db.json`, `minerdb.py` | 2,330 miners (1,209 with DeepSeek history): burst cap, endpoint, snapshot max, per-slot rate, free slots, health tag, success stats |
+| `peers_db.json`, `peerdb.py` | 2,330 miners (1,209 with DeepSeek history): burst cap, endpoint, snapshot max, per-slot rate, free slots, health tag, success stats |
 | `health.py` | `/api/status`: balance, vouchers (tariff), G_n, settled count, spent today (WIB) |
 | `dash.py`, `board.html` | leaderboard + token dashboard (live explorer → cached market → labelled partial scan) |
 | `botd.mjs` | interactive Telegram card (Refresh reads live `/api/status`) |
@@ -225,8 +225,8 @@ when the mint appears late instead of punishing it.
 session_offer.mjs      one session: offer → open → turns → settle
 claim.mjs              faucet claim (signed, async receipt, nonce-safe)
 reclaim.mjs            timeout / expiry / refund sweep
-miners_db.json         miner metadata (cap, snapshot, endpoint, success)
-minerdb.py             query the miner DB (top / --settled / --ep)
+peers_db.json         miner metadata (cap, snapshot, endpoint, success)
+peerdb.py             query the miner DB (top / --settled / --ep)
 health.py              /api/status (balance, vouchers, G_n, settled, spent)
 dash.py                leaderboard + token dashboard
 board.html             dashboard UI

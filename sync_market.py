@@ -5,7 +5,7 @@ Writes:
   /data/workspace/flop/lb/market.json  -> raw traffic payload + savedAt (used by dash fallback)
   /data/workspace/flop/lb/coverage.json -> refreshed target/at using the local scan gn sum
   /data/workspace/flop/lb/doctor.json  -> flop-miner-doctor snapshots (network / agent / miners)
-  miners_db.json -> freeSlots + perSlotRateGn merged from the doctor miners feed
+  peers_db.json -> freeSlots + perSlotRateGn merged from the doctor miners feed
 
 Run periodically (systemd timer, every 10 min).
 """
@@ -18,12 +18,7 @@ import urllib.request
 FLOP = '/data/workspace/flop'
 TRAFFIC = 'https://testnet.flopscan.io/api/settlement-traffic?window=30d'
 DOCTOR = 'https://flop-miner-doctor.vercel.app'
-WALLET = os.environ.get('FLOP_WALLET', '')
-if not WALLET:
-    try:
-        WALLET = json.load(open(FLOP + '/boxes.json'))[0].get('address', '')
-    except Exception:
-        pass
+WALLET = '5ExampleWallet1111111111111111111111111111111'
 UA = {'user-agent': 'flopsync/1.0'}
 
 
@@ -79,7 +74,7 @@ def doctor():
 
     # merge miner health (freeSlots, perSlotRateGn) into miners_db for the sniper
     if miners:
-        p = os.path.join(FLOP, 'miners_db.json')
+        p = os.path.join(FLOP, 'peers_db.json')
         try:
             db = json.load(open(p))
             if not os.path.exists(p + '.bak'):

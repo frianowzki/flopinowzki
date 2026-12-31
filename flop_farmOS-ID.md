@@ -654,7 +654,7 @@ saldo sisa            : ~200 FLOP
 | 12 | Refill terkunci sehari | guard 22 jam salah konsep | aturan sebenarnya: spend + cap |
 | 13 | Claim jalan terus setelah grant | guard hilang saat state reset | `lastClaim` dipertahankan |
 | 14 | `409 nonce_reused` loop | nonce mati diulang terus | rotasi nonce otomatis |
-| 15 | Seluruh run mati | `miners.py` crash saat direktori timeout | retry 3× → halaman kosong |
+| 15 | Seluruh run mati | `peers.py` crash saat direktori timeout | retry 3× → halaman kosong |
 | 16 | Supervisor crash loop | `UnboundLocalError: settled` | urutan perhitungan dibetulkan |
 | 17 | CPU boros | keepawake 1,2 core | 0,35 core (ambang 0,25 vCPU) |
 | 18 | Mesin tak pernah idle | timer `--on-active` ter-reset tiap reload | timer wall-clock |
@@ -703,7 +703,7 @@ saldo sisa            : ~200 FLOP
 | 61 | Miner palsu bisa lolos gate `info-proof` | JSON dipercaya apa adanya, tanpa verifikasi tanda tangan | `proof.mjs`: sr25519 atas challenge + akun + identitas model |
 | 62 | `spend --dry-run` gagal tanpa wallet | guard "no wallets" kena juga saat dry-run | stub wallet untuk dry-run |
 | 63 | Kolom lokal tampak seperti data chain di `status` | header `settled/all` | jadi `local settle/all` |
-| 64 | `ready-miners.json` ditulis ke folder kerja | path relatif ke cwd | ditulis di folder config |
+| 64 | `ready-peers.json` ditulis ke folder kerja | path relatif ke cwd | ditulis di folder config |
 | 65 | `vouchers` mengulang error 4xx delapan kali | retry tanpa membedakan status | 4xx (selain 429) berhenti |
 | 66 | Setelah crash, wallet terkunci sampai 6 jam | lock dengan PID mati dianggap "mungkin PID daur ulang" selama <6 jam | PID mati langsung dibersihkan; hanya PID hidup yang basi setelah 2 jam |
 | 67 | Verifier menerima signature ber-`0x` | lebih longgar dari SDK | hex ketat, sama seperti verifier resmi |
@@ -801,7 +801,7 @@ cluster sybil      : tidak terdaftar
 supervisor.py       worker paralel, cap, model auto, shard, reclaim periodik
 spend_sdk.py        jalur SDK: seleksi miner, cap, retry outcome-unknown
 cli_session.py      jalur CLI resmi
-miners.py           katalog endpoint + live_offers + capacity + model_map
+peers.py           katalog endpoint + live_offers + capacity + model_map
 claim_job.py        claimer versi Python
 claim_async.mjs     claimer produksi (async, receipt, rotasi nonce)
 reclaim.py          discovery channel

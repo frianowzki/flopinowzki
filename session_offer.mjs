@@ -269,11 +269,11 @@ async function main() {
     // own endpoint must move with it, otherwise the pre-open info-proof check hits the OLD miner.
     const lookupEndpoint = async (addr) => {
       try {
-        const db = JSON.parse(readFileSync('/data/workspace/flop/miners_db.json', 'utf8')).miners || {}
+        const db = JSON.parse(readFileSync('/data/workspace/flop/peers_db.json', 'utf8')).miners || {}
         if (db[addr] && typeof db[addr].endpoint === 'string' && db[addr].endpoint) return db[addr].endpoint
       } catch {}
       try {
-        const mw = JSON.parse(readFileSync('/data/workspace/flop/state/minerwatch.json', 'utf8')).miners || {}
+        const mw = JSON.parse(readFileSync('/data/workspace/flop/state/peerwatch.json', 'utf8')).miners || {}
         if (mw[addr] && typeof mw[addr].endpoint === 'string' && mw[addr].endpoint) return mw[addr].endpoint
       } catch {}
       for (const u of ['https://flopmesh.com/api/miners?all=1', 'https://flop.trackingport.com/api/miners', 'https://api.floprouter.com/v1/miners?limit=1000']) {

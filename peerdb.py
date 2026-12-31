@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Search the miner database (cap, snap, highcap, endpoint).
 
-  python3 minerdb.py              # top 20 by snap_max then cap
-  python3 minerdb.py walletF        # substring match on address
-  python3 minerdb.py --settled    # only miners with snap_max >= 7900
+  python3 peerdb.py              # top 20 by snap_max then cap
+  python3 peerdb.py walletF        # substring match on address
+  python3 peerdb.py --settled    # only miners with snap_max >= 7900
 """
 import json, sys
 
-DB = '/data/workspace/flop/miners_db.json'
+DB = '/data/workspace/flop/peers_db.json'
 
 
 def main():

@@ -19,11 +19,11 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 | Stuck `closeCooperative` | unbounded 5 s retry loop, session hung 38 min holding a slot | bounded at 12 tries → outer force-close path reachable |
 | Stuck escrow (settling channels) | `reclaim_extra` only queried `status=open&limit=60`; `reclaim.py` never queried `settling` | `open` + `settling` + `pendingAck` with pagination; `needed finalize: 32` discovered (was 0) |
 | `reclaim_extra` deadlines | read `j.maxDuration` (0) → sent `timeout` before expiry, burning fee on `SessionNotExpired` | reads `j.sla.maxDuration`, `NOT_DUE` guard, per-attempt nonce, `--rpc` honoured, dry-run needs no password |
-| `boxsniper` snapshot data | `miners_db()` returned the envelope → `snap_max` always 0, allowance guard dead | unwrapped `{miners:{…}}`; guard + ordering live |
+| `boxsniper` snapshot data | `peers_db()` returned the envelope → `snap_max` always 0, allowance guard dead | unwrapped `{miners:{…}}`; guard + ordering live |
 | `health.py` gate | `/wake` leaked the status snapshot, `/api/box|view|settled` failed open | gate applies to all, `/wake` boots `null` without token, JSON escaped |
 | `dash.py` | `pool` cache key collision, dead sort, late settles counted failed, live share on wrong units, reclaim button broken by `JSON.stringify` quotes, voucher total priced only 40 channels | all fixed; `/api/board` p95 < 1 s |
 | alerts | watch advanced state before Telegram ack, scanned only last log line; turn_alert advanced offsets before send | state/offset only advance after delivery; byte-offset grant scan; atomic pending file |
-| `shoot_mix567` | KeyError on 15-turn mode, ZeroDivision on empty list/empty indexers, unsynchronised `bad_miners.json` | fixed; flock + atomic replace |
+| `shoot_mix567` | KeyError on 15-turn mode, ZeroDivision on empty list/empty indexers, unsynchronised `bad_peers.json` | fixed; flock + atomic replace |
 | `step.sh` | `awk "BEGIN{…$var…}"` shell-injection shape, unvalidated numbers, lost spend when mint landed late | `awk -v`, numeric validation, pending spend ledger |
 
 ## Commit log
@@ -31,7 +31,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 | Commit | Scope |
 |---|---|
 | `c5f3cd1` | enable view gate on :3000, wake page fetches carry token, botd status with token |
-| `ee5f230` | batch 1 — session_offer (offer normalisation, close/capacity/lock/tip/retry bounds), boxsniper (miners_db, MINESCROW, GAP, fd), sniper (GAP, fd), health (gate leak, wake boot, escrow parse, tmp cache), dash (pool cache, sort, share, fin quotes, token), botd (reclaim path, OUR_ADDR) |
+| `ee5f230` | batch 1 — session_offer (offer normalisation, close/capacity/lock/tip/retry bounds), boxsniper (peers_db, MINESCROW, GAP, fd), sniper (GAP, fd), health (gate leak, wake boot, escrow parse, tmp cache), dash (pool cache, sort, share, fin quotes, token), botd (reclaim path, OUR_ADDR) |
 | `fef4aff` | batch 2 — reclaim_extra, reclaim.py, reclaim_all.sh, claim-until-granted.sh, shoot_mix567, common.mjs, session.mjs, gn.mjs, fees.mjs |
 | `07bb5b9` | track reclaim.py + reclaim_all.sh |
 | `af9b137` | box_resume validates `instabox ls` output |
@@ -53,7 +53,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 - **LOW** adaptive diagnostic log unreachable (`i === 0` inside `i + 1 >= 40`) → logged at turn 40. **fixed**
 
 ### sniper.py / boxsniper.py / box_resume.py / rate_watch.py
-- **HIGH** `boxsniper.miners_db` never unwrapped `miners` → snapshot guard dead. **fixed**
+- **HIGH** `boxsniper.peers_db` never unwrapped `miners` → snapshot guard dead. **fixed**
 - **MED** boxsniper escrow capped at 500 while `SNIPER_MINESCROW` configurable; unreadable passfile silently became `''`; log fd leaked; GAP accumulated instead of resetting. **fixed**
 - **LOW** sniper dead `if/else` (both 10.0) wiped the stagger; fd leak. **fixed**
 - **LOW** `box_resume` did not validate `ls` rc/shape; `rate_watch` recorded zero rows if MAIN was missing (deferred — board name is stable; noted). **fixed / deferred**
@@ -108,7 +108,7 @@ Files audited (≈21k lines total): `sniper.py`, `boxsniper.py`, `session_offer.
 ### common.mjs / session.mjs / gn.mjs / shoot_mix567.py / step.sh
 - **HIGH** shoot_mix567 `cnt[15]` KeyError. **fixed**
 - **HIGH** shoot_mix567 ZeroDivision on empty list / empty indexer env. **fixed**
-- **MED** shoot_mix567 `bad_miners.json` RMW without lock. **fixed**
+- **MED** shoot_mix567 `bad_peers.json` RMW without lock. **fixed**
 - **MED** common `eat()` appended stderr into the stdout JSON buffer. **fixed**
 - **MED** session `redact()` returned the raw subtree at depth > 6 (seed leak). **fixed**
 - **MED** session intent file non-atomic / mode not applied on overwrite. **fixed**

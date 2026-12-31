@@ -73,7 +73,7 @@ Konsekuensi yang jadi dasar desain:
    `flopmesh`) **plus quote langsung** (`POST /session/offer`) ke endpoint miner untuk model yang
    listing indexer-nya telat (DeepSeek), disaring `minEscrow ≤ 500`, `duration ≥ 900`,
    `expiry > head + 10`, bukan blacklist, lalu diurutkan berdasarkan **snapshot cap** miner
-   (`miners_db.json`).
+   (`peers_db.json`).
 2. **Open** — `openChannelWithProfiledOffer` (jalur offer, bukan force-open). Cek ulang
    `usedOfferNonces`, pilih ulang kalau nonce keburu diambil saat antre.
 3. **Snapshot gate** — baca `channelCalibrationSnapshots(channelId)`:
@@ -108,7 +108,7 @@ Konsekuensi yang jadi dasar desain:
 | **escrow minimal** | voucher yang diharapkan dihitung dulu (`turns ≈ dur×1,57/18` untuk DeepSeek × 1,05M gN, `dur×1,57/90` untuk Qwen × 0,62M gN, × 2e-8), lalu `esc = min(2×minEscrow, max(1,1, minEscrow×1,05+0,01, voucher))` — maksimal 2× minimum miner, tidak pernah diskalakan ke saldo wallet. Escrow cuma batas atas payout (`min(escrow, G_n×2e-8)`), jadi kunci 29 FLOP untuk voucher 0,2 itu modal terbuang; Qwen kini ~1,1–1,6, DeepSeek tetap di minimum miner 45–60 |
 | **identitas model 763B** | `modelName` on-chain berupa hex bytes (`0x646565…` → `deepseek-ai/DeepSeek-V4.1-Flash-1017`); miner melayani nama **lowercase**, jadi payload turn pakai `info.model` dari `/session/info` (`deepseek-ai/deepseek-v4.1-flash-1017`) — selain itu HTTP 500 "requested model … does not match …" |
 | **quote offer langsung** | `POST /session/offer` ke endpoint miner saat offer indexer basi/terpakai (`OfferNonceUsed`); miner DeepSeek memberi quote bertanda tangan baru saat diminta |
-| **feed flop-miner-doctor** | `sync_market.py` menarik `/api/network`, `/api/agent`, `/api/miners` tiap 10 menit → `lb/doctor.json` (`/api/doctor` di dashboard), dan merge `freeSlots`, `perSlotRateGn`, `healthTag`, `score` ke `miners_db.json` (aditif saja, field lama tidak ditimpa) |
+| **feed flop-miner-doctor** | `sync_market.py` menarik `/api/network`, `/api/agent`, `/api/miners` tiap 10 menit → `lb/doctor.json` (`/api/doctor` di dashboard), dan merge `freeSlots`, `perSlotRateGn`, `healthTag`, `score` ke `peers_db.json` (aditif saja, field lama tidak ditimpa) |
 | **filter offer** `minEscrow ≤ 500` | miner yang minta minimum 10–60+ FLOP ikut eligible, escrow mengikuti `minEscrow × 1.05` |
 | **failover RPC** | `UnknownBlock` / 4003 → sampai 6 retry dengan rotasi endpoint RPC, jeda 6 dtk |
 | **kebijakan tip di SDK** | `flopTipFor` sekarang juga memberi tip untuk `computeChannel.timeout` (0,05); 30 timeout tip-0 pernah menyumbat antrean nonce |
@@ -123,7 +123,7 @@ Konsekuensi yang jadi dasar desain:
 | `session_offer.mjs` | runner sesi (offer → open → turn → settle) |
 | `claim.mjs`, `claim-until-granted.sh` | claim faucet: nonce tetap saat 503, rotasi saat 409 |
 | `reclaim.mjs`, `reclaim_extra.mjs` | sapuan timeout / expireForceOpen / refund |
-| `miners_db.json`, `minerdb.py` | 2.330 miner (1.209 punya riwayat DeepSeek): burst cap, endpoint, snapshot max, rate per slot, free slot, health tag, statistik sukses |
+| `peers_db.json`, `peerdb.py` | 2.330 miner (1.209 punya riwayat DeepSeek): burst cap, endpoint, snapshot max, rate per slot, free slot, health tag, statistik sukses |
 | `health.py` | `/api/status`: saldo, voucher (tarif), G_n, jumlah settle, spent hari ini (WIB) |
 | `dash.py`, `board.html` | dashboard leaderboard + token (explorer live → market cache → scan parsial berlabel) |
 | `botd.mjs` | kartu Telegram interaktif (Refresh baca `/api/status` live) |
@@ -224,8 +224,8 @@ saat mint muncul telat, bukan menghukumnya.
 session_offer.mjs      satu sesi: offer → open → turn → settle
 claim.mjs              claim faucet (signed, receipt async, aman nonce)
 reclaim.mjs            sapuan timeout / expiry / refund
-miners_db.json         metadata miner (cap, snapshot, endpoint, sukses)
-minerdb.py             query DB miner (top / --settled / --ep)
+peers_db.json         metadata miner (cap, snapshot, endpoint, sukses)
+peerdb.py             query DB miner (top / --settled / --ep)
 health.py              /api/status (saldo, voucher, G_n, settled, spent)
 dash.py                dashboard leaderboard + token
 board.html             UI dashboard

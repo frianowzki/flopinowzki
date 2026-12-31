@@ -163,7 +163,7 @@ const KEYBOARD = (idx = ALL_IDX) => ({
     ...selector(idx),
     [{ text: '🎟 Vouchers', callback_data: `a:vou:${idx}` }, { text: '✅ Settled', callback_data: `a:settled:${idx}` }],
     [{ text: '🔄 Active', callback_data: `a:active:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
-    [{ text: '🌐 Network', callback_data: `a:net:${idx}` }, { text: '🧮 Tokens', callback_data: `a:calc:${idx}` }],
+    [{ text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }, { text: '🧮 Tokens', callback_data: `a:calc:${idx}` }],
     [{ text: '🏆 Leaderboard', callback_data: `a:top:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
@@ -216,9 +216,13 @@ async function boardApi() {
 
 // leaderboard: on-chain mint, best available source — explorer traffic (whole life) when it has a
 // bigger supply than the local scan (the scan is still catching up)
-const OUR_ADDR = {
-  'YOUR_WALLET_ADDRESS_HERE': 'wallet',
-}
+const OUR_ADDR = (() => {
+  if (process.env.FLOP_OUR_ADDR) return { [process.env.FLOP_OUR_ADDR]: process.env.FLOP_OUR_LABEL || 'wallet' }
+  try {
+    const b = JSON.parse(readFileSync('/data/workspace/flop/boxes.json', 'utf8'))[0]
+    return b && b.address ? { [b.address]: b.name || 'wallet' } : {}
+  } catch { return {} }
+})()
 async function leaderboard() {
   const [b, t30] = await Promise.all([boardApi(), traffic30()])
   const lb = b && b.leaderboard
@@ -401,11 +405,11 @@ async function dashboard() {
   if (!st || st.error) return `<b>${esc(process.env.FLOP_LABEL || 'FLOP farm')}</b>\n\n<i>status unavailable — try Refresh</i>`
   const pending = (await node([join(DIR, 'journal.mjs'), 'list'], 30000)).split('\n').filter((l) => l.trim()).length
   let cool = 0
-  try { cool = Object.keys(JSON.parse(readFileSync(join(STATE, 'miner-cooldown.json'), 'utf8'))).length } catch {}
+  try { cool = Object.keys(JSON.parse(readFileSync(join(STATE, 'peer-cooldown.json'), 'utf8'))).length } catch {}
   return `<b>${esc(process.env.FLOP_LABEL || 'FLOP farm')}</b> · 🕒 ${wibMs(Date.now())}
 
 💰 Balance   : <b>${ok(st.balance)}</b> FLOP
-🎟 Vouchers  : <b>${ok(st.vouchers)}</b>${st.vouchers_onchain != null ? `\n💠 On-chain : <b>${ok(st.vouchers_onchain)}</b> <i>(legacy mint, pra-rule)</i>` : ''}
+🎟 Vouchers  : <b>${ok(st.vouchers)}</b> <i>(tariff)</i>${st.vouchers_onchain != null ? `\n💠 On-chain : <b>${ok(st.vouchers_onchain)}</b> <i>(legacy mint, pra-rule)</i>` : ''}
 ⚡ G_n       : <b>${st.gn != null ? Number(st.gn).toLocaleString('en-US') : '?'}</b> · ${st.settled ?? '?'} settled
 🤖 Model     : ${esc(st.model || '—')}
 📊 Today     : ${fx(st.spent)}/500 FLOP spent · ${st.grants ?? 0} grants (max 3/24h)
@@ -456,24 +460,15 @@ async function gnSupply() {
 }
 
 async function calculator() {
-  // fast path: one board call (was 11 box requests, 45 s timeout each + retry -> ~6 s when all
-  // boxes answer, minutes when one is asleep)
-  const bfast = await boardApi()
-  let parts
-  let supply = 0
-  if (bfast && Array.isArray(bfast.wallets) && bfast.wallets.length) {
-    parts = bfast.wallets.map((w) => ({ name: String(w.name || '?'), vouchers: Number(w.vouchers || 0), stale: !!w.stale }))
-    supply = Number((((bfast.leaderboard || {}).supply || {}).agents) || 0)
-  } else {
-    parts = await Promise.all(BOXES.map(async (box) => {
-      const st = await boxFetch(box, '/api/status', 45000, 2)
-      if (!st) return { name: shortName(box.name), vouchers: 0, down: true }
-      return { name: shortName(box.name), vouchers: Number(st.vouchers || 0), stale: !!st.__staleAt }
-    }))
-  }
+  const parts = await Promise.all(BOXES.map(async (box) => {
+    const st = await boxFetch(box, '/api/status', 45000, 2)
+    if (!st) return { name: shortName(box.name), vouchers: 0, down: true }
+    return { name: shortName(box.name), vouchers: Number(st.vouchers || 0), stale: !!st.__staleAt }
+  }))
   const mine = parts.reduce((a, p2) => a + p2.vouchers, 0)
 
-  if (!supply) try { const cov = JSON.parse(readFileSync(join(STATE, 'lb', 'coverage.json'), 'utf8')); supply = Number(cov.target || 0) * 2e-8 } catch {}
+  let supply = 0
+  try { const cov = JSON.parse(readFileSync(join(STATE, 'lb', 'coverage.json'), 'utf8')); supply = Number(cov.target || 0) * 2e-8 } catch {}
   if (!supply) try { const bb = await boardApi(); supply = Number((((bb || {}).leaderboard || {}).supply || {}).agents || 0) } catch {}
   if (!supply) supply = await gnSupply()
   if (!supply) return '<b>Tokens</b>\nnetwork supply unreadable right now — try Refresh'
@@ -524,11 +519,6 @@ async function boxJson(box, path) {
   // the explorer pagination behind /api/settled can take ~30 s on a busy wallet: give it room
   // and one retry, otherwise the box drops out of the sum and the ALL-wallet totals bounce.
   // when the box is in cooldown the cached last-known payload is used instead (marked __staleAt)
-  // SPEED: a fresh cache hit answers instantly — repeated Refresh clicks no longer wait 30 s/box
-  const k = `${box.name}|${path}`
-  const ttl = path === '/api/settled' ? 180000 : 20000
-  const c = CACHE[k]
-  if (c && c.j && Date.now() - c.at < ttl && !c.j.__staleAt) return c.j
   return boxFetch(box, path, 60000, 2)
 }
 
@@ -540,48 +530,7 @@ async function allBoxes() {
   return BOXES.map((b, i) => ({ name: shortName(b.name), st: sts[i], sd: sds[i] }))
 }
 
-// boardHome: the ALL-wallets “home” card straight from the main dash /api/board (single request,
-// ~1 s). The old path asked 11 boxes x 2 endpoints with a 60 s timeout + retry — on a box that was
-// asleep that meant minutes before the Refresh button answered.
-async function boardHome() {
-  const b = await boardApi()
-  if (!b || !Array.isArray(b.wallets) || !b.wallets.length) return null
-  const ws = b.wallets
-  const bal = ws.reduce((a, w) => a + _n(w.balance), 0)
-  const vou = ws.reduce((a, w) => a + _n(w.vouchers), 0)
-  const cnt = ws.reduce((a, w) => a + _n(w.settled), 0)
-  const gn = ws.reduce((a, w) => a + _n(w.gn), 0)
-  const esc = ws.reduce((a, w) => a + _n(w.act_escrow), 0)
-  const bwHead = 'wallet'.padEnd(8) + 'balance'.padStart(9) + 'vouch'.padStart(8) + 'settled'.padStart(9) + '   G_n'.padStart(10)
-  const per = ws.map((w) => {
-    const nm = String(w.name || '?').slice(0, 7).padEnd(7) + (w.stale ? '*' : ' ')
-    return nm + _f2(w.balance).padStart(9) + _n(w.vouchers).toFixed(2).padStart(8) + String(_n(w.settled)).padStart(9) + ((_n(w.gn) / 1e9).toFixed(2) + 'B').padStart(10)
-  })
-  let estTok = null
-  try {
-    let sup = Number((((b || {}).leaderboard || {}).supply || {}).agents || 0)
-    if (!sup) try { const cov = JSON.parse(readFileSync(join(STATE,'lb','coverage.json'),'utf8')); sup = Number(cov.target||0)*2e-8 } catch {}
-    if (!sup) try { sup = await gnSupply() } catch {}
-    if (sup > 0 && vou > 0) estTok = vou * (CAMPAIGN_TOKENS / sup) * 0.25
-  } catch {}
-  return `<b>🌐 ALL WALLETS</b> · ${ws.length}/${ws.length} online\n` +
-    `<i>${wibMs(Date.now())}</i>\n\n` +
-    `<pre>💰 balance   ${_f2(bal).padStart(10)} FLOP\n` +
-    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}\n` +
-    `✅ settled   ${String(cnt).padStart(10)}   G_n ${(gn / 1e9).toFixed(2)}B\n` +
-    `💸 escrow    ${_f2(esc).padStart(10)} FLOP\n` +
-    (estTok !== null ? `🧮 est. ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)} FLOP` : '') +
-    `</pre>\n\n` +
-    `<b>By wallet</b>\n<pre>${bwHead}\n${per.join('\n')}</pre>\n`
-}
-
 async function allView(action, page = 0) {
-  if (action === 'net' || action === 'boxes') return netView()
-  // home card: fast path from the main dash board
-  if (!['settled', 'active', 'expired', 'vou', 'bal', 'gn', 'faucet', 'miners'].includes(action)) {
-    const fast = await boardHome()
-    if (fast) return fast
-  }
   const parts = await allBoxes()
   const online = parts.filter((p) => p.st && !p.st.__staleAt)
   const staleNames = parts.filter((p) => p.st && p.st.__staleAt).map((p) => p.name)
@@ -654,11 +603,11 @@ async function allView(action, page = 0) {
     const tbl = (obj, kl, hdr) => hdr + '\n' + Object.entries(obj).sort((x, y) => y[1].v - x[1].v).slice(0, 6)
       .map(([k, v]) => String(k).slice(0, kl).padEnd(kl) + String(v.n).padStart(5) + v.v.toFixed(4).padStart(10)).join('\n')
     const avg = chs.length ? (t.voucher / chs.length) : 0
-    return `<b>🎟 Vouchers</b>\n\n` +
+    return `<b>🎟 Vouchers</b> · tariff (min(escrow, G_n×2e-8))\n\n` +
       `total <b>${t.voucher.toFixed(4)}</b> · ${chs.length} settled · avg ${avg.toFixed(4)}/ch\n\n` +
       `<b>By turns</b>\n<pre>${tbl(byTurns, 12, 'turns'.padEnd(12) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
       `<b>By model</b>\n<pre>${tbl(byModel, 18, 'model'.padEnd(18) + 'ch'.padStart(5) + 'voucher'.padStart(10))}</pre>\n\n` +
-      ''
+      `<i>voucher = min(escrow, G_n × 2e-8)</i>`
   }
 
   if (action === 'bal') {
@@ -703,13 +652,14 @@ async function allView(action, page = 0) {
   return `<b>🌐 ALL WALLETS</b> · ${online.length}/${parts.length} online\n` +
     `<i>${wibMs(Date.now())}</i>\n\n` +
     `<pre>💰 balance   ${_f2(bal).padStart(10)} FLOP\n` +
-    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}\n` +
+    `🎟 vouchers  ${vou.toFixed(2).padStart(10)}   tariff\n` +
     `✅ settled   ${String(t.count).padStart(10)}   G_n ${(t.gn / 1e9).toFixed(2)}B\n` +
-    `💸 escrow    ${_f2(t.escrow).padStart(10)} FLOP\n` +
-    (estTok !== null ? `🧮 est. ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)} FLOP` : '') +
+    `💸 escrow    ${_f2(t.escrow).padStart(10)} FLOP → ${t.voucher.toFixed(4)} voucher\n` +
+    (estTok !== null ? `🧮 est. free tokens ${Number(estTok).toLocaleString('en-US', { maximumFractionDigits: 2 }).padStart(10)}` : '') +
     `</pre>\n\n` +
     `<b>By wallet</b>\n<pre>${bwHead}\n${per.join('\n')}</pre>\n\n` +
-    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') + `\n`
+    (staleNames.length ? `\n<i>⏸ cooldown (last known data): ${staleNames.map(esc).join(', ')}</i>` : '') +
+    `\n<i>voucher = min(escrow, G_n × 2e-8)</i>`
 }
 
 async function view(action) {
@@ -730,11 +680,11 @@ async function view(action) {
       return `<b>Faucet</b>\n${await faucetInfo()}`
     case 'miners': {
       let ready = []
-      try { ready = JSON.parse(readFileSync(join(DIR, 'ready-miners.json'), 'utf8')).ready || [] } catch {}
+      try { ready = JSON.parse(readFileSync(join(DIR, 'ready-peers.json'), 'utf8')).ready || [] } catch {}
       let stats = {}
-      try { stats = JSON.parse(readFileSync(join(STATE, 'miner-stats.json'), 'utf8')) } catch {}
+      try { stats = JSON.parse(readFileSync(join(STATE, 'peer-stats.json'), 'utf8')) } catch {}
       let cool = {}
-      try { cool = JSON.parse(readFileSync(join(STATE, 'miner-cooldown.json'), 'utf8')) } catch {}
+      try { cool = JSON.parse(readFileSync(join(STATE, 'peer-cooldown.json'), 'utf8')) } catch {}
       const byModel = {}
       for (const r of ready) byModel[r.model] = (byModel[r.model] || 0) + 1
       const top = Object.entries(stats).sort((a, b) => (b[1].ok || 0) - (a[1].ok || 0)).slice(0, 5)
@@ -748,7 +698,7 @@ async function view(action) {
       return `<b>Recent settlements</b>\n<pre>${esc(mints.join('\n') || 'none yet')}</pre>`
     }
     case 'expired': {
-      const out = await node([join(DIR, 'node', 'reclaim_extra.mjs'), '--all', '--dry-run',
+      const out = await node([join(DIR, 'reclaim_extra.mjs'), '--all', '--dry-run',
         '--keystore', KS, '--rpc', RPC], 180000)
       const rows = out.split('\n').filter((l) => l.trim().startsWith('{')).map((l) => {
         try { return JSON.parse(l) } catch { return null }
@@ -763,9 +713,8 @@ async function view(action) {
     }
     case 'calc':
       return calculator()
-    case 'net':
     case 'boxes':
-      return netView()
+      return boxesView()
     case 'status':
       return `${await dashboard()}\n\n<b>Faucet detail</b>\n${await faucetInfo()}`
     case 'home':
@@ -773,57 +722,6 @@ async function view(action) {
       return dashboard()
   }
 }
-
-async function netView() {
-  let tp = {}
-  try { tp = JSON.parse(readFileSync(join(STATE, 'state', 'txpool.json'), 'utf8')) } catch {}
-  const pend = Number(tp.pending ?? -1)
-  const cap = Number(tp.cap || 8192)
-  const pct = pend >= 0 ? Math.round((pend / cap) * 100) : -1
-  const label = pend < 0 ? '—' : pend >= 7000 ? '🔴 FULL' : pend >= 4000 ? '🟠 BUSY' : '🟢 CLEAR'
-  const bars = pend >= 0 ? Math.round(pct / 10) : 0
-  const bar = '█'.repeat(bars) + '░'.repeat(10 - bars)
-  const secs = Object.entries(tp.sections || {}).sort((a, b) => b[1] - a[1]).slice(0, 5)
-    .map(([k, v]) => `${k}: ${v}`).join(' · ')
-  const age = tp.t ? Math.round((Date.now() - tp.t) / 1000) : null
-  let rateLine = ''
-  try {
-    const rows = readFileSync(join(STATE, 'logs', 'rate.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-    const b = rows[rows.length - 1]
-    const a = rows.find((r) => r.t >= b.t - 3600) || rows[0]
-    const h = Math.max(0.05, (b.t - a.t) / 3600)
-    const dv = b.total_v - a.total_v
-    rateLine = `📈 Last hour: <b>${dv.toFixed(1)}</b> v · ${b.total_settled - a.total_settled} settled · <b>${(dv / h).toFixed(1)} v/h</b>`
-  } catch {}
-  return `<b>🌐 Network</b> · 🕒 ${wibMs(Date.now())}\n\n` +
-    `<b>📦 TX pool</b>  ${label}\n` +
-    (pend >= 0 ? `<code>${bar}</code> ${pend}/${cap} (${pct}%)\n` : '') +
-    (tp.block ? `⛓ block <b>${tp.block}</b> · fee mult <b>${tp.mult}x</b>\n` : '') +
-    (secs ? `<i>${esc(secs)}</i>\n` : '') +
-    (age !== null ? `<i>updated ${age}s ago</i>\n` : '') +
-    `\n${rateLine}`
-}
-
-const POOL_ALERT_FILE = join(STATE, 'tg', 'pool_alert.json')
-let _poolState = null
-try { _poolState = JSON.parse(readFileSync(POOL_ALERT_FILE, 'utf8')).state } catch {}
-async function poolAlertTick() {
-  let tp
-  try { tp = JSON.parse(readFileSync(join(STATE, 'state', 'txpool.json'), 'utf8')) } catch { return }
-  const pend = Number(tp.pending ?? -1)
-  if (pend < 0) return
-  const st = pend >= 7000 ? 'full' : pend < 3000 ? 'clear' : 'busy'
-  if (st !== _poolState) {
-    let _sent = null
-    if (st === 'full') _sent = await api('sendMessage', { chat_id: owner, text: `🔴 <b>TX POOL FULL</b> — ${pend}/${tp.cap || 8192} pending. New opens will be dropped (1016).`, parse_mode: 'HTML', disable_web_page_preview: true })
-    else if (st === 'clear' && _poolState === 'full') _sent = await api('sendMessage', { chat_id: owner, text: `🟢 <b>TX POOL CLEAR</b> — ${pend}/${tp.cap || 8192} pending. Opens can go through again.`, parse_mode: 'HTML', disable_web_page_preview: true })
-    const _mid = _sent && _sent.result && _sent.result.message_id
-    if (_mid) setTimeout(() => { api('deleteMessage', { chat_id: owner, message_id: _mid }).catch(() => {}) }, 60 * 1000)  // auto-delete after 1 minute
-    _poolState = st
-    try { writeFileSync(POOL_ALERT_FILE, JSON.stringify({ state: st, t: Date.now() })) } catch {}
-  }
-}
-setInterval(poolAlertTick, 60000)
 
 async function sendHome(chatId, editId) {
   const text = await remoteView(ALL_IDX, 'home')

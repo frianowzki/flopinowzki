@@ -4,7 +4,7 @@
 //
 // A miner that opens a channel but never settles burns the open fee and locks the escrow until
 // the deadline. Retrying it immediately just burns another fee, so a failure parks it for 30
-// minutes. State lives in miner-cooldown.json next to this script (override with FLOP_STATE).
+// minutes. State lives in peer-cooldown.json next to this script (override with FLOP_STATE).
 //
 //   node pick.mjs                 -> miner|endpoint|model|floor   (exit 1 when none available)
 //   node pick.mjs --failed <addr> -> park <addr> for 30 minutes
@@ -15,9 +15,9 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || HERE
-const FILE = join(STATE, 'miner-cooldown.json')
-const STATS = join(STATE, 'miner-stats.json')
-const READY = join(HERE, 'ready-miners.json')
+const FILE = join(STATE, 'peer-cooldown.json')
+const STATS = join(STATE, 'peer-stats.json')
+const READY = join(HERE, 'ready-peers.json')
 const PARK_MS = 30 * 60 * 1000
 const now = Date.now()
 

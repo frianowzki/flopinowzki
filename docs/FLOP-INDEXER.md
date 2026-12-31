@@ -100,7 +100,7 @@ tiap miner endpoint: POST /session/offer (fresh signed quote) ──┘
 // flop-indexer — minimal signed-offer indexer for FLOP testnet.
 // Node >= 20, zero npm dependencies (uses global fetch).
 // Env: PORT (8787) · REFRESH_MS (20000) · TIMEOUT_MS (8000) · PRUNE_MS (30 min)
-//      MAX_MINERS (200) · SEED_SOURCES (comma list) · MINERS_FILE (./miners.json)
+//      MAX_MINERS (200) · SEED_SOURCES (comma list) · MINERS_FILE (./peers.json)
 //      SNAPSHOT_FILE ('' = off; e.g. ./snapshot.json) · BIND (0.0.0.0)
 
 import http from 'node:http'
@@ -115,7 +115,7 @@ const MAX_MINERS = Number(process.env.MAX_MINERS || 200)
 const SEED_SOURCES = (process.env.SEED_SOURCES ??
   'https://mailbox.testnet.flop.network,https://flopmesh.com,https://hayesfloptribe.com')
   .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean)
-const MINERS_FILE = process.env.MINERS_FILE || './miners.json'
+const MINERS_FILE = process.env.MINERS_FILE || './peers.json'
 const SNAPSHOT_FILE = process.env.SNAPSHOT_FILE || ''
 
 // ---- state ---------------------------------------------------------------
@@ -129,7 +129,7 @@ if (existsSync(MINERS_FILE)) {
     for (const m of JSON.parse(readFileSync(MINERS_FILE, 'utf8'))) {
       if (m && m.miner && m.endpoint) miners.set(String(m.miner), String(m.endpoint).replace(/\/$/, ''))
     }
-  } catch (e) { console.error('[miners.json]', e.message) }
+  } catch (e) { console.error('[peers.json]', e.message) }
 }
 
 function addRow(row, endpoint, src) {
@@ -252,7 +252,7 @@ tick().catch((e) => console.error('tick', e))
 setInterval(() => tick().catch((e) => console.error('tick', e)), REFRESH_MS)
 ```
 
-## 6. File 3 — `miners.json` (opsional, seed miner + endpoint)
+## 6. File 3 — `peers.json` (opsional, seed miner + endpoint)
 
 ```json
 [
@@ -270,7 +270,7 @@ TIMEOUT_MS=8000
 PRUNE_MS=1800000
 MAX_MINERS=200
 SEED_SOURCES=https://mailbox.testnet.flop.network,https://flopmesh.com,https://hayesfloptribe.com
-MINERS_FILE=./miners.json
+MINERS_FILE=./peers.json
 SNAPSHOT_FILE=
 ```
 
@@ -282,7 +282,7 @@ SNAPSHOT_FILE=
 # 1) Node 20+
 node -v    # harus >= v20
 
-# 2) taruh file: index.mjs, package.json, miners.json, .env
+# 2) taruh file: index.mjs, package.json, peers.json, .env
 mkdir -p ~/flop-indexer && cd ~/flop-indexer
 cp /path/ke/index.mjs /path/ke/package.json .
 cp .env.example .env      # edit kalau perlu
@@ -339,7 +339,7 @@ WantedBy=multi-user.target
 
 ```bash
 sudo useradd -r -s /usr/sbin/nologin flop 2>/dev/null || true
-sudo mkdir -p /opt/flop-indexer && sudo cp index.mjs package.json miners.json /opt/flop-indexer/
+sudo mkdir -p /opt/flop-indexer && sudo cp index.mjs package.json peers.json /opt/flop-indexer/
 sudo cp .env.example /opt/flop-indexer/.env
 sudo systemctl daemon-reload && sudo systemctl enable --now flop-indexer
 sudo systemctl status flop-indexer --no-pager

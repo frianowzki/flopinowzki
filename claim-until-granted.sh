@@ -11,19 +11,17 @@
 #
 #   ./claim-until-granted.sh [rounds] [minutes-per-round]
 set -uo pipefail
-# one claim loop per box: a second instance only doubles the faucet requests
-if command -v flock >/dev/null 2>&1; then exec 8>/tmp/claim-until-granted.lock; flock -n 8 || exit 0; fi
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
 ROUNDS=${1:-12}
 PER_ROUND=${2:-3}
-case "$PER_ROUND" in ''|*[!0-9]*) PER_ROUND=3;; esac
 LOG=$STATE/logs/claim-until-granted.log
 mkdir -p "$STATE/logs" "$STATE/state"
 
 export FLOP_DIR="$DIR" FLOP_STATE="$STATE" FLOP_CONFIG="$CFG"
 export FLOP_RPC=${FLOP_RPC:-https://testnet.flop.network}
+export CLAIM_FAST=${CLAIM_FAST:-1}
 cd "$DIR" || exit 1
 
 # the wallet's name and keystore directory decide where claim.mjs keeps its nonce

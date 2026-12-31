@@ -31,8 +31,7 @@ const jobs = [
   { name: 'reclaim', file: 'reclaim.mjs', extra: ['--every', String(cfg.reclaimSeconds || 300)] },
 ]
 
-const _models = Array.isArray(cfg.models) ? cfg.models : (typeof cfg.models === 'string' && cfg.models.trim() ? [cfg.models.trim()] : [])
-const modelLabel = (_models.length ? _models.join(' | ') : cfg.model) || 'qwen/qwen3-32b-fp8'
+const modelLabel = (cfg.models && cfg.models.length ? cfg.models.join(' | ') : cfg.model) || 'qwen/qwen3-32b-fp8'
 console.log(`${stamp()} farm: ${cfg.wallets.length} wallet(s), model ${modelLabel}, ` +
   `escrow ${cfg.escrow} (max ${cfg.escrowMax}), tokens ${cfg.tokens}`)
 console.log(`${stamp()} farm: ${jobs.map((j) => j.name).join(' + ')} starting`)

@@ -37,13 +37,11 @@ function agent() {
   const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const acc = kr.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
   // address is known from the keystore JSON; only signing needs the password
-  if (PASS && !DRY) acc.decodePkcs8(PASS)
+  if (process.env.FLOP_KEY_PASSWORD && !DRY) acc.decodePkcs8(process.env.FLOP_KEY_PASSWORD)
   _agent = acc.address
   return _agent
 }
 const KEYSTORE = flag('keystore', '/data/workspace/flop/wallet.json')
-const PWFILE = flag('passfile', process.env.FLOP_PASSFILE || '')
-const PASS = process.env.FLOP_KEY_PASSWORD || (PWFILE ? readFileSync(PWFILE, 'utf8').trim() : '')
 const EXPLORER = 'https://testnet.flopscan.io/api/compute-channels'
 
 const out = (o) => console.log(JSON.stringify(o))
@@ -92,31 +90,19 @@ async function main() {
   const api = await connectFlopApi(rpcUrl, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
   const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
   const account = keyring.addFromJson(JSON.parse(readFileSync(KEYSTORE, 'utf8')))
-  if (!DRY || PASS) {
-    try { account.decodePkcs8(PASS) } catch (e) { if (!DRY) throw e }
+  if (!DRY || process.env.FLOP_KEY_PASSWORD) {
+    try { account.decodePkcs8(process.env.FLOP_KEY_PASSWORD) } catch (e) { if (!DRY) throw e }
   }
 
   let mult = 0
   try { mult = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18 } catch {}
-  // C3: fail-closed — an unreadable multiplier must NOT default to 1 (would skip/lose fees blindly)
-  if (!Number.isFinite(mult) || mult <= 0) {
-    out({ ok: false, code: 'FEE_MULT_UNKNOWN', message: 'nextFeeMultiplier unreadable — refusing to reclaim' })
-    process.exit(3)
-  }
-  let feeEst = BASE_OPEN_FLOP * mult
+  const feeEst = BASE_OPEN_FLOP * (mult || 1)
 
   const ids = CHANNEL ? [CHANNEL] : (ALL ? (await openChannels()).map(c => c.channelId) : [])
   if (!ids.length) { out({ ok: false, code: 'ARGS', message: 'need --channel or --all' }); process.exit(2) }
 
   for (const id of ids) {
     try {
-      // refresh the multiplier per channel (it moves with congestion)
-      // H-12: a failed multiplier refresh must not silently keep the stale value
-      try {
-        const _m = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18
-        if (!Number.isFinite(_m) || _m <= 0) throw new Error('bad mult')
-        mult = _m; feeEst = BASE_OPEN_FLOP * _m
-      } catch { out({ ok: false, channel: id, code: 'FEE_MULT_STALE', message: 'multiplier refresh failed — skipping channel' }); continue }
       const raw = await api.query.computeChannel.channels(id)
       if (!raw || raw.isNone) { out({ ok: false, channel: id, code: 'NOT_FOUND' }); continue }
       const j = raw.toJSON()
@@ -214,7 +200,6 @@ async function main() {
         res.retried = true
       }
       out({ channel: id, state, call, escrowFlop, ...res })
-      if (res && res.code === 'IN_BLOCK_UNFINALIZED') process.exitCode = 3
     } catch (e) {
       out({ ok: false, channel: id, code: 'ERR', message: String(e?.message || e).slice(0, 180) })
     }

@@ -21,7 +21,7 @@
 //   node session.mjs --miner <ss58> --endpoint <url> --model <slug|0xhash> \
 //     --escrow 2 --max-tokens 32768 --fee-ceiling 100 --timeout 300 --json
 //   node session.mjs --reconcile <0xchannelId>
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
@@ -45,23 +45,6 @@ const parseFlop = (s) => {
   const [whole, frac = ''] = str.split('.')
   return BigInt(whole) * 10n ** 18n + BigInt((frac + '0'.repeat(18)).slice(0, 18))
 }
-
-// The whole answer is the point of paying for a session; the JSON summary only carries the first
-// 160 characters. Write it next to the state so a long review can be read back later.
-const saveReply = (model, channelId, reply) => {
-  if (typeof reply !== 'string' || !reply.trim()) return null
-  try {
-    const dir = join(STATE, 'outputs')
-    mkdirSync(dir, { recursive: true })
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const safeModel = String(model || 'model').replace(/[^a-zA-Z0-9._-]/g, '_')
-    const name = `${stamp}-${safeModel}-${String(channelId || '').slice(2, 10)}.md`
-    const path = join(dir, name)
-    writeFileSync(path, reply)
-    return path
-  } catch { return null }
-}
-const channelIdOf = (result, channel, prepared) => result?.channelId || channel?.id || channel?.channelId || prepared?.channelId || null
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const _SROOT = process.env.FLOP_STATE || HERE
@@ -101,8 +84,7 @@ if (DEBUG) {
 // into stdout and from there into the spend log.
 const SECRET_KEYS = new Set(['sessionSeed', 'seed', 'privateKey', 'secret', 'mnemonic'])
 const redact = (o, depth = 0) => {
-  if (o === null || typeof o !== 'object') return o
-  if (depth > 6) return '[truncated]'
+  if (depth > 6 || o === null || typeof o !== 'object') return o
   if (Array.isArray(o)) return o.map((v) => redact(v, depth + 1))
   const c = {}
   for (const [k, v] of Object.entries(o)) {
@@ -153,10 +135,7 @@ async function main() {
       return
     }
     const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
-    const promptFile = flag('prompt-file', '')
-    const prompt = promptFile
-      ? readFileSync(promptFile, 'utf8')
-      : flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
+    const prompt = flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
     if (!miner || !endpoint || !model || !password) {
       out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and FLOP_KEY_PASSWORD' })
       process.exitCode = 2
@@ -195,9 +174,8 @@ async function main() {
                 // one file per account: two wallets running at once used to overwrite each
                 // other's recovery intent, and 0644 left the seed readable by every user
                 mkdirSync(STATE, { recursive: true })
-                const _ip = join(STATE, `sdk-intent-${account.address}.json`)
-                writeFileSync(_ip + '.tmp', JSON.stringify(intent, null, 2), { mode: 0o600 })
-                renameSync(_ip + '.tmp', _ip)
+                writeFileSync(join(STATE, `sdk-intent-${account.address}.json`),
+                  JSON.stringify(intent, null, 2), { mode: 0o600 })
               },
             }
           : {}),
@@ -217,17 +195,13 @@ async function main() {
       if (result && result.__timeout) {
         const id = prepared?.channelId || null
         out({
-          // C01: a timed-out session is UNKNOWN, not a clean failure — the caller must reconcile
-          // (scan ChannelOpened / nonce) before opening another channel with this wallet
-          ok: false, code: 'UNKNOWN', state: 'UNKNOWN_TIMEOUT', ms: Date.now() - started, feeAtOpen: feeAt,
-          message: `no settlement within ${timeoutMs / 1000}s — UNKNOWN: reconcile channel/nonce before retry`,
+          ok: false, code: 'TIMEOUT', ms: Date.now() - started, feeAtOpen: feeAt,
+          message: `no settlement within ${timeoutMs / 1000}s`,
           channelId: id, prepared,
           reconcile: id ? await reconcile(api, id) : null,
           spentFlop: Number(before - after) / 1e18,
         })
         process.exitCode = 1
-        // the losing SDK run still has live timers; exit after flushing stdout instead of lingering
-        setTimeout(() => process.exit(1), 200).unref?.()
         return
       }
       const channel = result?.channel || {}
@@ -236,7 +210,7 @@ async function main() {
       out({
         ok: true, mode: 'session', ms: Date.now() - started,
         miner, endpoint, model, escrowFlop: escrow, maxTokens, feeCeiling, via, feeAtOpen: feeAt,
-        channelId: channelIdOf(result, channel, prepared),
+        channelId: result?.channelId || channel.id || channel.channelId || prepared?.channelId || null,
         state: channel.state || null,
         spentFlop: Number(before - after) / 1e18,
         settlement: settledInfo,
@@ -244,7 +218,6 @@ async function main() {
         minerPaid: settledInfo?.minerPaid ?? null,
         receipts: Array.isArray(result?.receipts) ? result.receipts.length : null,
         reply: typeof result?.reply === 'string' ? result.reply.slice(0, 160) : undefined,
-        replyFile: saveReply(model, channelIdOf(result, channel, prepared), result?.reply),
       })
     } catch (err) {
       let after = null

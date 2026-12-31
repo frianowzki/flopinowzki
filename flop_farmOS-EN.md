@@ -655,7 +655,7 @@ balance left          : ~200 FLOP
 | 12 | Refill locked for a day | a 22-hour guard based on a wrong rule | real rule: spend + cap |
 | 13 | Claiming continued after a grant | guard lost on state reset | `lastClaim` preserved |
 | 14 | `409 nonce_reused` loop | dead nonce replayed forever | automatic nonce rotation |
-| 15 | Whole run died | `miners.py` crashed on a directory timeout | retry 3× → empty page |
+| 15 | Whole run died | `peers.py` crashed on a directory timeout | retry 3× → empty page |
 | 16 | Supervisor crash loop | `UnboundLocalError: settled` | computation order fixed |
 | 17 | Wasted CPU | keepawake burned 1.2 cores | 0.35 core (threshold is 0.25 vCPU) |
 | 18 | Machine never idled | `--on-active` timer re-armed on every reload | wall-clock timer |
@@ -704,7 +704,7 @@ balance left          : ~200 FLOP
 | 61 | A fake miner could pass the `info-proof` gate | the JSON was trusted as-is, with no signature check | `proof.mjs`: sr25519 over the challenge + account + model identity |
 | 62 | `spend --dry-run` failed without a wallet | the "no wallets" guard also fired on dry runs | a stub wallet for dry runs |
 | 63 | Local counters looked like chain data in `status` | header `settled/all` | now `local settle/all` |
-| 64 | `ready-miners.json` was written to the working directory | a cwd-relative path | written next to the config |
+| 64 | `ready-peers.json` was written to the working directory | a cwd-relative path | written next to the config |
 | 65 | `vouchers` retried a 4xx eight times | retries without looking at the status | 4xx (except 429) stops |
 | 66 | After a crash the wallet stayed locked for up to 6 hours | a dead pid was treated as "possibly recycled" for 6 h | a dead pid is cleared at once; only a live pid expires after 2 h |
 | 67 | The verifier accepted a `0x`-prefixed signature | looser than the SDK | strict hex, same as the official verifier |
@@ -802,7 +802,7 @@ sybil clusters     : none
 supervisor.py       parallel workers, cap, model auto, sharding, periodic reclaim
 spend_sdk.py        SDK path: miner selection, cap, outcome-unknown retry
 cli_session.py      official CLI path
-miners.py           endpoint catalog + live_offers + capacity + model_map
+peers.py           endpoint catalog + live_offers + capacity + model_map
 claim_job.py        Python claimer
 claim_async.mjs     production claimer (async, receipt, nonce rotation)
 reclaim.py          channel discovery

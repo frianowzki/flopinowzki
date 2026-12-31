@@ -91,7 +91,7 @@ def mdb():
     if time.time() - MDB['ts'] < 120 and MDB['db']:
         return MDB['db']
     try:
-        d = json.load(open('/data/workspace/flop/miners_db.json')).get('miners', {})
+        d = json.load(open('/data/workspace/flop/peers_db.json')).get('miners', {})
         if d:
             MDB['db'] = d; MDB['ts'] = time.time()
     except Exception:
@@ -144,7 +144,7 @@ def endpoints():
         except Exception:
             pass
     try:
-        mdb = json.load(open('/data/workspace/flop/miners_db.json')).get('miners', {})
+        mdb = json.load(open('/data/workspace/flop/peers_db.json')).get('miners', {})
         for a, v in mdb.items():
             if v.get('endpoint') and a not in EP:
                 EP[a] = v['endpoint']
@@ -155,7 +155,7 @@ def endpoints():
 
 def highcap():
     try:
-        return set(json.load(open('/data/workspace/flop/highcap_miners.json')).get('miners', {}).keys())
+        return set(json.load(open('/data/workspace/flop/highcap_peers.json')).get('miners', {}).keys())
     except Exception:
         return set()
 
@@ -446,7 +446,7 @@ MINESCROW = float(os.environ.get('SNIPER_MINESCROW', '500'))
 MINDUR = int(os.environ.get('SNIPER_MINDUR', '900'))
 ERA = os.environ.get('SNIPER_ERA', '64')
 RPC = os.environ.get('SNIPER_RPC', 'wss://testnet.flop.network')
-MINERS_DB = os.environ.get('SNIPER_MINERS_DB', '/data/workspace/flop/miners_db.json')
+MINERS_DB = os.environ.get('SNIPER_MINERS_DB', '/data/workspace/flop/peers_db.json')
 
 EP = {}
 EP_TS = 0
@@ -486,7 +486,7 @@ def endpoints():
     return EP
 
 
-def miners_db():
+def peers_db():
     if time.time() - DB['ts'] < 600 and DB['db']:
         return DB['db']
     try:
@@ -649,7 +649,7 @@ def main():
                 pass
             ep = endpoints()
             st = settlers()
-            db = miners_db()
+            db = peers_db()
             cands = []
             for h, rows in results:
                 for r in rows:

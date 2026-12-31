@@ -57,7 +57,7 @@ env.setdefault('FLOP_STATE', os.environ.get('FLOP_STATE', '/data/workspace/flop'
 env['FLOP_RPC'] = 'https://testnet.flop.network'
 env['FLOP_RPC_TIMEOUT_MS'] = '90000'
 
-cnt = {5: 0, 6: 0, 7: 0}
+cnt = {5: 0, 6: 0, 7: 0, 15: 0}
 
 
 MAX_CONCURRENT = int(os.environ.get('FLOP_SHOOT_CONCURRENCY', '10'))
@@ -105,7 +105,7 @@ def _wait_for_room():
             return False
 
 
-IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://hayesfloptribe.com,https://mailbox.testnet.flop.network,https://flopmesh.com').split(',') if x]
+IDXS = [x for x in os.environ.get('SHOOT_INDEXERS','https://hayesfloptribe.com,https://mailbox.testnet.flop.network,https://flopmesh.com').split(',') if x] or ['https://hayesfloptribe.com', 'https://mailbox.testnet.flop.network', 'https://flopmesh.com']
 _idx = [0]
 
 
@@ -117,9 +117,10 @@ def shoot(turns, c):
     tag = f"{a.tag}-{turns}t-{n}-{c['miner'][:6]}-{c['dur']}"
     log = Path(a.logdir) / f"long-session-{tag}.log"
     cmd = ['node', 'session_offer.mjs', '--keystore', a.keystore,
-           '--rpc', 'wss://38-9-98-155.sslip.io', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
+           '--rpc', 'https://testnet.flop.network', '--indexer', c.get('indexer') or IDXS[_idx[0] % len(IDXS)], '--miner', c['miner'], '--endpoint', c['endpoint'], '--model', c.get('model') or MODEL_NAME,
            '--escrow', str(min(4.5, max(a.escrow, round(float(c.get('minEscrow') or 0) * 1.05 + 0.01, 2)))),
            '--duration', str(int(c['dur'])), '--fee-ceiling', '120', '--wait-capacity', '1',
+           '--turns', str(int(turns)),  # the 5/6/7/15 choice only reached the log tag before
            '--prompt-file', f"{a.promptdir}/prompt-vyn-{(n - 1) % 4 + 1}.txt"]
     f = open(log, 'a')
     # per-wallet open lock: serialize tx submission so two sessions of the same
@@ -171,22 +172,41 @@ def balance():
 
 
 
-_BADF = os.environ.get('FLOP_BAD_MINERS') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'bad_miners.json')
+_BADF = os.environ.get('FLOP_BAD_MINERS') or os.path.join(os.environ.get('FLOP_STATE', '/data/workspace/flop'), 'bad_peers.json')
 _QUAL = {'at': 0, 'blocked': set()}
 
 
 def _load_bad():
     try:
-        d = json.load(open(_BADF)); now = time.time()
+        with open(_BADF) as fh:
+            d = json.load(fh)
+        now = time.time()
         return {k: v for k, v in d.items() if v > now}
     except Exception:
         return {}
 
 
 def _mark_bad(m, hours=6):
+    # shooters share bad_peers.json: lock around the read-modify-write and replace atomically
     try:
-        d = _load_bad(); d[m] = time.time() + hours * 3600
-        json.dump(d, open(_BADF, 'w'))
+        import fcntl
+        lockf = _BADF + '.lock'
+        with open(lockf, 'a+') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                d = {}
+                try:
+                    with open(_BADF) as fh:
+                        d = json.load(fh)
+                except Exception:
+                    d = {}
+                d[m] = time.time() + hours * 3600
+                tmp = '%s.%d.tmp' % (_BADF, os.getpid())
+                with open(tmp, 'w') as fh:
+                    json.dump(d, fh)
+                os.replace(tmp, _BADF)
+            finally:
+                fcntl.flock(lk, fcntl.LOCK_UN)
     except Exception:
         pass
 
@@ -487,6 +507,11 @@ while shots < a.max_shots and time.time() < DEADLINE:
     else:
         turns = 7
     lst = L[turns] or live_offers()
+    if not lst:
+        print('no candidates for turns=%d; retrying' % turns, flush=True)
+        fails += 1
+        time.sleep(8)
+        continue
     c = lst[i % len(lst)]
     i += 1
     ok, tag = shoot(turns, c)
@@ -494,10 +519,7 @@ while shots < a.max_shots and time.time() < DEADLINE:
         shots += 1
         fails = 0
         print(f"{time.strftime('%H:%M:%S')} shot {shots}/{a.max_shots} -> {tag} running", flush=True)
-        _st = float(_os.environ.get('FLOP_SHOT_STAGGER') or 120)
-        _gap = max(2.0, random.uniform(0.75 * _st, 1.25 * _st))
-        print(f"{time.strftime('%H:%M:%S')} stagger {_gap:.0f}s before next shot", flush=True)
-        time.sleep(_gap)
+        time.sleep(random.uniform(2, 4))
     else:
         print(f"{time.strftime('%H:%M:%S')} skip {tag}", flush=True)
         try:

@@ -3,7 +3,7 @@
 // Node >= 20, zero npm dependencies (global fetch).
 // Env: PORT (8787) · BIND (127.0.0.1) · REFRESH_MS (20000) · TIMEOUT_MS (8000)
 //      PRUNE_MS (30 min) · MAX_MINERS (200) · MAX_OFFERS (20000) · MAX_BODY_BYTES (2MB)
-//      SEED_SOURCES (comma list) · MINERS_FILE (./miners.json) · SNAPSHOT_FILE ('' = off)
+//      SEED_SOURCES (comma list) · MINERS_FILE (./peers.json) · SNAPSHOT_FILE ('' = off)
 //      ALLOWED_HOSTS (comma list of extra hostnames allowed as miner endpoints)
 
 import http from 'node:http'
@@ -26,7 +26,7 @@ const MAX_BODY_BYTES = intEnv('MAX_BODY_BYTES', 2 * 1024 * 1024, 1024, 32 * 1024
 const SEED_SOURCES = (process.env.SEED_SOURCES ??
   'https://mailbox.testnet.flop.network,https://flopmesh.com,https://hayesfloptribe.com')
   .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean)
-const MINERS_FILE = process.env.MINERS_FILE || './miners.json'
+const MINERS_FILE = process.env.MINERS_FILE || './peers.json'
 const SNAPSHOT_FILE = process.env.SNAPSHOT_FILE || ''
 const ALLOWED_HOSTS = new Set((process.env.ALLOWED_HOSTS || '')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
@@ -83,7 +83,7 @@ try {
       if (m && m.miner && ep) miners.set(String(m.miner), ep)
     }
   }
-} catch (e) { console.error('[miners.json]', e.message) }
+} catch (e) { console.error('[peers.json]', e.message) }
 
 try {
   if (SNAPSHOT_FILE && existsSync(SNAPSHOT_FILE)) {

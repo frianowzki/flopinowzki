@@ -138,10 +138,10 @@ if (AS_JSON) {
   console.log(`not ready: ${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
   if (results.length) {
     try {
-      writeFileSync(join(cfg.base || '.', 'ready-miners.json'), JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
-      console.log(`saved ${join(cfg.base || '.', 'ready-miners.json')}`)
-    } catch { console.log('could not write ready-miners.json (read-only cwd?)') }
+      writeFileSync(join(cfg.base || '.', 'ready-peers.json'), JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
+      console.log(`saved ${join(cfg.base || '.', 'ready-peers.json')}`)
+    } catch { console.log('could not write ready-peers.json (read-only cwd?)') }
   } else {
-    console.log('nothing probed — keeping the previous ready-miners.json untouched')
+    console.log('nothing probed — keeping the previous ready-peers.json untouched')
   }
 }
