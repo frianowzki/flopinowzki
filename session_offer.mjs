@@ -521,7 +521,12 @@ async function main() {
       const _tries = Math.max(1, Number(process.env.SNIPER_WAIT_CAP_TRIES || 20) || 20)
       if (_try >= _tries - 1) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
       log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/${_tries})`)
-      const repicked = await adoptOffer(await pickOffer())
+      // retry the re-pick like the first pick: indexers/miners hand out new offers every few seconds
+      let repicked = null
+      for (let _rp = 0; !repicked && _rp < 5; _rp++) {
+        repicked = await adoptOffer(await pickOffer())
+        if (!repicked) await new Promise((r) => setTimeout(r, 2500))
+      }
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
       }

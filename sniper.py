@@ -544,6 +544,7 @@ def main():
         return max(0, min(c, _mem_cap()))
     last_fire = 0.0
     GAP = 6.0
+    _MINER_LAST = {}   # per-miner fire spacing: hammering one miner burned through its offers
     last_ep = 0
     DS_LGS = set()   # logs of running DeepSeek sessions (cap DS concurrency)
     while True:
@@ -685,7 +686,10 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
+            _min_gap = float(os.environ.get('SNIPER_MINER_GAP', '20') or 20)
             for _fast, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
+                if _min_gap > 0 and time.time() - _MINER_LAST.get(o.get('miner'), 0) < _min_gap:
+                    continue
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 # (a miner with 2-8 slots was filled by us alone -> 'capacity full' loops)
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '2')):
@@ -785,6 +789,7 @@ def main():
                 p2 = fire(h, o, dur, ep, esc, turns_run)
                 if p2:
                     p, lg = p2
+                    _MINER_LAST[o.get('miner')] = time.time()
                     SEEN.add(n)
                     procs.append((p, o['miner'], lg))
                     _KIND[lg] = _band

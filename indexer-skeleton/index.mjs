@@ -34,6 +34,29 @@ const ALLOWED_HOSTS = new Set((process.env.ALLOWED_HOSTS || '')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
 
 // ---- state ---------------------------------------------------------------
+// M-2: verify minerSignature on ingest when the SDK is importable (flop_farmOS/node_modules);
+// without it every row is served with verified:false instead of pretending it was checked.
+const GENESIS = process.env.GENESIS_HASH || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
+let _vfy = null
+try {
+  const base = new URL('../node_modules/@flop-labs/sdk/dist/compute-channel/', import.meta.url)
+  const [{ offerFromRow }, { sessionOfferMessage }, { verify }] = await Promise.all([
+    import(new URL('offer-row.js', base).href),
+    import(new URL('offers.js', base).href),
+    import(new URL('crypto.js', base).href),
+  ])
+  const { decodeAddress } = await import(new URL('../node_modules/@polkadot/util-crypto/index.js', new URL('../', import.meta.url)).href)
+  const gbytes = Uint8Array.from(Buffer.from(GENESIS.replace(/^0x/, ''), 'hex'))
+  _vfy = (row) => {
+    try {
+      const signed = offerFromRow(row)
+      const minerKey = decodeAddress(signed.offer.miner)
+      return verify(minerKey, sessionOfferMessage(gbytes, signed.offer), signed.minerSignature) === true
+    } catch { return false }
+  }
+  console.log('[verify] offer signature verification enabled')
+} catch (e) { console.log('[verify] SDK not importable — offers marked verified:false:', String(e?.message || e).slice(0, 400)) }
+
 const miners = new Map()   // miner ss58 -> endpoint
 const offers = new Map()   // `${miner}:${nonce}` -> { row, endpoint, src, lastSeen }
 let updatedAt = 0
@@ -169,6 +192,12 @@ async function tick() {
     await Promise.allSettled(SEED_SOURCES.map(pollSeed))
     const targets = [...miners.entries()].slice(0, MAX_MINERS)
     await Promise.allSettled(targets.map(([m, e]) => quoteMiner(m, e)))
+    let verifiedCount = 0
+    for (const v of offers.values()) {
+      v.verified = _vfy ? _vfy(v.row) : false
+      if (v.verified) verifiedCount++
+    }
+    stats.verified = verifiedCount
     const cutoff = Date.now() - PRUNE_MS
     for (const [k, v] of offers) if (v.lastSeen < cutoff) offers.delete(k)
     if (miners.size > MAX_MINERS) {
@@ -228,11 +257,12 @@ const server = http.createServer((req, res) => {
     rows.push(v)
   }
   rows.sort((a, b) =>
+    Number(Boolean(b.verified)) - Number(Boolean(a.verified)) ||
     Number(a.row.offer.minEscrow) - Number(b.row.offer.minEscrow) ||
     Number(b.row.offer.maxTurns) - Number(a.row.offer.maxTurns))
 
   const page = rows.slice(offset, offset + limit)
-    .map((v) => ({ ...v.row, endpoint: v.endpoint })) // only the validated endpoint leaves the API
+    .map((v) => ({ ...v.row, endpoint: v.endpoint, verified: v.verified === true })) // only the validated endpoint leaves the API
   send(res, 200, {
     data: page,
     pagination: { total: rows.length, limit, offset, hasMore: offset + page.length < rows.length },
