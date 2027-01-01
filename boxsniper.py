@@ -615,7 +615,7 @@ def main():
                     good = 1 if (m in st or snap >= 7900) else 0
                     _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
                     _fast = 0 if (snap > 0 and (_t_ub * 1.28e6) / snap <= 600) else 1
-                    cands.append((_fast, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
+                    cands.append((_fast, (0 if snap >= 100000 else 1 if snap >= 20000 else 2 if snap > 0 else 3), 0 if int(o.get('maxTurns') or 0) >= 40 else 1, 0 if good else 1, -snap, -int(dur), -exp, n, h, o, dur))
             cands.sort()
             if any(c[0] == 0 for c in cands):
                 cands = [c for c in cands if c[0] == 0]
@@ -629,7 +629,7 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
-            for _fast, _hmt, pri, _, _, _, n, h, o, dur in cands:
+            for _fast, _snb, _hmt, pri, _, _, _, n, h, o, dur in cands:
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= 1:
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18

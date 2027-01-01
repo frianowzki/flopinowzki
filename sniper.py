@@ -692,7 +692,7 @@ def main():
                     budget = sn * max(0, int(dur) - 280)
                     _t_ub = min(int(o.get('maxTurns') or 0) or 48, 48)
                     _fast = 0 if (sn > 0 and (_t_ub * 1.28e6) / sn <= 600) else 1
-                    cands.append((_fast, 0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
+                    cands.append((_fast, (0 if sn >= 100000 else 1 if sn >= 20000 else 2 if sn > 0 else 3), 0 if good else 1, -sn, 0 if int(o.get('maxTurns') or 0) >= 40 else 1, -budget, -int(dur), -int(o.get('expiry') or 0), n, h, o, dur))
             cands.sort()
             if any(c[0] == 0 for c in cands):
                 cands = [c for c in cands if c[0] == 0]
@@ -708,7 +708,7 @@ def main():
             except Exception:
                 pass
             _min_gap = float(os.environ.get('SNIPER_MINER_GAP', '0') or 0)
-            for _fast, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
+            for _fast, _snb, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
                 if _min_gap > 0 and time.time() - _MINER_LAST.get(o.get('miner'), 0) < _min_gap:
                     continue
                 # don't pile reservations on one miner: cap concurrent sessions per miner
