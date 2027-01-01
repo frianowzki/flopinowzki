@@ -716,10 +716,13 @@ def main():
                 if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '6')):
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
-                if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP:
+                sn = snap_live(o.get('miner'), db)
+                # soft cap filters cheap offers (escrow<=5). Fallback: big-snapshot miners ask a
+                # higher minEscrow but can pay a much bigger voucher (voucher scales with snap), so
+                # allow them up to MAX_ESCROW_FLOP instead of starving when no cheap offer exists.
+                if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP and sn < int(os.environ.get('SNIPER_BIGSNAP', '20000')):
                     SEEN.add(n)
                     continue
-                sn = snap_live(o.get('miner'), db)
                 if sn <= 0:
                     # unknown snapshot: ask livesnap once; if still unknown, fail-closed
                     # (a low/unknown-snap miner yields budgetGn ~6M -> ~0.1 FLOP voucher sessions)
