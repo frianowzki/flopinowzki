@@ -43,7 +43,8 @@ s = s.replace(re, neu)
 // H-17: keep a backup, syntax-check the patched file, then swap it in atomically
 if (!existsSync(p + '.bak')) copyFileSync(p, p + '.bak')
 if (!/isExternalSigner/.test(s)) { console.log('patch would drop isExternalSigner — abort'); process.exit(1) }
-writeFileSync(p + '.tmp', s)
-execFileSync(process.execPath, ['--check', p + '.tmp'], { stdio: 'inherit' })
-renameSync(p + '.tmp', p)
+const _tmp = p + '.tmp.mjs'   // --check needs a JS extension
+writeFileSync(_tmp, s)
+execFileSync(process.execPath, ['--check', _tmp], { stdio: 'inherit' })
+renameSync(_tmp, p)
 console.log('tip+era patch applied')
