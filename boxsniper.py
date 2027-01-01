@@ -637,6 +637,26 @@ def main():
                     SEEN.add(n)
                     continue
                 sn = snap_live(o.get('miner'), db)
+                if sn <= 0:
+                    # unknown snapshot: ask livesnap once; if still unknown, fail-closed
+                    # (a low/unknown-snap miner yields budgetGn ~6M -> ~0.1 FLOP voucher sessions)
+                    try:
+                        _r = subprocess.run(['node', _LIVE_JS, o.get('miner')], capture_output=True, text=True, timeout=20)
+                        _j = json.loads((_r.stdout or '').strip().splitlines()[-1])
+                        sn = int(_j.get(o.get('miner')) or 0)
+                        if sn > 0:
+                            LIVE_SNAP[o.get('miner')] = sn
+                    except Exception:
+                        sn = 0
+                    if sn <= 0:
+                        SEEN.add(n)
+                        log('skip %s snap unknown' % str(o.get('miner'))[:8])
+                        continue
+                _expV_max = sn * max(0, dur - 120) * 0.85 * 2e-8
+                if _expV_max < float(os.environ.get('SNIPER_MIN_EXP_VOUCHER', '0.25')):
+                    SEEN.add(n)
+                    log('skip %s snap=%d maxVoucher=%.2f < floor' % (str(o.get('miner'))[:8], sn, _expV_max))
+                    continue
                 # escrow only needs to cover the miner's minimum + the voucher we actually expect to earn
                 is_d = str(o.get('modelHash') or '').lower() == DH
                 if is_d:
