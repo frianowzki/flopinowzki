@@ -133,6 +133,33 @@ EP = {}
 EP_TS = 0
 SEEN = set()
 BL = {}
+# repeat-offender strikes for info-proof failures: a dead host (unreachable endpoint)
+# re-enters the pool every 30m otherwise and is re-picked forever.
+_STRIKES_P = os.path.join(STATE, 'state', 'bl_strikes.json')
+try:
+    _BL_STRIKES = {k: int(v) for k, v in json.load(open(_STRIKES_P)).items()}
+except Exception:
+    _BL_STRIKES = {}
+
+def _bl_strikes_save():
+    try:
+        _t = _STRIKES_P + '.tmp'
+        json.dump(_BL_STRIKES, open(_t, 'w'))
+        os.replace(_t, _STRIKES_P)
+    except Exception:
+        pass
+
+def _bl_strike_ttl(m, base=1800):
+    """Escalating blacklist TTL: 30m, 1h, 2h, 4h, 8h, 16h, capped at 24h."""
+    n = int(_BL_STRIKES.get(m, 0)) + 1
+    _BL_STRIKES[m] = n
+    _bl_strikes_save()
+    return min(base * (2 ** (n - 1)), 86400), n
+
+def _bl_clear_strike(m):
+    if _BL_STRIKES.pop(m, None) is not None:
+        _bl_strikes_save()
+
 STL = {'ts': 0.0, 'set': set()}
 DB = {'ts': 0.0, 'db': {}}
 
@@ -513,14 +540,31 @@ def main():
                                             _bm = _hit[0]
                         except Exception:
                             pass
-                        BL[_bm] = time.time() + 1800
-                        log('blacklist %s 30m (miner not ready / info-proof failed)' % _bm[:8])
+                        _ttl, _n = _bl_strike_ttl(_bm, 1800)
+                        BL[_bm] = time.time() + _ttl
+                        log('blacklist %s %s (miner not ready / info-proof failed, strike %d)' % (_bm[:8], ('%dm' % max(1, _ttl // 60)) if _ttl < 3600 else ('%dh' % (_ttl // 3600)), _n))
                     elif 'turn 1 failed' in why:
                         BL[mm] = time.time() + 600
                         log('blacklist %s 10m (turn 1 failed - miner 5xx)' % mm[:8])
                     elif 'used/expired before submit' in why or 'no live signed offer' in why:
                         BL[mm] = time.time() + 600
                         log('cooldown %s 10m (%s)' % (mm[:8], 'offer-gone'))
+                    elif pp.returncode == 0:
+                        # a clean session clears strike history for the miner involved
+                        _bl_clear_strike(mm)
+                        try:
+                            _ix = why.rfind('endpoint for ')
+                            if _ix >= 0:
+                                _cand = why[_ix + len('endpoint for '):].split(' ->', 1)[0].strip()
+                                if _cand.isalnum():
+                                    if len(_cand) >= 45:
+                                        _bl_clear_strike(_cand)
+                                    elif len(_cand) >= 6:
+                                        _hit = [k for k in EP if k.startswith(_cand)]
+                                        if len(_hit) == 1:
+                                            _bl_clear_strike(_hit[0])
+                        except Exception:
+                            pass
                     log('session ended rc=%s' % pp.returncode)
                     GAP = 8.0 if time.time() - last_fire < 90 else 25.0
             procs = still
@@ -713,6 +757,12 @@ def main():
                         turns_est = turns_run = _maxt
                 exp_gn = turns_est * gnt
                 want = round(exp_gn * 2e-8, 2)
+                # escrow guard: a big-snap fallback (minEscrow > SOFT_CAP) only makes sense when the
+                # expected voucher actually covers the lock; otherwise we just tie up FLOP for pennies
+                if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP and (want < 1.0 or want < minme * 0.9):
+                    SEEN.add(n)
+                    log('skip %s big-esc %.2f vs expV=%.2f (lock not covered)' % (str(o.get('miner'))[:8], minme, want))
+                    continue
                 if minme > max(20.0, want * 15.0):   # miner wants a huge lock for a tiny voucher -> skip
                     log('skip %s minEsc=%.2f vs expV=%.2f' % (str(o.get('miner'))[:8], minme, want))
                     continue
