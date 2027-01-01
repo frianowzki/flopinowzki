@@ -225,8 +225,11 @@ def endpoints():
                 EP[a] = e
     except Exception:
         pass
-    for _a in list(EP.keys()):
-        if not _ep_ok(EP[_a]):
+    # snapshot items: a concurrent endpoints() refresh thread (started from main()) can pop
+    # keys from EP while this loop validates, which raised KeyError and aborted the whole
+    # candidate round (seen on 6 boxes). pop with default is the safe mutation.
+    for _a, _e in list(EP.items()):
+        if not _ep_ok(_e):
             EP.pop(_a, None)
     EP_TS = time.time()
     return EP
@@ -446,7 +449,7 @@ def fire(h, o, dur, ep, esc, turns=None):
         tiptxt = open(os.path.join(STATE, 'tip_open.txt')).read().strip()
     except Exception:
         tiptxt = '60000000000000000'
-    env = dict(os.environ, NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_STATE=STATE,
+    env = dict(os.environ, FLOP_MIN_TURNS=str(min(int(turns if turns is not None else (_haul().get('short_turns') or 6)), 12)), NODE_OPTIONS=((os.environ.get('NODE_OPTIONS', '') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()), FLOP_STATE=STATE,
                FLOP_TX_TIP=tiptxt, FLOP_TIP_OPEN=tiptxt, FLOP_TIP_SETTLE=(open(os.path.join(STATE, 'tip_settle.txt')).read().strip() if os.path.exists(os.path.join(STATE, 'tip_settle.txt')) else '157400000000000000'),
                FLOP_ERA_PERIOD=ERA)
     cmd = ['node', SESSION_JS, '--keystore', KEYSTORE, '--passfile', PASSFILE,
@@ -492,8 +495,26 @@ def main():
                     except Exception:
                         pass
                     if 'session/info failed' in why or 'info-proof not ready' in why or '/session/info → 401' in why:
-                        BL[mm] = time.time() + 1800
-                        log('blacklist %s 30m (miner not ready / info-proof failed)' % mm[:8])
+                        # the child can switch miner mid-run ('offer from other miner X -> switching
+                        # miner'), so mm (the original offer's miner) is often NOT the one that
+                        # failed: blacklist the address the child actually probed (last
+                        # 'endpoint for <ss58> -> ...' line) or a dead host never leaves the pool.
+                        _bm = mm
+                        try:
+                            _ix = why.rfind('endpoint for ')
+                            if _ix >= 0:
+                                _cand = why[_ix + len('endpoint for '):].split(' ->', 1)[0].strip()
+                                if _cand.isalnum():
+                                    if len(_cand) >= 45:
+                                        _bm = _cand
+                                    elif len(_cand) >= 6:   # child logs the 8-char prefix only
+                                        _hit = [k for k in EP if k.startswith(_cand)]
+                                        if len(_hit) == 1:
+                                            _bm = _hit[0]
+                        except Exception:
+                            pass
+                        BL[_bm] = time.time() + 1800
+                        log('blacklist %s 30m (miner not ready / info-proof failed)' % _bm[:8])
                     elif 'turn 1 failed' in why:
                         BL[mm] = time.time() + 600
                         log('blacklist %s 10m (turn 1 failed - miner 5xx)' % mm[:8])

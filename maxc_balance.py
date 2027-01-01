@@ -45,8 +45,8 @@ def _main_wallet_name():
 
 MAIN_WALLET = _main_wallet_name()
 
-BASE_MAIN, BASE_BOX = 50, 30
-CAP_MAIN, CAP_BOX = 70, 48
+BASE_MAIN, BASE_BOX = 70, 40
+CAP_MAIN, CAP_BOX = 70, 40
 
 
 def log(msg):

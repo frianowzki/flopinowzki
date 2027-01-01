@@ -446,7 +446,7 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
     pf = '/data/workspace/flop/prompts/%s-%d.txt' % (_pfx, random.randint(1, 4)) if _pfx != 'prompt-vyn' else '/data/workspace/flop/prompts/prompt-vyn-%d.txt' % random.randint(1, 4)
     lg = '/data/workspace/flop/logs/snipe-%s.log' % time.strftime('%H%M%S')
     env = dict(os.environ,
-               NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()),
+               FLOP_MIN_TURNS=str(min(int(t), 12)), NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()),
                FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'),
                FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
     cmd = ['node', SESSION_JS, '--keystore', '/data/workspace/flop/wallet.json', '--passfile', '/data/workspace/flop/.keypass',
@@ -567,9 +567,27 @@ def main():
                     except Exception:
                         pass
                     if 'session/info failed' in why or 'info-proof not ready' in why or '/session/info → 401' in why:
-                        BL[mm] = time.time() + 1800
+                        # the child can switch miner mid-run ('offer from other miner X -> switching
+                        # miner'), so mm (the original offer's miner) is often NOT the one that
+                        # failed: blacklist the address the child actually probed (last
+                        # 'endpoint for <ss58> -> ...' line) or a dead host never leaves the pool.
+                        _bm = mm
+                        try:
+                            _ix = why.rfind('endpoint for ')
+                            if _ix >= 0:
+                                _cand = why[_ix + len('endpoint for '):].split(' ->', 1)[0].strip()
+                                if _cand.isalnum():
+                                    if len(_cand) >= 45:
+                                        _bm = _cand
+                                    elif len(_cand) >= 6:   # child logs the 8-char prefix only
+                                        _hit = [k for k in EP if k.startswith(_cand)]
+                                        if len(_hit) == 1:
+                                            _bm = _hit[0]
+                        except Exception:
+                            pass
+                        BL[_bm] = time.time() + 1800
                         _bl_save()
-                        log('blacklist %s 30m (miner not ready / info-proof failed)' % mm[:8])
+                        log('blacklist %s 30m (miner not ready / info-proof failed)' % _bm[:8])
                     elif 'turn 1 failed' in why:
                         BL[mm] = time.time() + 600
                         _bl_save()
@@ -695,7 +713,7 @@ def main():
                     continue
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 # (a miner with 2-8 slots was filled by us alone -> 'capacity full' loops)
-                if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '8')):
+                if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '6')):
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
                 if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP:
@@ -762,7 +780,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05, (ESCROW_SOFT_CAP if ESCROW_SOFT_CAP > 0 else 0.0))), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 _cand_key = (str(o.get('miner'))[:8], dur, round(esc, 2))
