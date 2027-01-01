@@ -573,9 +573,10 @@ async function main() {
       }
       if (capOk) break
       markFull(miner)
-      // retry more before giving up: 8 tries (4 min) threw rc=1 while a slot freed minutes later
+      // keep re-picking while the session's time budget lasts: a fixed 8-try cap killed sessions
+      // just before a slot freed. Give up only when the overall timeout is nearly exhausted.
       const _tries = Math.max(1, Number(process.env.SNIPER_WAIT_CAP_TRIES || 8) || 8)
-      if (_try >= _tries - 1) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
+      if (Date.now() - started > timeoutMs - 120000) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
       log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/${_tries})`)
       // retry the re-pick like the first pick: indexers/miners hand out new offers every few seconds
       let repicked = null
@@ -671,7 +672,28 @@ async function main() {
       if (!okProbe) throw new Error(`miner info-proof not ready before open: ${lastErr}`)
       probed = true
     }
-    await probeMinerNow()
+    const _rebuildOpen = () => {
+      accepted = { ...accepted, offer: signed.offer, escrow: maxFlop }
+      open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+      intentFile = join(STATE, `sdk-intent-${account.address}-${String(miner)}-${String(signed.offer.nonce)}.json`)
+      writeSecretAtomic(intentFile, JSON.stringify({
+        version: 1, genesisHash: u8aToHex(rt.genesisHash), agent: rt.agentAddress, miner, model,
+        sessionSeed: u8aToHex(seed), offerNonce: String(signed.offer.nonce), escrow: maxFlop.toString(),
+        maxDuration: rt.maxDuration.toString(), turns,
+      }, null, 2))
+    }
+    for (let _pa = 0; ; _pa++) {
+      try { await probeMinerNow(); break } catch (e) {
+        const _pm = String(e?.message || e)
+        if (_pa >= 4 || !/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|timeout|socket|info-proof/i.test(_pm)) throw e
+        log(`probe failed (${_pm.slice(0, 60)}) — re-pick another offer (${_pa + 1}/4)`)
+        probed = false
+        const alt = await adoptOffer(await pickOffer())
+        if (!alt) throw e
+        signed = alt
+        _rebuildOpen()
+      }
+    }
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
