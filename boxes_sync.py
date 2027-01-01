@@ -52,7 +52,10 @@ FILES = {
     # claim surface: flap/faucet retry logic must reach the boxes too
     '/data/workspace/flop/highcap_peers.json': FLOP + '/highcap_peers.json',
     '/data/workspace/flop/flop_farmOS/claim.mjs': FLOP + '/flop_farmOS/claim.mjs',
+    # the box claim loop runs `node claim.mjs` from /data/workspace/flop (root), so the root copy is the live one
+    '/data/workspace/flop/claim.mjs': FLOP + '/claim.mjs',
     '/data/workspace/flop/flop_farmOS/claim-until-granted.sh': FLOP + '/flop_farmOS/claim-until-granted.sh',
+    '/data/workspace/flop/claim-until-granted.sh': FLOP + '/claim-until-granted.sh',
 }
 
 

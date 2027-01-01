@@ -110,6 +110,13 @@ for i in $(seq 1 "$ROUNDS"); do
       printf '%s' "$UNTIL" > "$PAUSE_FILE"
       say "claim-until-granted: daily cap until $CAPNEXT — pausing until then"
     fi
+  elif printf '%s\n' "$out" | grep -q "daily cap"; then
+    # a recognised cap without a named reopen time: 30 minutes (claim.mjs says how long it asked for)
+    WAITS=$(printf '%s\n' "$out" | sed -n 's/.*daily cap.*waiting \([0-9][0-9]*\)s.*/\1/p' | tail -1)
+    [ -n "$WAITS" ] || WAITS=1800
+    UNTIL=$(( $(date +%s) + WAITS ))
+    printf '%s' "$UNTIL" > "$PAUSE_FILE"
+    say "claim-until-granted: daily cap (no reopen time) — pausing ${WAITS}s"
   fi
   # "accepted but not finalized yet" also contains "finalized": only a real grant counts
   if echo "$out" | grep -q "GRANT ok"; then

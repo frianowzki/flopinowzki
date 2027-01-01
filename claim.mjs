@@ -384,7 +384,9 @@ async function claimOnce(w) {
   // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later".
   const capText = `${j.reason || ''} ${j.error || ''} ${text}`.toLowerCase()
   // ip_daily_budget is the per-IP sibling of the per-account cap: retrying cannot clear it
-  const capped = /agent_daily_cap|grant limit|per rolling 24 hours|ip_daily_budget/.test(capText)
+  // the edge in front of the faucet answers `429 {"reason":"daily_cap"}` (without the agent_ prefix)
+  // and `429 ip_range_daily_budget`: both are caps that a 60 s retry can never clear
+  const capped = /agent_daily_cap|daily_cap|grant limit|per rolling 24 hours|ip_daily_budget|ip_range_daily_budget/.test(capText)
   const needsSpend = /agent_spend_missing/.test(capText)
   if (capped || needsSpend) {
     const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
