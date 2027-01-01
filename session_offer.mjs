@@ -611,7 +611,7 @@ async function main() {
     // pre-open readiness probe (strong): the miner's signed info proof must say ready + same model
     const probeMinerNow = async () => {
       let okProbe = false, lastErr = ''
-      for (let pr = 0; pr < 3 && !okProbe; pr++) {
+      for (let pr = 0; pr < 5 && !okProbe; pr++) {
         try {
           // F-03: the pre-open gate must be the same cryptographic check spend.mjs uses —
           // ready+hash alone let a static/spoofed JSON pass and opened a channel first
@@ -651,7 +651,21 @@ async function main() {
           }
           if (_mi.precision !== undefined && _mi.precision !== null && _mi.precision !== identity.precision) throw new Error('proof precision != registry identity')
           okProbe = true
-        } catch (e) { lastErr = String(e?.message || e).slice(0, 90) }
+        } catch (e) {
+          lastErr = String(e?.message || e).slice(0, 90)
+          // 'fetch failed' = the endpoint did not answer (DNS/connect/timeout). Try the miner's
+          // other known endpoint from peers_db before giving up.
+          if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|timeout/i.test(lastErr)) {
+            try {
+              const _alt = await lookupEndpoint(miner)
+              if (_alt && _alt !== endpoint) {
+                log(`probe fetch failed on ${endpoint.slice(0, 40)} — trying ${_alt.slice(0, 40)}`)
+                endpoint = _alt
+                rt = await mkRt()
+              }
+            } catch {}
+          }
+        }
         if (!okProbe) await new Promise((rr) => setTimeout(rr, 2000 * (pr + 1)))
       }
       if (!okProbe) throw new Error(`miner info-proof not ready before open: ${lastErr}`)
@@ -986,7 +1000,7 @@ async function main() {
           const pt = Math.ceil(chars / CTR)
           return Math.round(GPT * (pt + OUT) + ATT * (pt * pt / 2 + OUT * pt + OUT * OUT / 2) / 1e6)
         }
-        const gnFull = gnOfChars(prompt.length)
+        let gnFull = gnOfChars(prompt.length)
         const fitTurns = budgetGn > 0 ? Math.floor(budgetGn / gnFull) : 0
         const expect = turns * gnFull
         log(`snapshot-cap gate: snap=${snap} budgetGn=${budgetGn} gnFull=${gnFull} fitTurns=${fitTurns} wantTurns=${turns} maxDur=${maxDur} att=${ATT}`)
@@ -1000,12 +1014,25 @@ async function main() {
           const capT = Math.max(1, Math.min(1024, offerMaxT > 0 ? Math.min(maxByDur, offerMaxT) : maxByDur))
           // prefer a full prompt: use only as many turns as the budget needs (faster cycle, bigger gN/turn)
           const fitT = Math.floor(budgetGn / (gnFull * CAL))
-          const MAXT = Math.max(1, Math.min(capT, fitT > 0 ? fitT : capT))
-          // floor: a shrink below the caller's minimum (volume min_turns 20) means this channel can
-          // never earn a real voucher — abort instead of running a 1-turn session
+          let MAXT = Math.max(1, Math.min(capT, fitT > 0 ? fitT : capT))
+          // floor: below the caller's minimum the channel cannot earn a real voucher. Instead of
+          // aborting, shrink the prompt so `_floor` turns still fit the snapshot budget; abort only
+          // when even a 2000-char prompt cannot carry those turns.
           const _minT = Math.max(1, Number(flag('min-turns', process.env.FLOP_MIN_TURNS || '20')) || 20)
           const _floor = Math.min(_minT, turns)
-          if (MAXT < _floor) throw new Error(`snapshot cap too low: fit turns ${MAXT} < min ${_floor} (snap=${snap})`)
+          if (MAXT < _floor) {
+            const needPer = Math.floor(budgetGn / _floor)
+            let lo = 2000, hi = prompt.length
+            if (gnOfChars(lo) * CAL > needPer) throw new Error(`snapshot cap too low: fit turns ${MAXT} < min ${_floor} (snap=${snap})`)
+            while (lo < hi) {
+              const mid = Math.ceil((lo + hi) / 2)
+              if (gnOfChars(mid) * CAL <= needPer) lo = mid; else hi = mid - 1
+            }
+            log(`prompt shrunk ${prompt.length} -> ${lo} chars to fit ${_floor} turns (snap=${snap} fitTurns=${fitTurns})`)
+            prompt = prompt.slice(0, Math.max(2000, lo))
+            gnFull = gnOfChars(prompt.length)
+            MAXT = _floor
+          }
           if (budgetGn >= MAXT * gnFull * CAL) {
             // only trim: the caller's --turns (volume 12-48, long 80-400) is a ceiling, never raised
             if (turns > MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
