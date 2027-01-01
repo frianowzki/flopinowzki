@@ -414,28 +414,31 @@ async function main() {
       // relaxed pass: shorter duration and/or higher escrow (<= FLOP_ESC_CAP_FLOP, default 50)
       // so a session still opens instead of dying with "pickOffer none"
       const _escCap = BigInt(Math.round(Number(process.env.FLOP_ESC_CAP_FLOP || 50) * 1e6)) * 10n ** 12n
+      const rdbg = { n: 0, full: 0, mod: 0, exp: 0, dur: 0, esc: 0, noep: 0, used: 0, cap: 0, claim: 0 }
       for (const cand of candidates) {
         const offer = cand.offer
+        rdbg.n++
         if (!offer || offer.forward) continue
-        if (isFullMiner(String(offer.miner)) || noEp.has(String(offer.miner))) continue
-        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) continue
-        if (Number(offer.expiry) <= head + 5) continue
-        if (Number(offer.maxDuration) < 900) continue
-        if (offer.minEscrow > _escCap) continue
-        if (String(offer.miner) !== miner && !epFromDb(String(offer.miner))) continue
-        if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) continue
+        if (isFullMiner(String(offer.miner)) || noEp.has(String(offer.miner))) { rdbg.full++; continue }
+        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) { rdbg.mod++; continue }
+        if (Number(offer.expiry) <= head + 5) { rdbg.exp++; continue }
+        if (Number(offer.maxDuration) < 900) { rdbg.dur++; continue }
+        if (offer.minEscrow > _escCap) { rdbg.esc++; continue }
+        if (String(offer.miner) !== miner && !epFromDb(String(offer.miner))) { rdbg.noep++; continue }
+        if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) { rdbg.used++; continue }
         try {
           const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
-          if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
-        } catch { continue }
-        try { const _sl = await minerSlots(String(offer.miner), head); if (!Number.isFinite(_sl) || _sl < 1) continue } catch { continue }
-        if (!claimOffer(String(offer.miner), String(offer.nonce))) continue
+          if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); rdbg.used++; continue }
+        } catch { rdbg.used++; continue }
+        try { const _sl = await minerSlots(String(offer.miner), head); if (!Number.isFinite(_sl) || _sl < 1) { rdbg.cap++; continue } } catch { rdbg.cap++; continue }
+        if (!claimOffer(String(offer.miner), String(offer.nonce))) { rdbg.claim++; continue }
         maxFlop = offer.minEscrow
         durationSec = Number(offer.maxDuration)
         rt = await mkRt()
         log(`relaxed pick miner=${String(offer.miner).slice(0, 10)} esc=${Number(offer.minEscrow) / 1e18} dur=${offer.maxDuration}`)
         return cand
       }
+      log('relaxed none ' + JSON.stringify(rdbg))
       log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
     }
@@ -606,7 +609,7 @@ async function main() {
     }
 
     // pre-open readiness probe (strong): the miner's signed info proof must say ready + same model
-    {
+    const probeMinerNow = async () => {
       let okProbe = false, lastErr = ''
       for (let pr = 0; pr < 3 && !okProbe; pr++) {
         try {
@@ -654,6 +657,7 @@ async function main() {
       if (!okProbe) throw new Error(`miner info-proof not ready before open: ${lastErr}`)
       probed = true
     }
+    await probeMinerNow()
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
     // per-wallet open lock: hold until our open tx is finalized so the next session
     // cannot reuse the same nonce (a replacement tx would drop this one -> UNCONFIRMED)
@@ -900,11 +904,15 @@ async function main() {
           try { _r0 = await recoverOpened() } catch (e4) { log('recover scan failed after OfferNonceUsed: ' + String(e4?.message || e4).slice(0, 90)); throw new Error('recover scan failed after OfferNonceUsed — refusing resubmit') }
           if (_r0) { opened = _r0; break }
           usedNonces.add(String(signed.offer.miner) + ':' + String(signed.offer.nonce))
+          const _prevM = String(signed.offer.miner)
+          // allow switching to another miner here: nothing was opened yet, and we re-probe below
+          probed = false
           const next = await adoptOffer(await pickOffer())
           if (!next) { log(`offer nonce ${signed.offer.nonce} used and no other unused offer for this miner`); throw e }
           signed = next
           accepted = { ...accepted, offer: signed.offer }
           open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+          if (String(signed.offer.miner) !== _prevM) await probeMinerNow()
           log(`offer nonce used, retry ${at + 1}/6 with offer nonce=${signed.offer.nonce}`)
           continue
         }
