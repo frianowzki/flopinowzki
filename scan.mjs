@@ -62,6 +62,7 @@ for (const url of DIRS) {
       const ep = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
       const model = row.model || row.modelId
       if (!ep || !model || !row.miner) continue
+      if (!safeEndpoint(ep)) continue
       if (ONLY && model !== ONLY) continue
       // key by miner AND model: one miner can advertise several models, and collapsing on the
       // miner alone silently hid every model after the first
@@ -84,9 +85,24 @@ for (const url of DIRS) {
 const all = [...cat.values()]
 console.error(`${stamp()} probing ${all.length} unique endpoint(s)${ONLY ? ' for ' + ONLY : ''}, ${CONC} at a time`)
 
+// G2-H16: directory rows are untrusted — only probe public https origins (SSRF guard)
+function safeEndpoint(raw) {
+  try {
+    const u = new URL(String(raw))
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return ''
+    const h = u.hostname.toLowerCase()
+    if (!h.includes('.') || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return ''
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return ''
+    return u.origin
+  } catch { return '' }
+}
+
 async function probe(m) {
   const out = { ...m, ready: false, reason: '' }
   try {
+    const _ep = safeEndpoint(m.endpoint)
+    if (!_ep) { out.reason = 'endpoint rejected'; return out }
+    m = { ...m, endpoint: _ep }
     const challenge = randomBytes(32).toString('hex')
     const r = await proxiedFetch(w, `${m.endpoint}/session/info-proof`, {
       method: 'POST', headers: { 'content-type': 'application/json' },

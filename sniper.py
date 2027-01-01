@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast offer sniper v2: poll 3 indexers in parallel every ~0.4s; fire a session the moment a new
 eligible offer appears (high-cap miners first). One session at a time (clean wallet nonce)."""
-import ipaddress, json, time, urllib.request, urllib.parse, subprocess, os, random
+import ipaddress, json, socket, time, urllib.request, urllib.parse, subprocess, os, random
 
 def _max_escrow_cap():
     # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
@@ -212,8 +212,30 @@ def ds_direct():
 
 
 
+_EP_DNS = {}
+
+
+def _host_public(h):
+    """M-1: resolve the hostname and reject private/loopback/link-local answers (cached 600s)."""
+    now = time.time()
+    c = _EP_DNS.get(h)
+    if c and now - c[0] < 600:
+        return c[1]
+    ok = True
+    try:
+        for _fam, _t, _p, _cn, sa in socket.getaddrinfo(h, 443, proto=socket.IPPROTO_TCP):
+            _ip = ipaddress.ip_address(sa[0])
+            if _ip.is_private or _ip.is_loopback or _ip.is_link_local or _ip.is_reserved or _ip.is_multicast:
+                ok = False
+                break
+    except Exception:
+        ok = False
+    _EP_DNS[h] = (now, ok)
+    return ok
+
+
 def _ep_ok(ep):
-    """H-11: https-only, public host, no creds, no custom port."""
+    """H-11/M-1: https-only, public host (DNS answers checked), no creds, no custom port."""
     try:
         u = urllib.parse.urlparse(ep)
         if u.scheme != 'https' or not u.hostname or u.username or u.password or u.port not in (None, 443):
@@ -225,9 +247,10 @@ def _ep_ok(ep):
             ip = ipaddress.ip_address(h)
             if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
                 return False
+            return True
         except ValueError:
             pass
-        return True
+        return _host_public(h)
     except Exception:
         return False
 

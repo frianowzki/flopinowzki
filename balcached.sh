@@ -21,8 +21,9 @@ for a in "$@"; do
   esac
 done
 KS=${KS:-${FLOP_KEYSTORE:-wallets/my-wallet.json}}
-# one cache per keystore: a shared file let two wallets read each other's balance
-KEY=$(basename "$KS" .json)
+# one cache per keystore path: basename collided for two wallets with the same file name
+ABS=$(readlink -f "$KS" 2>/dev/null || echo "$KS")
+KEY=$(printf '%s' "$ABS" | sha256sum | cut -c1-16)
 CACHE=$FLOP_STATE/.bal-${KEY}.cache
 TTL=15
 MAX_STALE=300

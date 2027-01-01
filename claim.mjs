@@ -314,9 +314,9 @@ async function claimOnce(w) {
     try {
       const q = await queueInfo()
       if (q) {
-        const w = Number(q.waiting || 0), cap = Number(q.capacity || 0)
+        const _waiting = Number(q.waiting || 0), cap = Number(q.capacity || 0)
         if (q.accepting === false) wait = Math.max(wait, 90)
-        else if (cap > 0 && w / cap > 0.85) wait = Math.max(wait, 60)
+        else if (cap > 0 && _waiting / cap > 0.85) wait = Math.max(wait, 60)
       }
     } catch {}
     wait += Math.floor(Math.random() * 15)   // de-sync the 13 wallets

@@ -108,28 +108,42 @@ async function main() {
   saveState()
   log('caught up to', head)
 
-  // live subscription
-  const unsub = await api.rpc.chain.subscribeNewHeads(async (h) => {
-    const n = h.number.toNumber()
-    if (n <= state.last) return
-    if (processing) return
-    processing = true
-    try {
-      for (let bn = state.last + 1; bn <= n; bn++) {
-        await processBlock(bn)
-        state.last = bn
+  // live subscription — H-15: re-subscribe on every reconnect and attach the disconnect
+  // handler to the new api (before: the first reconnect left the tracker alive but deaf)
+  const subscribe = async () => {
+    await api.rpc.chain.subscribeNewHeads(async (h) => {
+      const n = h.number.toNumber()
+      if (n <= state.last) return
+      if (processing) return
+      processing = true
+      try {
+        for (let bn = state.last + 1; bn <= n; bn++) {
+          await processBlock(bn)
+          state.last = bn
+        }
+        saveState()
+      } catch (e) {
+        log('live error', String(e.message || e).slice(0, 120))
+      } finally {
+        processing = false
       }
-      saveState()
-    } catch (e) {
-      log('live error', String(e.message || e).slice(0, 120))
-    } finally {
-      processing = false
-    }
-  })
-  api.on('disconnected', async () => {
-    log('RPC disconnected — reconnecting')
-    try { await connect() } catch {}
-  })
+    })
+    api.on('disconnected', async () => {
+      log('RPC disconnected — reconnecting')
+      try {
+        if (await connect()) {
+          const h = (await api.rpc.chain.getHeader()).number.toNumber()
+          if (h > state.last) {
+            for (let bn = state.last + 1; bn <= h; bn++) { await processBlock(bn); state.last = bn }
+            saveState()
+          }
+          await subscribe()
+          log('re-subscribed')
+        }
+      } catch (e) { log('reconnect failed', String(e.message || e).slice(0, 120)) }
+    })
+  }
+  await subscribe()
   log('subscribed')
 }
 

@@ -3,7 +3,8 @@
 // FLOP_TX_TIP) and a short mortal era (FLOP_ERA_OPEN / FLOP_ERA, default 32 blocks) so
 // u64::MAX-tied extrinsics land inside their final blocks, before the SDK 120s timeout.
 // Idempotent: always rewrites the signAndSend block.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, copyFileSync, renameSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 
 const p = process.argv[2] || '/data/workspace/flop/flop_farmOS/node_modules/@flop-labs/sdk/dist/transaction-signer.js'
 if (!existsSync(p)) { console.log('missing', p); process.exit(1) }
@@ -39,5 +40,10 @@ const neu = `export function signAndSend(tx, account, callback) {
     return opts ? tx.signAndSend(account, opts, callback) : tx.signAndSend(account, callback);
 }`
 s = s.replace(re, neu)
-writeFileSync(p, s)
+// H-17: keep a backup, syntax-check the patched file, then swap it in atomically
+if (!existsSync(p + '.bak')) copyFileSync(p, p + '.bak')
+if (!/isExternalSigner/.test(s)) { console.log('patch would drop isExternalSigner — abort'); process.exit(1) }
+writeFileSync(p + '.tmp', s)
+execFileSync(process.execPath, ['--check', p + '.tmp'], { stdio: 'inherit' })
+renameSync(p + '.tmp', p)
 console.log('tip+era patch applied')

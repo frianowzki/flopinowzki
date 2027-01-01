@@ -128,7 +128,7 @@ async function main() {
         const _fh = await api.rpc.chain.getFinalizedHead()
         const _raw = await api.at(_fh).then((a) => a.query.computeChannel.channels(cid))
         const _j = _raw && _raw.toJSON ? _raw.toJSON() : null
-        const _st = _j && _j.state ? String(Object.keys(_j.state)[0] || '') : ''
+        const _st = _j && _j.state ? (typeof _j.state === 'string' ? _j.state : String(Object.keys(_j.state)[0] || '')) : ''
         return { state: _st, closed: /closed|settled/i.test(_st), finalized: true }
       } catch (e) {
         log('settle proof query failed: ' + String(e?.message || e).slice(0, 80))
@@ -165,12 +165,15 @@ async function main() {
       const cap = Math.floor(30000 * 3.756)
       if (prompt.length > cap) prompt = prompt.slice(0, cap)
     }
-    let turns = Number(flag('turns', '3'))
-    const maxTokens = Number(flag('max-tokens', '256'))
+    // H-12: every numeric flag is validated (NaN / 0 / absurd values used to reach the signer)
+    const _posInt = (v, d, max) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? Math.min(n, max) : d }
+    let turns = _posInt(flag('turns', '3'), 3, 1024)
+    const maxTokens = _posInt(flag('max-tokens', '256'), 256, 1024)
     const maxFlop = parseFlop(flag('escrow', '0.5'))
-    const durationSec = Number(flag('duration', '1200'))
-    const feeCeiling = Number(flag('fee-ceiling', '120'))
-    const timeoutMs = Number(flag('timeout', '2100')) * 1000
+    const durationSec = _posInt(flag('duration', '1200'), 1200, 86400)
+    const _feeC = Number(flag('fee-ceiling', '120'))
+    const feeCeiling = Number.isFinite(_feeC) && _feeC > 0 && _feeC <= 200 ? _feeC : 120
+    const timeoutMs = _posInt(flag('timeout', '2100'), 2100, 7200) * 1000
     let password = process.env.FLOP_KEY_PASSWORD
     const _pf = flag('passfile', process.env.FLOP_PASSFILE || '')
     if (!password && _pf) {
@@ -830,18 +833,10 @@ async function main() {
           if (_included) {
             const r2 = await recoverOpened()
             if (r2) { opened = r2; break }
-            // nonce was consumed by an older/stale tx that landed but dispatched-failed
-            // (e.g. leftover immortal-era open, offer expired). Lane is clear now -> fresh offer + retry
-            if (at < 6) {
-              const next = await adoptOffer(await pickOffer().catch(() => null))
-              if (next) {
-                signed = next
-                accepted = { ...accepted, offer: signed.offer }
-                open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
-                log(`nonce consumed by failed tx -> retry ${at + 1}/6 with fresh offer nonce=${signed.offer.nonce}`)
-                continue
-              }
-            }
+            // C-03: the nonce advanced (something landed) but no ChannelOpened was found in the scan
+            // window. Retrying with a fresh offer risks a second channel for the same wallet, so
+            // fail closed and let the caller/reclaim reconcile instead.
+            throw Object.assign(new Error('open tx included (nonce advanced) but no ChannelOpened found — reconcile before any retry'), { code: 'UNKNOWN' })
           }
         }
         throw e

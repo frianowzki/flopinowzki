@@ -20,6 +20,9 @@ if command -v flock >/dev/null 2>&1; then exec 8>"/tmp/claim-until-granted-$LOCK
 ROUNDS=${1:-12}
 PER_ROUND=${2:-3}
 case "$PER_ROUND" in ''|*[!0-9]*) PER_ROUND=3;; esac
+case "$ROUNDS" in ''|*[!0-9]*) ROUNDS=12;; esac
+[ "$ROUNDS" -ge 1 ] && [ "$ROUNDS" -le 1000 ] || ROUNDS=12
+[ "$PER_ROUND" -ge 1 ] && [ "$PER_ROUND" -le 60 ] || PER_ROUND=3
 LOG=$STATE/logs/claim-until-granted.log
 mkdir -p "$STATE/logs" "$STATE/state"
 

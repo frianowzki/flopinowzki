@@ -194,6 +194,7 @@ try {
     const why = {}
     for (const f of fails) why[f.error] = (why[f.error] || 0) + 1
     out({ executed, submittedHttp: submitted, unknown: unknowns, failed: queue.length, total: plan.length, feeNow, reasons: why, failedSample: fails.slice(0, 10) })
+    if (unknowns > 0 || queue.length > 0) process.exitCode = 1   // H-10: failed/unknown must be visible to the caller
 
   }
 } catch (e) {

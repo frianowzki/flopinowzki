@@ -233,8 +233,8 @@ async function tryModel(w, model, usable, fails) {
       '--keystore', w.keystore, '--miner', m.miner, '--endpoint', m.endpoint,
       '--model', m.model || model, '--escrow', String(escrow), '--max-tokens', String(TOKENS),
       '--fee-ceiling', String(FEE_CEILING), '--duration', String(Math.max(1200, TIMEOUT + 120)), '--timeout', String(TIMEOUT),
-      '--via', 'force', '--rpc', RPC, '--prompt', prompt,
-    ], { FLOP_KEY_PASSWORD: password(w) }, (TIMEOUT + 300) * 1000, (line) => {
+      '--via', 'force', '--rpc', RPC, '--prompt', prompt, '--passfile', w.passfile,
+    ], {}, (TIMEOUT + 300) * 1000, (line) => {
       if (/settle|channel|error|timeout/i.test(line)) log(w, 'spend', '  ' + line.trim().slice(0, 200))
     })
     roundTries++

@@ -423,7 +423,7 @@ def wake_all():
 def _boxkey(name):
     table = {'wallete': 'wallete', 'walletf': 'walletf', '5walletb': 'walletb-new', 'walletc': 'frian',
              'walletd': 'walletd', 'walletg': 'walletG', 'walleth': 'walletH', 'walleti': 'walletI',
-             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI', 'walletk': 'boxA',
+             'walletj': 'walletJ', 'walletk': 'boxA', 'walletg': 'walletG', 'walleti': 'walletI',
              'walletl': 'friology'}
     k = table.get(str(name).lower())
     return os.path.join('/data/workspace/keys', k + '.key') if k else None
@@ -432,7 +432,7 @@ def _boxkey(name):
 def _resume_one(box):
     name = str(box.get('name', ''))
     kf = _boxkey(name)
-    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletk': 'boxA', 'walletl': 'boxB'}.get(name.lower(), name.lower())
+    sb = {'walletk': 'boxA', 'walletg': 'walletg', 'walleti': 'walleti', 'walletl': 'boxB'}.get(name.lower(), name.lower())
     if not kf or not os.path.exists(kf):
         return {'name': esc(name), 'ok': False, 'detail': 'no key'}
     try:

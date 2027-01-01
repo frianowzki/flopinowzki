@@ -17,6 +17,7 @@
 //   spend.mjs   paid session loop      (logs -> <wallet folder>/logs/spend.log)
 //   reclaim.mjs auto close + refund    (logs -> <wallet folder>/logs/reclaim.log)
 import { join } from 'node:path'
+import { openSync, writeSync, closeSync, readFileSync, unlinkSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { loadConfig, stamp, HERE } from './common.mjs'
 
@@ -37,6 +38,23 @@ console.log(`${stamp()} farm: ${cfg.wallets.length} wallet(s), model ${modelLabe
   `escrow ${cfg.escrow} (max ${cfg.escrowMax}), tokens ${cfg.tokens}`)
 console.log(`${stamp()} farm: ${jobs.map((j) => j.name).join(' + ')} starting`)
 
+// H-16: one supervisor per repo dir — two farms mean double claim/spend/reclaim per wallet
+const LOCK = join(HERE, '.farm.lock')
+try {
+  const fd = openSync(LOCK, 'wx')
+  writeSync(fd, String(process.pid))
+  closeSync(fd)
+} catch {
+  let old = 0
+  try { old = Number(readFileSync(LOCK, 'utf8').trim() || 0) } catch {}
+  let alive = false
+  if (old > 0) { try { process.kill(old, 0); alive = true } catch (e) { alive = e && e.code === 'EPERM' } }
+  if (alive) { console.error(`${stamp()} farm: another supervisor is running (pid ${old}) — refusing to start`); process.exit(1) }
+  try { const fd = openSync(LOCK, 'w'); writeSync(fd, String(process.pid)); closeSync(fd) } catch {}
+}
+const _releaseLock = () => { try { if (Number(readFileSync(LOCK, 'utf8').trim()) === process.pid) unlinkSync(LOCK) } catch {} }
+process.on('exit', _releaseLock)
+
 const children = new Set()
 let stopping = false
 const strikes = {}
@@ -49,8 +67,8 @@ function start(j) {
   p.on('error', (e) => console.log(`${stamp()} farm: ${j.name} failed to spawn — ${e.message}`))
   children.add(p)
   p.on('exit', (code) => {
-    if (stopping) return
     children.delete(p)
+    if (stopping) return
     // a worker that keeps dying (bad config, missing keystore) must slow down, not spin
     strikes[j.name] = code === 0 ? 0 : (strikes[j.name] || 0) + 1
     if (strikes[j.name] > 12) {
@@ -78,7 +96,7 @@ function killAll(signal) {
 const stop = () => {
   stopping = true
   killAll('SIGTERM')
-  setTimeout(() => { killAll('SIGKILL'); process.exit(0) }, 3000).unref()
+  setTimeout(() => { killAll('SIGKILL'); process.exit(0) }, 3000)
 }
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
