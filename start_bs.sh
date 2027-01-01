@@ -43,7 +43,7 @@ fi
 if [ ! -s "$ENVF" ]; then echo "no-env-file"; exit 1; fi
 load_env
 cd /data/workspace/flop/flop_farmOS 2>/dev/null || exit 1
-setsid nohup python3 /data/workspace/flop/boxsniper.py >> /data/workspace/flop/logs/boxsniper.log 2>&1 < /dev/null &
+setsid nohup python3 /data/workspace/flop/boxsniper.py >> /data/workspace/flop/logs/boxsniper.log 2>&1 < /dev/null 9>&- &
 sleep 3
 N=$(pgrep -f "$PAT" | wc -l)
 echo "started $N"

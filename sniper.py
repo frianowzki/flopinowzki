@@ -38,7 +38,26 @@ HOSTS = ['https://mailbox.testnet.flop.network', 'https://hayesfloptribe.com', '
 EP = {}
 EP_TS = 0
 SEEN = set()
-BL = {}  # miner -> expiry ts (auth-failed miners)
+
+def _bl_load():
+    # persist the blacklist: a restart must not re-fire known-bad miners
+    try:
+        d = json.load(open('/data/workspace/flop/state/blacklist_main.json'))
+        _now = time.time()
+        return {k: float(v) for k, v in d.items() if float(v) > _now}
+    except Exception:
+        return {}
+
+def _bl_save():
+    try:
+        _p = '/data/workspace/flop/state/blacklist_main.json'
+        _t = _p + '.tmp'
+        json.dump(BL, open(_t, 'w'))
+        os.replace(_t, _p)
+    except Exception:
+        pass
+
+BL = _bl_load()  # miner -> expiry ts (auth-failed miners)
 _CANDLOG = {}  # dedupe cand log lines
 STL = {'ts': 0.0, 'set': set()}
 MDB = {'ts': 0.0, 'db': {}}
@@ -187,8 +206,22 @@ def endpoints():
     except Exception:
         pass
     # C4: drop every endpoint that is not a public https origin (SSRF / miner-mismatch guard)
-    for _a in list(EP.keys()):
-        if not _ep_ok(EP[_a]):
+    # parallel + time-bounded: sequential getaddrinfo over ~2.8k hosts blocked the fire loop for
+    # 4-5 min after every restart (py-spy: MainThread in getaddrinfo at _ep_ok)
+    def _chk(_a):
+        try:
+            return _a, _ep_ok(EP.get(_a, ''))
+        except Exception:
+            return _a, False
+    _keys = list(EP.keys())
+    _futs = [_dns_pool().submit(_chk, _a) for _a in _keys]
+    _deadline = time.time() + 8.0
+    for _f in _futs:
+        try:
+            _a, _ok = _f.result(timeout=max(0.0, _deadline - time.time()))
+        except Exception:
+            continue   # DNS budget spent: keep the entry, re-checked next round
+        if not _ok:
             EP.pop(_a, None)
     EP_TS = time.time()
     return EP
@@ -218,6 +251,18 @@ def ds_direct():
 
 
 _EP_DNS = {}
+
+
+_DNS_POOL = None
+
+
+def _dns_pool():
+    """Shared thread pool for host DNS validation (bounded wall-clock in endpoints())."""
+    global _DNS_POOL
+    if _DNS_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor as _TPE
+        _DNS_POOL = _TPE(max_workers=128)
+    return _DNS_POOL
 
 
 def _host_public(h):
@@ -519,9 +564,11 @@ def main():
                         pass
                     if 'session/info failed' in why or 'info-proof not ready' in why or '/session/info → 401' in why:
                         BL[mm] = time.time() + 1800
+                        _bl_save()
                         log('blacklist %s 30m (miner not ready / info-proof failed)' % mm[:8])
                     elif 'turn 1 failed' in why:
                         BL[mm] = time.time() + 600
+                        _bl_save()
                         log('blacklist %s 10m (turn 1 failed - miner 5xx)' % mm[:8])
                     log('session ended rc=%s' % pp.returncode)
             procs = still

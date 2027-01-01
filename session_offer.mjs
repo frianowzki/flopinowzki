@@ -156,6 +156,11 @@ async function main() {
   }
   try {
     let miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
+    if (endpoint) {
+      // H-07: the --endpoint flag is used raw on every probe/offer call — apply the same policy
+      endpoint = safeEndpoint(String(endpoint)) || ''
+      if (!endpoint) throw new Error('--endpoint rejected (must be a public https origin on 443)')
+    }
     let prompt = readFileSync(flag('prompt-file'), 'utf8')
     let MODELN = 'qwen/qwen3-14b'
     try { MODELN = String(flag('model') || MODELN) } catch (e) {}
@@ -384,7 +389,7 @@ async function main() {
     // adoptOffer switches to another miner when the targeted one has no live offer: the miner's
     // own endpoint must move with it, otherwise the pre-open info-proof check hits the OLD miner.
     // H-2: endpoints come from peers_db / third-party APIs — validate before we ever probe them
-    const safeEndpoint = (raw) => {
+    function safeEndpoint(raw) {
       try {
         const u = new URL(String(raw))
         if (u.protocol !== 'https:' || u.username || u.password) return ''

@@ -49,11 +49,24 @@ async function modelNames() {
 }
 
 async function channels(addr) {
-  const url = `${EXPLORER}/api/compute-channels?agent=${addr}&limit=${LIMIT}`
-  const r = await proxiedFetch({}, url, { timeoutMs: 30000 })
-  if (!r.ok) throw new Error(`explorer ${r.status}`)
-  const j = await r.json()
-  return j.data || j.items || []
+  // H-15: one page of 500 silently truncated wallets with more channels; page until a short page
+  const out = []
+  const seen = new Set()
+  for (let off = 0; off < 20000; off += LIMIT) {
+    const url = `${EXPLORER}/api/compute-channels?agent=${addr}&limit=${LIMIT}&offset=${off}`
+    const r = await proxiedFetch({}, url, { timeoutMs: 30000 })
+    if (!r.ok) { if (off === 0) throw new Error(`explorer ${r.status}`); break }
+    const j = await r.json()
+    const page = j.data || j.items || []
+    let added = 0
+    for (const c of page) {
+      const k = c && (c.channelId || c.channel_id || c.id || JSON.stringify(c).slice(0, 120))
+      if (seen.has(k)) continue
+      seen.add(k); out.push(c); added++
+    }
+    if (page.length < LIMIT || added === 0) break
+  }
+  return out
 }
 
 async function vouchers(addr) {

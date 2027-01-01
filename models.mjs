@@ -37,6 +37,18 @@ const DIRS = cfg.directories || [
   'https://m1.flop.outcrop.vc/api/miners',
 ]
 
+// H-07: directory rows are untrusted; only probe public https origins
+function safeEndpoint(raw) {
+  try {
+    const u = new URL(String(raw))
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return ''
+    const h = u.hostname.toLowerCase()
+    if (!h.includes('.') || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return ''
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return ''
+    return u.origin
+  } catch { return '' }
+}
+
 const byModel = new Map()
 
 for (const url of DIRS) {
@@ -45,7 +57,8 @@ for (const url of DIRS) {
     const d = await r.json()
     for (const row of (Array.isArray(d) ? d : d.data || [])) {
       if (!row || typeof row !== 'object') continue
-      const ep = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
+      const epRaw = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
+      const ep = safeEndpoint(epRaw)
       const model = row.model || row.modelId
       if (!ep || !model || !row.miner) continue
       if (!byModel.has(model)) byModel.set(model, new Map())

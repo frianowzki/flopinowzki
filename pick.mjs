@@ -9,7 +9,7 @@
 //   node pick.mjs                 -> miner|endpoint|model|floor   (exit 1 when none available)
 //   node pick.mjs --failed <addr> -> park <addr> for 30 minutes
 //   node pick.mjs --ok <addr>     -> clear <addr> from the cooldown
-import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync, openSync, closeSync, statSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -47,8 +47,23 @@ const saveStats = (o) => {
   renameSync(tmp, STATS)
 }
 
+// H-14: read-modify-write on cooldown/stats needs a lock — concurrent --failed/--ok lost updates
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch {} }
+const withLock = (fn) => {
+  const LK = FILE + '.lock'
+  let fd = null
+  for (let i = 0; i < 100; i++) {
+    try { fd = openSync(LK, 'wx'); break } catch {
+      try { if (Date.now() - statSync(LK).mtimeMs > 5000) { unlinkSync(LK); continue } } catch {}
+      sleepSync(30)
+    }
+  }
+  try { return fn() } finally { try { closeSync(fd) } catch {} ; try { unlinkSync(LK) } catch {} }
+}
+
 const args = process.argv.slice(2)
 if (args[0] === '--failed' && args[1]) {
+  withLock(() => {
   const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
   // a miner that timed out has to lose standing, or a single lucky session keeps it at the top
   const s0 = loadStats()
@@ -57,9 +72,11 @@ if (args[0] === '--failed' && args[1]) {
   const tmp = `${STATS}.${process.pid}.tmp`
   writeFileSync(tmp, JSON.stringify(s0, null, 1))
   renameSync(tmp, STATS)
+  })
   console.log(`parked ${args[1].slice(0, 12)}... for 30 min`); process.exit(0)
 }
 if (args[0] === '--ok' && args[1]) {
+  withLock(() => {
   const o = load(); if (o[args[1]]) { delete o[args[1]]; save(o) }
   // a miner that settles is worth remembering: the same machines tend to keep settling, while a
   // rotation that forgets this keeps walking back into the ones that never answer. The G_n of the
@@ -73,6 +90,7 @@ if (args[0] === '--ok' && args[1]) {
   if (Number.isFinite(gn) && gn > 0) { rec.gnSum = (rec.gnSum || 0) + gn; rec.gnN = (rec.gnN || 0) + 1 }
   s[args[1]] = rec
   saveStats(s)
+  })
   process.exit(0)
 }
 
@@ -138,4 +156,6 @@ if (order.length) {
 }
 
 const best = pool[0]
-console.log([best.miner, best.endpoint, best.model, best.floor ?? ''].join('|'))
+// H-14: fields come from untrusted ready-peers.json — strip separators so the pipe record parses
+const clean = (x) => String(x ?? '').replace(/[|\r\n]/g, '')
+console.log([best.miner, best.endpoint, best.model, best.floor ?? ''].map(clean).join('|'))
