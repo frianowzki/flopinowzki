@@ -191,6 +191,7 @@ async function pollReceipt(w, st) {
       if (!_vg.ok) {
         log(w, 'claim', `finalized tx=${_rtx} rejected: ${_vg.why} — NOT a fresh grant; receipt cleared, fresh nonce`)
         st.receipt = null
+        st.receiptAt = null
         st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
         writeState(w, 'claim', st)
         return 'failed'
@@ -200,15 +201,30 @@ async function pollReceipt(w, st) {
       st.lastClaim = Date.now()
       st.nonce = null
       st.receipt = null
+      st.receiptAt = null
       writeState(w, 'claim', st)
       return 'granted'
     }
     if (/transfer_failed/i.test(status)) {
       log(w, 'claim', 'transfer_failed — dead receipt cleared, fresh nonce for the next cycle')
       st.receipt = null
+      st.receiptAt = null
       st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
       writeState(w, 'claim', st)
       return 'failed'
+    }
+    // a receipt whose status read answers 5xx for >90 min is a dead entry in the faucet's
+    // store (unknown receipts answer 404, live ones 200): keeping it blocks the wallet forever.
+    if (pr.status >= 500) {
+      const _age = Date.now() - Number(st.receiptAt || 0)
+      if (st.receiptAt && _age > 90 * 60e3) {
+        log(w, 'claim', `receipt ${String(st.receipt).slice(0, 18)} status ${pr.status} for ${Math.round(_age / 60e3)}min — dead receipt cleared, fresh nonce`)
+        st.receipt = null
+        st.receiptAt = null
+        st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
+        writeState(w, 'claim', st)
+        return 'failed'
+      }
     }
     await sleep(waitSeconds * 1000)
   }
@@ -303,7 +319,7 @@ async function claimOnce(w) {
         writeState(w, 'claim', st)
         return { r: 'retry' }
       }
-      st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
+      st.lastClaim = Date.now(); st.nonce = null; st.receipt = null; st.receiptAt = null
       writeState(w, 'claim', st)
       log(w, 'claim', `200 granted tx=${_tx || '?'} block=${_vg.block}`)
       grantOk(w, _tx, 'accepted')
@@ -313,6 +329,7 @@ async function claimOnce(w) {
     log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(receipt || '').slice(0, 18)}`)
     if (!receipt) { log(w, 'claim', 'accepted without a receipt — will retry'); return { r: 'retry' } }
     st.receipt = receipt
+    if (!st.receiptAt) st.receiptAt = Date.now()
     writeState(w, 'claim', st)
     const res = await pollReceipt(w, st)
     if (res === 'granted') return { r: 'granted' }

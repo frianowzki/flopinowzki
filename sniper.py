@@ -509,8 +509,9 @@ def main():
             b = _haul().get('bypass') or {}
             if b.get('active') is not True:
                 return 0
-            # C1: a bypass must carry an expiry — an open-ended flag would raise the cap forever
-            if not b.get('expires_at') or float(b.get('expires_at')) < time.time():
+            # preset SAFE-HYBRID §0: bypass {active, slots} without expiry is valid;
+            # an expires_at, when present, still expires the bypass
+            if b.get('expires_at') and float(b.get('expires_at')) < time.time():
                 return 0
             return max(0, min(8, int(b.get('slots') or 0)))   # A3-H12: hard cap 8
         except Exception:
@@ -524,12 +525,14 @@ def main():
                     tot = int(ln.split()[1]) // 1024
                 elif ln.startswith('MemAvailable:'):
                     avail = int(ln.split()[1]) // 1024
-            if avail is None or avail < 800:
-                return 0
-            caps = [max(0, int((avail - 400) / 260))]
+            if avail is not None and avail < 800:
+                return 2
+            caps = []
             if tot:
-                caps.append(max(0, int((tot * 0.80 - 600) / 260)))
-            return min(caps)
+                caps.append(max(0, int((tot * 0.80 - 1200) / 450)))
+            if avail is not None:
+                caps.append(max(2, int((avail - 800) / 450)))
+            return max(2, min(caps)) if caps else 99
         except Exception:
             return 0
 
@@ -686,13 +689,13 @@ def main():
                     if _lc: cands = _lc
             except Exception:
                 pass
-            _min_gap = float(os.environ.get('SNIPER_MINER_GAP', '20') or 20)
+            _min_gap = float(os.environ.get('SNIPER_MINER_GAP', '0') or 0)
             for _fast, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
                 if _min_gap > 0 and time.time() - _MINER_LAST.get(o.get('miner'), 0) < _min_gap:
                     continue
                 # don't pile reservations on one miner: cap concurrent sessions per miner
                 # (a miner with 2-8 slots was filled by us alone -> 'capacity full' loops)
-                if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '2')):
+                if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '8')):
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
                 if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP:
@@ -759,12 +762,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                _esc_base = max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)
-                # escrow tiers: <=20 turns -> no forced 5 FLOP floor (just floor/minEsc/want),
-                # >20 turns -> at least SOFT_CAP (5), higher turns scale up via want*1.05
-                if turns_est > 20 and ESCROW_SOFT_CAP > 0:
-                    _esc_base = max(_esc_base, ESCROW_SOFT_CAP)
-                esc = round(min(MAX_ESCROW_FLOP, _esc_base), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 _cand_key = (str(o.get('miner'))[:8], dur, round(esc, 2))

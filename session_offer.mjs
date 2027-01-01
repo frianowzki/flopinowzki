@@ -483,7 +483,7 @@ async function main() {
     const waitCap = flag('wait-capacity', '0') === '1'
     if (waitCap) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '60000')) || 60000
+      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '30000')) || 30000
       const markFull = (m) => { try { _fullMap[m] = Date.now() + 240000; writeFileSync(_fullF, JSON.stringify(_fullMap)) } catch {} }
       for (let _try = 0; ; _try++) {
       const _tryStart = Date.now()
@@ -518,7 +518,7 @@ async function main() {
       if (capOk) break
       markFull(miner)
       // retry more before giving up: 8 tries (4 min) threw rc=1 while a slot freed minutes later
-      const _tries = Math.max(1, Number(process.env.SNIPER_WAIT_CAP_TRIES || 20) || 20)
+      const _tries = Math.max(1, Number(process.env.SNIPER_WAIT_CAP_TRIES || 8) || 8)
       if (_try >= _tries - 1) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
       log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/${_tries})`)
       // retry the re-pick like the first pick: indexers/miners hand out new offers every few seconds
