@@ -98,7 +98,7 @@ for i in $(seq 1 "$ROUNDS"); do
 
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) echo "cannot read balance after retries, stopping"; break;; esac
-  if awk "BEGIN{exit !($bal < $ESCROW + 2)}"; then
+  if awk -v b="$bal" -v e="$ESCROW" 'BEGIN{exit !(b+0 < e+0 + 2)}'; then
     echo "balance $bal too low for escrow $ESCROW, stopping"; break
   fi
 

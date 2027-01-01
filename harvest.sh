@@ -50,7 +50,7 @@ claim_once() {
   [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
   after=$(fresh)
   # a grant raises the balance; anything else (a session's fee, another writer) is not a grant
-  if [ -n "$before" ] && [ -n "$after" ] && awk "BEGIN{exit !($after > $before)}"; then
+  if [ -n "$before" ] && [ -n "$after" ] && awk -v a="$after" -v b="$before" 'BEGIN{exit !(a+0 > b+0)}'; then
     echo "  claim: granted ($before -> $after FLOP)"
     return 0
   fi
@@ -64,7 +64,7 @@ claim_once() {
 for c in $(seq 1 "$CYCLES"); do
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) echo "cannot read balance, stopping"; break;; esac
-  if ! awk "BEGIN{exit !($bal >= $ESCROW + 2)}"; then
+  if ! awk -v b="$bal" -v e="$ESCROW" 'BEGIN{exit !(b+0 >= e+0 + 2)}'; then
     echo "=== cycle $c: balance $bal FLOP cannot fund escrow $ESCROW — claiming only ==="
     claim_once; rc=$?
     [ "$rc" = "2" ] || [ "$rc" = "3" ] && break

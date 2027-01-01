@@ -61,7 +61,7 @@ def _live_refresh():
         try:
             ms = _live_window()
             if ms:
-                r = subprocess.run(['node', '/tmp/v4/livesnap.mjs'] + ms, capture_output=True, text=True, timeout=45)
+                r = subprocess.run(['node', LIVESNAP_JS] + ms, capture_output=True, text=True, timeout=45)
                 out = (r.stdout or '').strip().splitlines()
                 if out:
                     j = json.loads(out[-1])
@@ -132,6 +132,11 @@ def log(m):
             fh.write(time.strftime('%H:%M:%S ') + m + '\n')
     except Exception:
         pass
+
+FLOP_REPO = os.environ.get('FLOP_REPO', '/data/workspace/flop/flop_farmOS')
+SESSION_JS = os.environ.get('SNIPER_SESSION_JS', FLOP_REPO + '/session_offer.mjs')
+LIVESNAP_JS = os.path.join(os.path.dirname(SESSION_JS), 'livesnap.mjs')
+
 
 def get(u, t=6):
     return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'user-agent': 'x'}), timeout=t))
@@ -399,7 +404,7 @@ def fire(h, o, dur, ep, esc='1.1', turns=None):
                NODE_OPTIONS=((os.environ.get('NODE_OPTIONS','') + ' --max-old-space-size=%d' % int(os.environ.get('SNIPER_NODE_HEAP','448'))).strip()),
                FLOP_STATE='/data/workspace/flop', FLOP_TX_TIP=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'),
                FLOP_TIP_OPEN=(open('/data/workspace/flop/tip_open.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_open.txt') else '60000000000000000'), FLOP_TIP_SETTLE=(open('/data/workspace/flop/tip_settle.txt').read().strip() if os.path.exists('/data/workspace/flop/tip_settle.txt') else '157400000000000000'), FLOP_ERA_PERIOD=(open('/data/workspace/flop/era_period.txt').read().strip() if os.path.exists('/data/workspace/flop/era_period.txt') else '192'))
-    cmd = ['node', '/tmp/v4/session_offer.mjs', '--keystore', '/data/workspace/flop/wallet.json', '--passfile', '/data/workspace/flop/.keypass',
+    cmd = ['node', SESSION_JS, '--keystore', '/data/workspace/flop/wallet.json', '--passfile', '/data/workspace/flop/.keypass',
            '--rpc', 'wss://testnet.flop.network', '--indexer', h, '--miner', m, '--endpoint', e,
            '--model', model_arg, '--max-tokens', '256', '--turns', str(t),
            *(['--policy-index', '1'] if is_deep else []),

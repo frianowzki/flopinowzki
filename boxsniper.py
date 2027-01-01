@@ -48,8 +48,8 @@ STATE = os.environ.get('FLOP_STATE', '/data/workspace/flop')
 PROMPTDIR = os.environ.get('SNIPER_PROMPTDIR', '/data/workspace/flop/prompts')
 LOGDIR = os.environ.get('SNIPER_LOGDIR', '/data/workspace/flop/logs')
 SNPLOG = os.environ.get('SNIPER_LOG', LOGDIR + '/sniper.log')
-CWD = os.environ.get('SNIPER_CWD', '/tmp/v4')
-SESSION_JS = os.environ.get('SNIPER_SESSION_JS', '/tmp/v4/session_offer.mjs')
+CWD = os.environ.get('SNIPER_CWD', '/data/workspace/flop/flop_farmOS')
+SESSION_JS = os.environ.get('SNIPER_SESSION_JS', '/data/workspace/flop/flop_farmOS/session_offer.mjs')
 MAXC = int(os.environ.get('SNIPER_MAXC', '3'))
 def mem_available_mb():
     try:

@@ -44,7 +44,7 @@ BAL=$(node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1)
 case "$BAL" in ''|*[!0-9.]*) echo "walletwatch: cannot read balance"; exit 1;; esac
 
 # 1. low balance -> faucet
-if awk "BEGIN{exit !($BAL < $LOW)}"; then
+if awk -v a="$BAL" -v b="$LOW" 'BEGIN{exit !(a+0 < b+0)}'; then
   # the refill is a once-a-day burst (dailyclaim.sh); a dribble of one claim every five
   # minutes only burns the faucet's per-IP budget and the edge rate limit
   echo "balance $BAL FLOP < $LOW — waiting for the daily claim burst (dailyclaim.sh)"

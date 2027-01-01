@@ -1502,6 +1502,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    # reap finished jobs at once so a zombie never looks like a running job
-    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    # L-9: do NOT ignore SIGCHLD — with SIG_IGN subprocess.run() can lose the child's exit
+    # status (ChildProcessError). Every spawn here is a blocking subprocess.run(), which reaps
+    # its own child, so there are no zombies to sweep.
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
