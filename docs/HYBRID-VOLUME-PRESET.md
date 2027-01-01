@@ -48,7 +48,7 @@ Two session bands are configured side by side and both come from config, never h
 
 1. read the wallet's active channels (`/api/settled`) — if `active <= TARGET` (45), do nothing;
 2. otherwise batch `computeChannel.batchTimeout` — up to `maxCleanupBatch` (32) expired Open
-   channel ids per extrinsic, tip 1 FLOP, **era: 0 (immortal)** so the tx cannot expire out of
+   channel ids per extrinsic, tip 1 FLOP, **era: 64 (mortal — never era 0: immortal txs sit in the pool forever)** so the tx cannot expire out of
    the pool before inclusion (a mortal era is what leaves a nonce stuck in a congested pool);
 3. skip the tick while `pending >= 8` (never stack more transactions than the pool can take).
 

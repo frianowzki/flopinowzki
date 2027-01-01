@@ -7,7 +7,7 @@ Config via env (defaults are for the main wallet):
   (default 10), SNIPER_MINDUR (default 900), SNIPER_ERA (default 64),
   SNIPER_MODEL (default qwen/qwen3-14b), SNIPER_RPC.
 """
-import json, time, urllib.request, subprocess, os, random
+import ipaddress, json, time, urllib.request, urllib.parse, subprocess, os, random
 
 def _max_escrow_cap():
     # H-3: an env typo used to crash every candidate (float('abc')) or remove the cap (inf)
@@ -73,8 +73,8 @@ def _mem_cap():
             return 0
         caps = []
         if tot:
-            caps.append(max(0, int((tot * 0.80 - 1200) / 450)))
-        caps.append(max(0, int((avail - 800) / 450)))
+            caps.append(max(0, int((tot * 0.80 - 1200) / 380)))
+        caps.append(max(0, int((avail - 800) / 380)))
         return min(caps)
     except Exception:
         return 0
@@ -88,7 +88,11 @@ def dyn_maxc():
     except Exception:
         c = MAXC
     return max(0, min(c, _mem_cap()))
-ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))  # hard active-reservation ceiling per wallet
+try:
+    ACTIVE_LIMIT = max(1, min(2000, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))))
+except ValueError:
+    ACTIVE_LIMIT = 400
+# hard active-reservation ceiling per wallet
 _FIRES = []
 def active_blocked():
     # protocol reservation cap: never let active channels pile up past ACTIVE_LIMIT.
@@ -107,7 +111,7 @@ def active_blocked():
         _n = len(_FIRES)
         return _v + _n >= ACTIVE_LIMIT
     except Exception:
-        return False
+        return True   # C1: unknown state = hold fire
 def bypass_slots():
     # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit.
     # H-9: an inactive bypass (active:false) counts as 0 whatever slots says
@@ -144,6 +148,26 @@ def get(u, t=6):
     return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'user-agent': 'x'}), timeout=t))
 
 
+def _ep_ok(ep):
+    """C4: https-only, public host, no creds, no custom port."""
+    try:
+        u = urllib.parse.urlparse(ep)
+        if u.scheme != 'https' or not u.hostname or u.username or u.password or u.port not in (None, 443):
+            return False
+        h = u.hostname.lower()
+        if h == 'localhost' or h.endswith('.local') or h.endswith('.internal'):
+            return False
+        try:
+            ip = ipaddress.ip_address(h)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def endpoints():
     global EP, EP_TS
     if EP and time.time() - EP_TS < 300:
@@ -177,6 +201,9 @@ def endpoints():
                 EP[a] = e
     except Exception:
         pass
+    for _a in list(EP.keys()):
+        if not _ep_ok(EP[_a]):
+            EP.pop(_a, None)
     EP_TS = time.time()
     return EP
 
@@ -626,7 +653,7 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05, (ESCROW_SOFT_CAP if ESCROW_SOFT_CAP > 0 else 0.0))), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))

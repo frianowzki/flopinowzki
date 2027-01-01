@@ -13,7 +13,7 @@ import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady, decodeAddress } from '@polkadot/util-crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { connect } from './common.mjs'
+import { connect, txOptions } from './common.mjs'
 
 const flag = (name, fallback = '') => {
   const i = process.argv.indexOf(`--${name}`)
@@ -113,10 +113,11 @@ try {
     for (const p of plan) {
       try {
         const pair = pairOf(p.file)
+        if (pair.address !== p.address) throw new Error('keystore address mismatch: ' + p.file)
         let unsub = null
         const hash = await new Promise((resolve, reject) => {
           const timer = setTimeout(() => reject(new Error('no finalisation within ' + TX_TIMEOUT_MS / 1000 + 's')), TX_TIMEOUT_MS)
-          api.tx.balances.transferKeepAlive(to, planck(p.send.toFixed(4))).signAndSend(pair, (res) => {
+          api.tx.balances.transferKeepAlive(to, planck(p.send.toFixed(4))).signAndSend(pair, txOptions(), (res) => {
             if (res.dispatchError) { clearTimeout(timer); reject(new Error(res.dispatchError.toString())); return }
             if (res.status.isFinalized) { clearTimeout(timer); resolve(res.txHash.toHex()) }
           }).then((u) => { unsub = u }).catch((e) => { clearTimeout(timer); reject(e) })

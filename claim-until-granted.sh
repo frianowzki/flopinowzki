@@ -78,7 +78,7 @@ for i in $(seq 1 "$ROUNDS"); do
     printf '%s' "$NONCE" > "$NONCE_FILE"
     say "nonce rotated by claim.mjs -> $NONCE"
   fi
-  out=$(timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" 2>&1)
+  out=$(timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" --wallet "$WNAME" 2>&1)
   echo "$out" | grep -E "finalized|granted|daily cap|low_balance|rate limited|refused" | tail -3 | sed 's/^/  /' | tee -a "$LOG"
   # "accepted but not finalized yet" also contains "finalized": only a real grant counts
   if echo "$out" | grep -q "GRANT ok"; then

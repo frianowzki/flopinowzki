@@ -39,6 +39,7 @@ EP = {}
 EP_TS = 0
 SEEN = set()
 BL = {}  # miner -> expiry ts (auth-failed miners)
+_CANDLOG = {}  # dedupe cand log lines
 STL = {'ts': 0.0, 'set': set()}
 MDB = {'ts': 0.0, 'db': {}}
 
@@ -180,6 +181,10 @@ def endpoints():
             EP[_a] = _e
     except Exception:
         pass
+    # C4: drop every endpoint that is not a public https origin (SSRF / miner-mismatch guard)
+    for _a in list(EP.keys()):
+        if not _ep_ok(EP[_a]):
+            EP.pop(_a, None)
     EP_TS = time.time()
     return EP
 
@@ -393,7 +398,11 @@ def main():
     _KIND = {}
     MAXC = 12
     # reservation-cap policy (owner): active channels per wallet must stay 30-50, stop firing at >=45
-    ACTIVE_LIMIT = int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))  # hard active-reservation ceiling per wallet
+    try:
+        ACTIVE_LIMIT = max(1, min(2000, int(os.environ.get('SNIPER_ACTIVE_LIMIT', '400'))))
+    except ValueError:
+        ACTIVE_LIMIT = 400   # C1: bad env must not crash or disable the ceiling
+    # hard active-reservation ceiling per wallet
     def _mem_available_mb():
         try:
             for line in open('/proc/meminfo'):
@@ -419,13 +428,16 @@ def main():
             _n = len(_FIRES)
             return _v + _n >= ACTIVE_LIMIT
         except Exception:
-            return False
+            return True   # C1: unknown state (missing/corrupt file) = hold fire
     def _bypass_slots():
         # temporary bypass: allow N concurrent sessions even when the active-channel guard is hit.
         # H-9: an inactive bypass (active:false) must count as 0 whatever slots says
         try:
             b = _haul().get('bypass') or {}
             if b.get('active') is not True:
+                return 0
+            # C1: a bypass must carry an expiry — an open-ended flag would raise the cap forever
+            if not b.get('expires_at') or float(b.get('expires_at')) < time.time():
                 return 0
             return max(0, min(8, int(b.get('slots') or 0)))   # A3-H12: hard cap 8
         except Exception:
@@ -441,9 +453,9 @@ def main():
                     avail = int(ln.split()[1]) // 1024
             if avail is None or avail < 800:
                 return 0
-            caps = [max(0, int((avail - 800) / 450))]
+            caps = [max(0, int((avail - 400) / 260))]
             if tot:
-                caps.append(max(0, int((tot * 0.80 - 1200) / 450)))
+                caps.append(max(0, int((tot * 0.80 - 600) / 260)))
             return min(caps)
         except Exception:
             return 0
@@ -667,10 +679,13 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)), 2)
+                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05, (ESCROW_SOFT_CAP if ESCROW_SOFT_CAP > 0 else 0.0))), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
-                log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
+                _cand_key = (str(o.get('miner'))[:8], dur, round(esc, 2))
+                if time.time() - _CANDLOG.get(_cand_key, 0) > 120:
+                    _CANDLOG[_cand_key] = time.time()
+                    log('cand %s dur=%d turns~%d expGn=%.1fM expV=%.2f minEsc=%.2f esc=%.2f%s' % (str(o.get('miner'))[:8], dur, turns_est, exp_gn / 1e6, want, minme, esc, ' DS' if is_d else ''))
                 if _open_lock_held():
                     # lock busy: allow ONE queued waiter (takes over the moment the lock frees);
                     # more than that just burns 120 s and dies with 'open lock busy'

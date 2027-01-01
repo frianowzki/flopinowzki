@@ -12,7 +12,7 @@
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { readFileSync } from 'node:fs'
-import { connect } from './common.mjs'
+import { connect, txOptions } from './common.mjs'
 
 const flag = (name, fallback = '') => {
   const i = process.argv.indexOf(`--${name}`)
@@ -75,7 +75,7 @@ try {
       // runtimes as a bad signature (see reclaim_extra.mjs)
       ;(async () => {
         const tx = api.tx.balances.transferKeepAlive(to, value)
-        await tx.signAsync(pair)
+        await tx.signAsync(pair, txOptions())
         sentHash = tx.hash?.toHex?.() || null
         sentNonce = tx.nonce ? Number(tx.nonce.toString()) : null
         return await tx.send((result) => {

@@ -60,6 +60,8 @@ def _default_addr():
 
 ADDRESS = os.environ.get("FLOP_ADDRESS") or _default_addr()
 PORT = int(os.environ.get("DASH_PORT", "3100"))
+BIND = os.environ.get("DASH_BIND", "127.0.0.1")   # H-2: loopback by default; put a TLS proxy in front
+MAX_BODY = 64 * 1024                              # H-2: cap POST bodies (was unbounded rfile.read)
 FAUCET = "https://faucet.flop.network"
 EXPLORER = "https://testnet.flopscan.io/api/compute-channels"
 UA = {"User-Agent": "flop-dash/2.0"}
@@ -1508,6 +1510,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Robots-Tag", "noindex")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -1590,6 +1594,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > MAX_BODY:
+                self._send(413, b"payload too large", "text/plain")
+                return
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
         except ValueError:
             body = {}
@@ -1713,4 +1720,4 @@ def _warmer():
 if __name__ == "__main__":
     threading.Thread(target=_warmer, daemon=True).start()
     threading.Thread(target=_board_refresh, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()

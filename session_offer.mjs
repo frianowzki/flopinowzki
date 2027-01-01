@@ -228,21 +228,20 @@ async function main() {
       for (let i = 0; i < 14; i++) {
         try {
           let base = []
-          try { base = (await rt.offers(identity)) || [] } catch (e0) { log('rt.offers failed: ' + String(e0?.message || e0).slice(0, 90)) }
+          try { base = (await rt.offers(identity)) || [] } catch (e0) { const _om = String(e0?.message || e0).slice(0, 90); if (!globalThis.__rtOffLog || Date.now() - globalThis.__rtOffLog > 60000) { globalThis.__rtOffLog = Date.now(); log('rt.offers failed: ' + _om + ' (throttled 60s)') } }
           try {
             const mh = u8aToHex(identity.modelHash)
             const _keyOf = (o) => String((o && o.miner) || '') + ':' + String((o && o.nonce) || '')   // A3-M3: dedupe per miner+nonce
             const seen = new Set((base || []).map((c) => c && c.offer && _keyOf(c.offer)))
             for (const host of ['https://mailbox.testnet.flop.network', 'https://flopmesh.com', 'https://hayesfloptribe.com', 'https://flop-miner-doctor.vercel.app', 'https://edge-01.f.tensormesh.app', 'https://live.138-201-203-184.sslip.io']) {
               try {
-                for (let _off = 0; _off < 1000; _off += 100) {   // mailbox caps at 100 rows/page
+                for (let _off = 0; _off < 3000; _off += 100) {   // mailbox caps at 100 rows/page
                   const r = await fetch(`${host}/api/session-offers?model=${mh}&limit=100&offset=${_off}`, { signal: AbortSignal.timeout(8000) })
                   if (!r.ok) break
                   const d = await r.json()
                   const page = d.data || []
-                  let added = 0
-                  for (const x of page) if (x && x.offer && !seen.has(_keyOf(x.offer))) { try { base.push(offerFromRow(x)); seen.add(_keyOf(x.offer)); added++ } catch {} }
-                  if (!page.length || page.length < 100 || added === 0) break
+                  for (const x of page) if (x && x.offer && !seen.has(_keyOf(x.offer))) { try { base.push(offerFromRow(x)); seen.add(_keyOf(x.offer)) } catch {} }
+                  if (!page.length || page.length < 100) break   // H-05: no added===0 break (dup page ≠ end of list)
                 }
               } catch {}
             }
@@ -252,6 +251,18 @@ async function main() {
               if (dr.ok) {
                 const dj = await dr.json()
                 if (dj && dj.offer && dj.minerSignature && !seen.has(_keyOf(dj.offer))) { try { base.push(offerFromRow(dj)); seen.add(_keyOf(dj.offer)); log('direct offer from miner nonce=' + String(dj.offer.nonce)) } catch {} }
+              }
+            } catch {}
+            // extra: read the background offer-sweep cache (state/offer_sweep.json, refreshed ~60s)
+            try {
+              const _sw = JSON.parse(readFileSync('/data/workspace/flop/state/offer_sweep.json', 'utf8'))
+              if (_sw && Array.isArray(_sw.offers) && Date.now() - Number(_sw.at || 0) < 180000) {
+                let _added = 0
+                for (const dj of _sw.offers) {
+                  if (!dj || !dj.offer || seen.has(_keyOf(dj.offer))) continue
+                  try { base.push(offerFromRow(dj)); seen.add(_keyOf(dj.offer)); _added++ } catch {}
+                }
+                if (_added) log(`offer_sweep added ${_added} candidate offers (${_sw.n} endpoints)`)
               }
             } catch {}
           } catch {}
@@ -352,8 +363,8 @@ async function main() {
           if (!relax) {
             try {
               const _sl = await minerSlots(String(offer.miner), head)
-              if (_sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
-            } catch (e) { /* capacity read failed: don't block the pick */ }
+              if (!Number.isFinite(_sl) || _sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
+            } catch (e) { dbg.caperr = (dbg.caperr || 0) + 1; continue }   // H-06: fail closed on capacity read error
           }
           return cand
         }
@@ -404,10 +415,15 @@ async function main() {
       }
       return ''
     }
+    let probed = false   // C-01: once the info-proof gate has run, never switch to an unprobed miner
     const adoptOffer = async (pick) => {
       if (!pick) return pick
       const pm = String(pick.offer.miner)
       if (pm && pm !== miner) {
+        if (probed) {
+          log(`offer from other miner ${pm.slice(0, 10)} after probe — refusing to switch (unprobed miner)`)
+          return null
+        }
         log(`offer from other miner ${pm.slice(0, 10)} (target ${miner.slice(0, 10)}) -> switching miner`)
         const ne = epFromDb(pm) || await lookupEndpoint(pm)
         if (!ne) {
@@ -415,10 +431,23 @@ async function main() {
           log(`no validated https endpoint for miner ${pm.slice(0, 10)} — skip miner, re-pick`)
           return null
         }
+        const prev = { miner, endpoint, rt, identity }
         miner = pm
-        endpoint = ne; log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`)
-        rt = await mkRt()
-        identity = await rt.resolveIdentity()   // H-2: fail closed, never keep the old identity
+        endpoint = ne
+        try {
+          rt = await mkRt()
+          identity = await rt.resolveIdentity()   // H-2: fail closed, never keep the old identity
+          // C-01: the offer was filtered against the OLD identity — revalidate against the new one
+          if (!eqU8(pick.offer.modelHash, identity.modelHash) || pick.offer.precision !== identity.precision) {
+            throw new Error('offer/identity mismatch after miner switch')
+          }
+        } catch (e) {
+          ;({ miner, endpoint, rt, identity } = prev)
+          noEp.add(pm)
+          log(`switch to miner ${pm.slice(0, 10)} failed (${String(e?.message || e).slice(0, 60)}) — rolled back, skip miner, re-pick`)
+          return null
+        }
+        log(`endpoint for ${pm.slice(0, 10)} -> ${ne.slice(0, 60)}`)
       }
       return pick
     }
@@ -433,7 +462,7 @@ async function main() {
     const waitCap = flag('wait-capacity', '0') === '1'
     if (waitCap) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '75000')) || 75000
+      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '30000')) || 30000
       const markFull = (m) => { try { _fullMap[m] = Date.now() + 240000; writeFileSync(_fullF, JSON.stringify(_fullMap)) } catch {} }
       for (let _try = 0; ; _try++) {
       const _tryStart = Date.now()
@@ -467,8 +496,8 @@ async function main() {
       }
       if (capOk) break
       markFull(miner)
-      if (_try >= 4) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
-      log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/4)`)
+      if (_try >= 7) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
+      log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/8)`)
       const repicked = await adoptOffer(await pickOffer())
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
@@ -485,7 +514,7 @@ async function main() {
     let open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
     mkdirSync(STATE, { recursive: true })
     // C03: one intent file per (account, offerNonce) so a concurrent session cannot overwrite it
-    let intentFile = join(STATE, `sdk-intent-${account.address}-${String(signed.offer.nonce)}.json`)
+    let intentFile = join(STATE, `sdk-intent-${account.address}-${String(miner)}-${String(signed.offer.nonce)}.json`)
     {
       // F-01: unique tmp + O_EXCL + 0600 + fchmod — a pre-existing loose tmp cannot leak the seed
       writeSecretAtomic(intentFile, JSON.stringify({
@@ -509,11 +538,23 @@ async function main() {
           const _nh = (x) => (typeof x === 'string' ? x.toLowerCase() : u8aToHex(x).toLowerCase())
           if (_nh(v.enclaveKey) !== _nh(signed.offer.enclaveKey)) throw new Error('proof enclave key != offer enclaveKey')
           if (_nh(v.modelIdentity && v.modelIdentity.modelHash) !== _nh(signed.offer.modelHash)) throw new Error('proof modelHash != offer modelHash')
+          // H-08: bind measuredRoot / decodePolicyHash / precision to the registry identity BEFORE escrow is locked
+          const _mi = v.modelIdentity || {}
+          if (_mi.measuredRoot) {
+            const a = Buffer.from(Array.isArray(_mi.measuredRoot) ? _mi.measuredRoot : (_mi.measuredRoot.startsWith ? hexToU8a(_mi.measuredRoot) : []))
+            if (!eqU8(a, identity.measuredRoot)) throw new Error('proof measuredRoot != registry identity')
+          }
+          if (_mi.decodePolicyHash) {
+            const b = Buffer.from(Array.isArray(_mi.decodePolicyHash) ? _mi.decodePolicyHash : (_mi.decodePolicyHash.startsWith ? hexToU8a(_mi.decodePolicyHash) : []))
+            if (!eqU8(b, identity.decodePolicyHash)) throw new Error('proof decodePolicyHash != registry identity')
+          }
+          if (_mi.precision !== undefined && _mi.precision !== null && _mi.precision !== identity.precision) throw new Error('proof precision != registry identity')
           okProbe = true
         } catch (e) { lastErr = String(e?.message || e).slice(0, 90) }
         if (!okProbe) await new Promise((rr) => setTimeout(rr, 2000 * (pr + 1)))
       }
       if (!okProbe) throw new Error(`miner info-proof not ready before open: ${lastErr}`)
+      probed = true
     }
     log(`offer-opening ${turns}-turn session on ${miner} escrow=${flag('escrow', '0.5')} maxTokens=${maxTokens} fee=${feeAt.toFixed(2)}x`)
     // per-wallet open lock: hold until our open tx is finalized so the next session
@@ -537,6 +578,10 @@ async function main() {
       // there is no stale lock to take over. The directory is kept only as an observability
       // marker for sniper.py (_open_lock_held).
       openFlock = await acquireWalletFlock(account.address)
+      if (openFlock && openFlock.unavailable) {
+        try { if (isLong) rmSync(longWaitFile, { force: true }) } catch {}
+        throw new Error('wallet lock unavailable: `flock` (util-linux) not found — install it on this host')
+      }
       if (openFlock) {
         try { mkdirSync(openLockDir, { recursive: true }) } catch {}
         try { writeFileSync(join(openLockDir, 'pid'), String(process.pid)) } catch {}
@@ -638,7 +683,7 @@ async function main() {
           const rate = Number((await at.query.computeChannel.minerCapacityReservationRate(miner)).toString())
           const raw = (await at.query.computeChannel.minerCapacityReservations(miner)).toJSON() || []
           const sum = raw.filter((x) => Number(x.lapsesAt) > head).reduce((a, x) => a + Number(x.rateGnPerSec), 0)
-          if (cap - sum < rate) throw new Error(`miner capacity full before open: free=${cap - sum} rate=${rate}`)
+          if (cap - sum < rate) { log(`miner capacity full before open: free=${cap - sum} rate=${rate} — switching to another offer`); stale = true }
         } catch (e) {
           if (/miner capacity full/.test(String(e?.message || e))) throw e
         }
@@ -981,6 +1026,7 @@ async function main() {
     let _lastSampleTurn = 0
     const _turnBlks = []
     const receipts = []
+    let _retiring = false
     for (let i = 0; i < turns; i++) {
       const request = { version: 'flop.chat-turn.v1', model: modelReq, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens }
       encodeChatTurnEnvelope(request)
@@ -998,10 +1044,12 @@ async function main() {
           const retriable = session.turnsVerified() === turnsBefore
             && / 5\d\d |Timeout|deadline|timeout|WebSocket|ECONN|fetch failed/i.test(m)
           log(`turn ${i + 1} attempt ${attempt + 1} failed${retriable ? ' (retrying)' : ''}: ${m.slice(0, 500)}`)
+          if (/retir/i.test(m) || /\b409\b/.test(m)) { log(`turn ${i + 1}: channel retiring (409) — stop turns, settle earned`); _retiring = true; break }
           if (!retriable) throw e
           await sleepMs(6000)
         }
       }
+      if (_retiring) break
       if (!receipt) throw new Error(`turn ${i + 1} failed after 10 attempts`)
       receipts.push(receipt)
       log(`turn ${i + 1}/${turns} done gN=${receipt.gN} aggregate=${session.aggregateGn()} ms=${Date.now() - t0}`)

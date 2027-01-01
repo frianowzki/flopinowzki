@@ -114,6 +114,17 @@ function fail(msg) {
   console.error(msg)
 }
 
+// H-1: one signing policy for every tx. Bare signAndSend/signAsync defaults to era 0 (immortal)
+// and tip 0 — under congestion that sits at the back of the pool and can pin the wallet nonce.
+export function txOptions(env = process.env) {
+  const eraRaw = Number(env.FLOP_ERA || 64)
+  const era = [4, 8, 16, 32, 64, 128].includes(eraRaw) ? eraRaw : 64
+  const tipFlop = Number(env.FLOP_TX_TIP_FLOP || 0.05)
+  const flop = Number.isFinite(tipFlop) && tipFlop > 0 ? tipFlop : 0.05
+  const tip = BigInt(Math.round(flop * 1e6)) * 10n ** 12n
+  return { era, tip }
+}
+
 export function stamp() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19)
 }

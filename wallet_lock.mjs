@@ -28,8 +28,13 @@ export function acquireWalletFlock(address, timeoutMs = 3000) {
     let released = false
     let exited = false
     cp.on('error', (e) => {
-      // F-05: missing util-linux flock is a setup error, not a busy lock
-      if (e && e.code === 'ENOENT') console.error('flock not found — install util-linux (this lock helper is Linux-only)')
+      // F-05/H-1: missing util-linux flock is a setup error, not a busy lock — callers must be
+      // able to tell the two apart or every session reports "another session holds the lock".
+      if (e && e.code === 'ENOENT') {
+        console.error('flock not found — install util-linux (this lock helper is Linux-only)')
+        finish({ unavailable: true, path, isAlive: () => false, release: () => {} })
+        return
+      }
       finish(null)
     })
     cp.on('exit', () => { exited = true })

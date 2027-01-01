@@ -257,7 +257,7 @@ async function main() {
       out({
         ok: false, code: err?.code || err?.name || 'ERROR',
         message: String(err?.message || err).slice(0, 400),
-        ms: Date.now() - started, feeAtOpen: feeAt,
+        ms: Date.now() - started, feeAtOpen: feeAt, channelId: id || null,
         spentFlop: after === null ? null : Number(before - after) / 1e18,
         prepared, reconcile: recon,
       })

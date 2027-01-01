@@ -12,7 +12,7 @@
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady, decodeAddress } from '@polkadot/util-crypto'
 import { readFileSync } from 'node:fs'
-import { connect } from './common.mjs'
+import { connect, txOptions } from './common.mjs'
 
 const flag = (name, fallback = '') => {
   const i = process.argv.indexOf(`--${name}`)
@@ -144,13 +144,13 @@ try {
         if (HTTPMODE) {
           // no subscriptions over HTTP: submitExtrinsic returns the hash and we move on — this is a
           // SUBMISSION, not a confirmed transfer (C5): count it separately
-          await tx.signAndSend(pair)
+          await tx.signAndSend(pair, txOptions())
           submitted++
           return true
         } else {
           await new Promise((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error('timeout')), 240000)
-            tx.signAndSend(pair, (res) => {
+            tx.signAndSend(pair, txOptions(), (res) => {
               if (res.dispatchError) { clearTimeout(timer); reject(new Error(res.dispatchError.toString())); return }
               if (res.status.isFinalized) { clearTimeout(timer); resolve(res.txHash.toHex()) }
             }).catch((e) => { clearTimeout(timer); reject(e) })

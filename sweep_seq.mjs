@@ -8,7 +8,7 @@
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady, decodeAddress } from '@polkadot/util-crypto'
 import { readFileSync } from 'node:fs'
-import { connect } from './common.mjs'
+import { connect, txOptions } from './common.mjs'
 
 const flag = (n, d = '') => { const i = process.argv.indexOf(`--${n}`); return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : d }
 const file = flag('file')
@@ -20,6 +20,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const dec = (v) => Number(v.toString()) / 1e18
 const valid = (a) => { try { decodeAddress(a); return true } catch { return false } }
 
+const EXEC = process.argv.includes('--execute')
+if (!EXEC) {
+  console.log('sweep_seq signs and sends transfers from plaintext seeds — pass --execute after reviewing the list (dry run prints the plan only)')
+  console.log(JSON.stringify({ dryRun: true, file, to, count: (Array.isArray(JSON.parse(readFileSync(file, 'utf8'))) ? JSON.parse(readFileSync(file, 'utf8')) : (JSON.parse(readFileSync(file, 'utf8')).wallets || [])).length }))
+  process.exit(0)
+}
 const list = JSON.parse(readFileSync(file, 'utf8'))
 const entries = (Array.isArray(list) ? list : list.wallets || []).map((e) => ({ addr: e.flop_ss58_address || e.address, raw: e })).filter((x) => x.addr && valid(x.addr))
 if (!valid(to || '')) { console.log(JSON.stringify({ error: 'bad destination' })); process.exit(2) }
@@ -57,7 +63,7 @@ try {
         // even though the nonce still advances (a failed dispatch bumps the nonce too)
         const send = w.free - fee * 2.5 - ed
         if (send < 1e-6) { fail++; continue }
-        await api.tx.balances.transferKeepAlive(to, BigInt(Math.round(send * 1e6)) * 1000000000000n).signAndSend(pair, { era: 64 }) // mortal (doc: no era immortal)ortal: a long-lived HTTP api keeps signing with a stale birth block
+        await api.tx.balances.transferKeepAlive(to, BigInt(Math.round(send * 1e6)) * 1000000000000n).signAndSend(pair, { ...txOptions(), era: 64 }) // mortal: a long-lived HTTP api keeps signing with a stale birth block
         let confirmed = false
         for (let i = 0; i < 25; i++) {
           await sleep(1500)

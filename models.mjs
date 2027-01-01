@@ -70,7 +70,14 @@ async function live(m, model) {
     const off = await proxiedFetch(w, `${m.endpoint}/session/offer`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 7000,
     })
-    return off.status === 200
+    if (off.status !== 200) return false
+    // C-04: the signed offer's enclave key must equal the proof's enclave key, and belong to this miner
+    let oj = null
+    try { oj = await off.json() } catch {}
+    if (!oj || !oj.offer) return false
+    if (String(oj.offer.miner || '') !== String(m.miner)) return false
+    const _ek = (x) => String(x || '').toLowerCase()
+    return Boolean(_ek(v.enclaveKey)) && _ek(oj.offer.enclaveKey) === _ek(v.enclaveKey)
   } catch { return false }
 }
 

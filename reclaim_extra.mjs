@@ -131,7 +131,10 @@ async function main() {
       const blocksLeft = openedAt ? openedAt + maxDuration - head : null
       const escrowFlop = Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6
       // never send a timeout before the channel deadline (SessionNotExpired burns fee for nothing)
-      const due = call !== 'timeout' || (blocksLeft !== null && blocksLeft < 0)
+      // settling/finalize: only after the challenge window (state.settling.challengeEnd) —
+      // sending finalize earlier pays the fee and aborts with computeChannel.WindowNotElapsed
+      const chEnd = Number((j.state && j.state.settling && j.state.settling.challengeEnd) || 0)
+      const due = call === 'timeout' ? (blocksLeft !== null && blocksLeft < 0) : (chEnd > 0 && head >= chEnd)
       if (!FORCE && escrowFlop < feeEst * 1.05) {   // close if it returns anything positive; skipping returns 0
         out({ ok: false, channel: id, state, call, code: 'SKIP_NOT_WORTH_FEE',
               escrowFlop, feeEstFlop: Number(feeEst.toFixed(4)), multiplier: Number(mult.toFixed(1)) })

@@ -14,6 +14,8 @@
 //   node spend.mjs --config config.json --wallet w1
 import { randomBytes } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { join } from 'node:path'
@@ -79,6 +81,29 @@ const DIRS = cfg.directories || [
   'https://m1.flop.outcrop.vc/api/miners',
 ]
 
+// H-2: directory rows are untrusted input. Only https on 443, no creds, public address (checked
+// against DNS answers, not just IP literals), so a poisoned directory cannot make us POST to
+// 127.0.0.1 / link-local metadata.
+function isPrivateIp(ip) {
+  if (isIP(ip) === 6) {
+    const v = ip.toLowerCase()
+    return v === '::1' || v === '::' || v.startsWith('fe80') || /^f[cd]/.test(v) || v.startsWith('::ffff:127.') || /^::ffff:(10|127|169\.254|192\.168)\./.test(v)
+  }
+  return /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
+}
+
+async function publicHttpsOrigin(raw) {
+  try {
+    const u = new URL(String(raw))
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return null
+    const h = u.hostname.toLowerCase()
+    if (!h.includes('.') || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return null
+    const addrs = isIP(h) ? [{ address: h }] : await lookup(h, { all: true, verbatim: true })
+    if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) return null
+    return (u.origin + u.pathname.replace(/\/$/, '')).replace(/\/$/, '')
+  } catch { return null }
+}
+
 async function catalog(w, model) {
   const seen = new Map()
   for (const url of DIRS) {
@@ -86,10 +111,12 @@ async function catalog(w, model) {
       const r = await proxiedFetch(w, url, { headers: { 'user-agent': 'flop-farm/2' }, timeoutMs: 20000 })
       const d = await r.json()
       for (const row of (Array.isArray(d) ? d : d.data || [])) {
-        const ep = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
+        const epRaw = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
         const rowModel = row.model || row.modelId
-        if (!ep || !row.miner || !rowModel) continue
+        if (!epRaw || !row.miner || !rowModel) continue
         if (model && rowModel !== model) continue
+        const ep = await publicHttpsOrigin(epRaw)
+        if (!ep) { if (process.env.FLOP_DEBUG) console.error(`endpoint rejected: ${epRaw}`); continue }
         const floor = Number(row.minEscrowFlop || row.min_escrow_flop || 0)
         if (floor > ESCROW_MAX) continue
         seen.set(row.miner, { miner: row.miner, endpoint: ep, model: rowModel, floor })
@@ -106,7 +133,7 @@ async function ready(w, m) {
     const challenge = randomBytes(32).toString('hex')
     const r = await proxiedFetch(w, `${m.endpoint}/session/info-proof`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ challenge }), timeoutMs: 8000,
+      body: JSON.stringify({ challenge }), timeoutMs: 8000, redirect: 'error',
     })
     if (!r.ok) return false
     const proof = await r.json()
@@ -114,9 +141,17 @@ async function ready(w, m) {
     const v = await verifyInfoProof(proof, { challenge, miner: m.miner, model: m.model || undefined })
     if (!v.ok) { if (process.env.FLOP_DEBUG) console.error(`${m.endpoint}: ${v.reason}`); return false }
     const off = await proxiedFetch(w, `${m.endpoint}/session/offer`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 8000,
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 8000, redirect: 'error',
     })
     if (off.status !== 200) return false
+    // C-04: bind the proof's enclave key to the endpoint's own signed offer (a poisoned directory
+    // could point at an attacker endpoint that signs with its own enclave key)
+    let oj = null
+    try { oj = await off.json() } catch {}
+    if (!oj || !oj.offer) return false
+    if (String(oj.offer.miner || '') !== String(m.miner)) return false
+    const _ek = (x) => String(x || '').toLowerCase()
+    if (!_ek(v.enclaveKey) || _ek(oj.offer.enclaveKey) !== _ek(v.enclaveKey)) return false
     return true
   } catch { return false }
 }
@@ -230,10 +265,11 @@ async function tryModel(w, model, usable, fails) {
     // F-02/A3-C3: anything that might have submitted a tx is ambiguous; stop the whole round
     // (not just this miner/model) until reconciled. Only a clean, parsed failure with no channel
     // (`result && !result.channelId` and exit code 0/1) may continue to another miner.
+    const _cid = result && (result.channelId || (result.prepared && result.prepared.channelId) || (result.reconcile && result.reconcile.channelId))
     const _ambiguous = !result || r.code === null ||
       result.code === 'UNKNOWN' || result.state === 'UNKNOWN_TIMEOUT' ||
       result.code === 'UNSETTLED_NO_PROOF' || (result.ok === true && !settled) ||
-      Boolean(result.channelId && !settled)
+      Boolean(_cid && !settled)
     if (_ambiguous) {
       log(w, 'spend', 'ambiguous/UNKNOWN outcome — stopping the round to reconcile before spending again')
       return 'unknown'

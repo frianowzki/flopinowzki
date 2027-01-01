@@ -12,7 +12,8 @@
 //   node claim.mjs --config config.json              (loop, one attempt per minute, all wallets)
 //   node claim.mjs --config config.json --once       (one attempt per wallet, then exit)
 //   node claim.mjs --config config.json --wallet w1  (just one wallet)
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { loadConfig, password, log, proxiedFetch, readState, writeState, sleep, takeLock, dropLock } from './common.mjs'
@@ -92,6 +93,10 @@ function retryAfter(res, fallback) {
 // A replayed grant hash is NOT a grant: the faucet sometimes answers 200 "granted" (or a
 // receipt finalized) with the wallet's PREVIOUS grant tx. Verify the tx is a fresh block and
 // actually pays this wallet before treating it as a grant.
+const _grantSeenFile = join(process.env.FLOP_STATE || process.cwd(), 'grant-seen.json')
+let _grantSeen = new Set()
+try { if (existsSync(_grantSeenFile)) for (const h of JSON.parse(readFileSync(_grantSeenFile, 'utf8'))) _grantSeen.add(h) } catch {}
+
 async function verifyGrantTx(w, txHash) {
   try {
     const r = await fetch(`${EXPLORER}/api/transactions/${txHash}`,
@@ -100,8 +105,9 @@ async function verifyGrantTx(w, txHash) {
     const d = await r.json()
     const bn = Number(d.blockNumber || 0)
     if (!bn) return { ok: false, inconclusive: true, why: 'no blockNumber' }
-    if (d.success === false) return { ok: false, why: 'tx failed on chain' }
-    // H-5: prove the tx actually pays THIS wallet (dest == address, positive value) and succeeded
+    if (d.success !== true) return { ok: false, why: 'tx success not confirmed' }
+    // F-01: prove the tx actually pays THIS wallet (dest == address, positive value) and succeeded.
+    // Fail closed: no substring fallback — a wallet address appearing elsewhere in the JSON proves nothing.
     let paid = 0
     try {
       const pstr = JSON.stringify(d.params || {})
@@ -109,8 +115,10 @@ async function verifyGrantTx(w, txHash) {
       let mm
       while ((mm = re.exec(pstr))) paid += Number(mm[1]) / 1e18
     } catch {}
-    if (!(paid > 0) && !JSON.stringify(d).includes(w.address)) return { ok: false, why: 'tx does not pay this wallet' }
-    if (paid > 0 && paid < 1) return { ok: false, why: `tx pays only ${paid} FLOP` }
+    if (!(paid > 0)) return { ok: false, why: 'tx does not pay this wallet' }
+    if (paid < 1) return { ok: false, why: `tx pays only ${paid} FLOP` }
+    // replay guard: a txHash that already counted as a grant is never a fresh grant
+    if (_grantSeen.has(txHash)) return { ok: false, why: 'grant tx already counted (replay)' }
     let head = NaN
     try {
       const hr = await fetch(RPC_URL, {
@@ -121,7 +129,10 @@ async function verifyGrantTx(w, txHash) {
       head = parseInt(hj && hj.result && hj.result.number, 16)
     } catch { return { ok: false, inconclusive: true, why: 'head fetch failed' } }
     if (!Number.isFinite(head)) return { ok: false, inconclusive: true, why: 'head unknown' }
+    if (bn > head) return { ok: false, why: `future block ${bn} (head ${head})` }
     if (head - bn > 1200) return { ok: false, why: `old block ${bn} (head ${head})` }
+    _grantSeen.add(txHash)
+    try { writeFileSync(_grantSeenFile, JSON.stringify([..._grantSeen].slice(-500))) } catch {}
     return { ok: true, block: bn, flop: paid }
   } catch (e) { return { ok: false, inconclusive: true, why: 'verify error ' + String((e && e.message) || e).slice(0, 60) } }
 }
