@@ -432,7 +432,7 @@ async function main() {
         } catch { rdbg.used++; continue }
         try { const _sl = await minerSlots(String(offer.miner), head); if (!Number.isFinite(_sl) || _sl < 1) { rdbg.cap++; continue } } catch { rdbg.cap++; continue }
         if (!claimOffer(String(offer.miner), String(offer.nonce))) { rdbg.claim++; continue }
-        maxFlop = offer.minEscrow
+        maxFlop = offer.minEscrow + offer.minEscrow / 20n + 10n ** 16n   // +5%+0.01 FLOP: chain rejects escrow equal to minEscrow
         durationSec = Number(offer.maxDuration)
         rt = await mkRt()
         log(`relaxed pick miner=${String(offer.miner).slice(0, 10)} esc=${Number(offer.minEscrow) / 1e18} dur=${offer.maxDuration}`)
