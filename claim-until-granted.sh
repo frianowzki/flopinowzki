@@ -74,7 +74,25 @@ process.stdout.write(String(st.nonce))
 ' "$STATE_FILE" "$NONCE"
 }
 
+# The faucet names the exact second a rolling-24h cap reopens. claim.mjs returns that pause, but this
+# wrapper kills it after one round (timeout), so the pause is persisted here and honoured across rounds
+# (and across a service restart).
+PAUSE_FILE=$STATE/state/claim-pause-until
+honor_pause() {
+  while [ -s "$PAUSE_FILE" ]; do
+    UNTIL=$(cat "$PAUSE_FILE" 2>/dev/null)
+    case "$UNTIL" in ''|*[!0-9]*) rm -f "$PAUSE_FILE"; return;; esac
+    NOW=$(date +%s)
+    if [ "$UNTIL" -le "$NOW" ]; then rm -f "$PAUSE_FILE"; return; fi
+    LEFT=$((UNTIL - NOW))
+    [ "$LEFT" -gt 1800 ] && STEP=1800 || STEP=$LEFT
+    say "claim-until-granted: cap window closed, paused ${LEFT}s (reopens $(date -u -d @"$UNTIL" +%FT%TZ))"
+    sleep "$STEP"
+  done
+}
+
 for i in $(seq 1 "$ROUNDS"); do
+  honor_pause
   CUR=$(seed)
   if [ -n "$CUR" ] && [ "$CUR" != "$NONCE" ]; then
     NONCE=$CUR
@@ -83,10 +101,20 @@ for i in $(seq 1 "$ROUNDS"); do
   fi
   out=$(timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" --wallet "$WNAME" 2>&1)
   echo "$out" | grep -E "finalized|granted|daily cap|low_balance|rate limited|refused" | tail -3 | sed 's/^/  /' | tee -a "$LOG"
+  # a rolling-24h cap refusal names the second the window reopens: store it so the next rounds wait
+  # instead of hammering an allowance that cannot open (a 503-busy round never carries a time).
+  CAPNEXT=$(printf '%s\n' "$out" | sed -n 's/.*daily cap.*next \([0-9T:.Z-]*\).*/\1/p' | tail -1)
+  if [ -n "$CAPNEXT" ]; then
+    UNTIL=$(node -e 'const t=Date.parse(process.argv[1]); if(Number.isFinite(t)) console.log(Math.floor(t/1000))' "$CAPNEXT" 2>/dev/null)
+    if [ -n "$UNTIL" ] && [ "$UNTIL" -gt "$(date +%s)" ]; then
+      printf '%s' "$UNTIL" > "$PAUSE_FILE"
+      say "claim-until-granted: daily cap until $CAPNEXT — pausing until then"
+    fi
+  fi
   # "accepted but not finalized yet" also contains "finalized": only a real grant counts
   if echo "$out" | grep -q "GRANT ok"; then
     say "claim-until-granted: GRANTED on round $i"
-    rm -f "$NONCE_FILE"
+    rm -f "$NONCE_FILE" "$PAUSE_FILE"
     exit 0
   fi
   sleep 10

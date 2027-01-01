@@ -687,7 +687,8 @@ def main():
                 pass
             for _fast, pri, _sn3, _hmt, _bud, _dur2, _exp, n, h, o, dur in cands:
                 # don't pile reservations on one miner: cap concurrent sessions per miner
-                if sum(1 for x in procs if x[1] == o.get('miner')) >= 6:
+                # (a miner with 2-8 slots was filled by us alone -> 'capacity full' loops)
+                if sum(1 for x in procs if x[1] == o.get('miner')) >= int(os.environ.get('SNIPER_PER_MINER', '2')):
                     continue
                 minme = int(o.get('minEscrow') or 0) / 1e18
                 if ESCROW_SOFT_CAP > 0 and minme > ESCROW_SOFT_CAP:

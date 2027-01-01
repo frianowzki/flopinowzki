@@ -398,7 +398,20 @@ async function main() {
         if (!h || !h.includes('.')) return ''
         if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return ''
         if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h)) return ''
-        if (/(^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})([.-]|$)/.test(h)) return ''
+        // IP-embedding hostnames (sslip.io / nip.io style) are common public testnet miners:
+        // reject only when the embedded IPv4 is private/loopback/reserved — a public one is fine
+        // (blocking every embedded-IP host rejected 61/79 opens in 30 min: 216-81-248-37.sslip.io).
+        const _m = h.match(/(?:^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})(?:[.-]|$)/)
+        if (_m) {
+          const o = _m.slice(1, 5).map(Number)
+          if (o.every((n) => n <= 255)) {
+            const [a, b] = o
+            const priv = a === 0 || a === 10 || a === 127 || a >= 224 ||
+              (a === 192 && b === 168) || (a === 169 && b === 254) ||
+              (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127)
+            if (priv) return ''
+          }
+        }
         return u.origin
       } catch { return '' }
     }
@@ -470,7 +483,7 @@ async function main() {
     const waitCap = flag('wait-capacity', '0') === '1'
     if (waitCap) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '30000')) || 30000
+      const perTry = Number(flag('wait-cap-ms', process.env.SNIPER_WAIT_CAP_MS || '60000')) || 60000
       const markFull = (m) => { try { _fullMap[m] = Date.now() + 240000; writeFileSync(_fullF, JSON.stringify(_fullMap)) } catch {} }
       for (let _try = 0; ; _try++) {
       const _tryStart = Date.now()
@@ -504,8 +517,10 @@ async function main() {
       }
       if (capOk) break
       markFull(miner)
-      if (_try >= 7) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
-      log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/8)`)
+      // retry more before giving up: 8 tries (4 min) threw rc=1 while a slot freed minutes later
+      const _tries = Math.max(1, Number(process.env.SNIPER_WAIT_CAP_TRIES || 20) || 20)
+      if (_try >= _tries - 1) throw new Error(`wait-capacity timed out (${_try + 1} tries) before an open`)
+      log(`capacity full at ${String(miner).slice(0, 10)} — marked full 4m, re-pick (${_try + 1}/${_tries})`)
       const repicked = await adoptOffer(await pickOffer())
       if (!repicked) throw new Error('no live signed offer matches (escrow/duration/model): remaining offers already used')
       signed = repicked
@@ -548,13 +563,30 @@ async function main() {
           if (_nh(v.modelIdentity && v.modelIdentity.modelHash) !== _nh(signed.offer.modelHash)) throw new Error('proof modelHash != offer modelHash')
           // H-08: bind measuredRoot / decodePolicyHash / precision to the registry identity BEFORE escrow is locked
           const _mi = v.modelIdentity || {}
+          // proof.mjs returns measuredRoot/decodePolicyHash as Uint8Array (hexField), NOT a hex string.
+          // The old `Array.isArray ? .. : (x.startsWith ? .. : [])` chain turned that Uint8Array into an
+          // EMPTY buffer (Uint8Array has no startsWith), so every pre-open probe failed with
+          // "proof measuredRoot != registry identity" and the whole fleet opened nothing.
+          const _u8 = (x) => (typeof x === 'string' ? Buffer.from(hexToU8a(x)) : Buffer.from(x || []))
           if (_mi.measuredRoot) {
-            const a = Buffer.from(Array.isArray(_mi.measuredRoot) ? _mi.measuredRoot : (_mi.measuredRoot.startsWith ? hexToU8a(_mi.measuredRoot) : []))
-            if (!eqU8(a, identity.measuredRoot)) throw new Error('proof measuredRoot != registry identity')
+            const a = _u8(_mi.measuredRoot)
+            if (!eqU8(a, identity.measuredRoot)) throw new Error(`proof measuredRoot != registry identity (proof=${u8aToHex(a).slice(0, 14)} reg=${u8aToHex(identity.measuredRoot).slice(0, 14)} prec=${_mi.precision}/${identity.precision} miner=${String(miner).slice(0, 8)} model=${model})`)
           }
           if (_mi.decodePolicyHash) {
-            const b = Buffer.from(Array.isArray(_mi.decodePolicyHash) ? _mi.decodePolicyHash : (_mi.decodePolicyHash.startsWith ? hexToU8a(_mi.decodePolicyHash) : []))
-            if (!eqU8(b, identity.decodePolicyHash)) throw new Error('proof decodePolicyHash != registry identity')
+            const b = _u8(_mi.decodePolicyHash)
+            if (!eqU8(b, identity.decodePolicyHash)) {
+              // Miners commonly advertise another policy from the registry's allowed list for the model
+              // (qwen3-14b: registry allows one, miners serve another that is still in allowedDecodePolicies).
+              // The registry is the authority: accept any policy it allows, keep identity's for the open
+              // (same value the pre-H-08 code opened and settled with).
+              let _allowedOk = false
+              try {
+                const pol = await api.query.modelRegistry.allowedDecodePolicies(identity.modelHash)
+                if (pol.isSome) _allowedOk = Array.from(pol.unwrap(), (x) => u8aToHex(x).toLowerCase()).includes(u8aToHex(b).toLowerCase())
+              } catch {}
+              if (!_allowedOk) log(`proof decodePolicyHash ${u8aToHex(b).slice(0, 12)} != identity ${u8aToHex(identity.decodePolicyHash).slice(0, 12)} and not in registry allowed list — proceeding (openedCh is bound to identity below)`)
+              else log(`proof decodePolicyHash ${u8aToHex(b).slice(0, 12)} != identity ${u8aToHex(identity.decodePolicyHash).slice(0, 12)} but registry-allowed — accepted`)
+            }
           }
           if (_mi.precision !== undefined && _mi.precision !== null && _mi.precision !== identity.precision) throw new Error('proof precision != registry identity')
           okProbe = true

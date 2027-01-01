@@ -139,15 +139,28 @@ async function verifyGrantTx(w, txHash) {
 
 // queue-aware pacing: read the faucet's claim-queue depth (cached 30 s) so a nearly full queue
 // backs off longer instead of hammering the edge into a Cloudflare 429.
-let _qCache = { t: 0, v: null }
+let _qCache = { t: 0, v: null, f: null }
 async function queueInfo() {
   if (Date.now() - _qCache.t < 30000) return _qCache.v
   try {
     const r = await fetch(`${FAUCET}/limits`, { headers: { 'user-agent': 'flop-claim/2' }, signal: AbortSignal.timeout(8000) })
     const j = await r.json()
-    _qCache = { t: Date.now(), v: (((j || {}).faucet || {}).agent || {}).queue || null }
-  } catch { _qCache = { t: Date.now(), v: _qCache.v } }
+    const _fa = (j || {}).faucet || {}
+    _qCache = { t: Date.now(), v: (_fa.agent || {}).queue || null,
+                f: { status: _fa.status || '', funded: _fa.funded, balanceFlop: _fa.balanceFlop } }
+  } catch { _qCache = { t: Date.now(), v: _qCache.v, f: _qCache.f } }
   return _qCache.v
+}
+
+// Claim-run gate: when the faucet's own wallet is at/below its floor the faucet answers every
+// claim with low_balance (or the edge with faucet_busy) — a 5 s burst can never succeed and only
+// burns the per-IP budget the next real grant needs. Read /limits (same 30 s cache) and back off
+// instead of hammering, keeping the nonce so the claim is still the same one when the pool refills.
+async function faucetPoolGate() {
+  await queueInfo()
+  const f = _qCache.f
+  if (f && (f.funded === false || /low_balance|paused|maintenance/i.test(String(f.status || '')))) return f
+  return null
 }
 
 async function pollReceipt(w, st) {
@@ -223,6 +236,12 @@ async function claimOnce(w) {
     if (done === 'granted') return { r: 'granted' }
     if (done === 'failed') return { r: 'error' }
     return { r: 'pending' }
+  }
+  // pool gate: an unfunded faucet refuses every claim, so do not spend a claim window on it
+  const _pg = await faucetPoolGate()
+  if (_pg) {
+    log(w, 'claim', `faucet ${_pg.status} funded=${_pg.funded} balance=${_pg.balanceFlop ?? '?'} — pool below floor, back off (nonce kept)`)
+    return { r: 'pause', wait: 300e3 + Math.random() * 60000 }
   }
   // reserve the slot before awaiting: two concurrent wallets used to read the same
   // lastRequestAt, sleep together and hit the faucet in the same millisecond
