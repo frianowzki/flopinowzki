@@ -7,7 +7,7 @@
  * sends the same text every turn (context resets), max_tokens small, waits for the calibrated
  * allowance (gn <= cap * elapsed blocks) and closes cooperatively.
  */
-import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, renameSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, renameSync, existsSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Keyring } from '@polkadot/keyring'
@@ -174,8 +174,8 @@ async function main() {
     const _posInt = (v, d, max) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? Math.min(n, max) : d }
     let turns = _posInt(flag('turns', '3'), 3, 1024)
     const maxTokens = _posInt(flag('max-tokens', '256'), 256, 1024)
-    const maxFlop = parseFlop(flag('escrow', '0.5'))
-    const durationSec = _posInt(flag('duration', '1200'), 1200, 86400)
+    let maxFlop = parseFlop(flag('escrow', '0.5'))
+    let durationSec = _posInt(flag('duration', '1200'), 1200, 86400)
     const _feeC = Number(flag('fee-ceiling', '120'))
     const feeCeiling = Number.isFinite(_feeC) && _feeC > 0 && _feeC <= 200 ? _feeC : 120
     const timeoutMs = _posInt(flag('timeout', '2100'), 2100, 7200) * 1000
@@ -331,6 +331,32 @@ async function main() {
     let _fullMap = {}
     try { _fullMap = JSON.parse(readFileSync(_fullF, 'utf8')) || {} } catch {}
     const isFullMiner = (m) => Number(_fullMap[m] || 0) > Date.now()
+    // OfferNonceUsed guard: several sessions share the same offer list; reserve the (miner,nonce)
+    // on disk with O_EXCL so two of them can never pick the same offer nonce at once.
+    const claimDir = join(STATE, 'offer-claims')
+    const claimPathOf = (m, n) => join(claimDir, `${String(m)}-${String(n)}.claim`)
+    const _claims = []
+    try {
+      process.on('exit', () => { for (const f of _claims) { try { unlinkSync(f) } catch {} } })
+    } catch {}
+    const claimOffer = (m, n) => {
+      const f = claimPathOf(m, n)
+      try {
+        mkdirSync(claimDir, { recursive: true })
+        try { writeFileSync(f, String(process.pid), { flag: 'wx', mode: 0o600 }); _claims.push(f); return true } catch (e) {
+          if (e.code !== 'EEXIST') return true
+          try {
+            if (Date.now() - statSync(f).mtimeMs > 15 * 60 * 1000) {
+              unlinkSync(f)
+              writeFileSync(f, String(process.pid), { flag: 'wx', mode: 0o600 })
+              _claims.push(f)
+              return true
+            }
+          } catch {}
+          return false
+        }
+      } catch { return true }
+    }
     const pickOffer = async (allowForeign = !noForeign) => {
       const head = (await api.rpc.chain.getHeader()).number.toNumber()
       const dbg = { n: 0, fwd: 0, mod: 0, esc: 0, dur: 0, exp: 0, usedn: 0, noep: 0 }
@@ -374,15 +400,42 @@ async function main() {
               if (!Number.isFinite(_sl) || _sl < 2) { dbg.cap = (dbg.cap || 0) + 1; continue }
             } catch (e) { dbg.caperr = (dbg.caperr || 0) + 1; continue }   // H-06: fail closed on capacity read error
           }
+          // reserve this (miner,nonce) for this process before handing it out
+          if (!claimOffer(String(offer.miner), String(offer.nonce))) { dbg.claim = (dbg.claim || 0) + 1; continue }
           return cand
         }
         return undefined
       }
       // strict capacity pass first (>=2 free slots); if nothing is left, fall back to offers
       // without the capacity gate rather than giving up the attempt
-      const hit = (await _pass(true)) || (allowForeign ? await _pass(false) : undefined)
+      let hit = (await _pass(true)) || (allowForeign ? await _pass(false) : undefined)
         || (await _pass(true, true)) || (allowForeign ? await _pass(false, true) : undefined)
       if (hit) return hit
+      // relaxed pass: shorter duration and/or higher escrow (<= FLOP_ESC_CAP_FLOP, default 50)
+      // so a session still opens instead of dying with "pickOffer none"
+      const _escCap = BigInt(Math.round(Number(process.env.FLOP_ESC_CAP_FLOP || 50) * 1e6)) * 10n ** 12n
+      for (const cand of candidates) {
+        const offer = cand.offer
+        if (!offer || offer.forward) continue
+        if (isFullMiner(String(offer.miner)) || noEp.has(String(offer.miner))) continue
+        if (!eqU8(offer.modelHash, identity.modelHash) || offer.precision !== identity.precision) continue
+        if (Number(offer.expiry) <= head + 5) continue
+        if (Number(offer.maxDuration) < 900) continue
+        if (offer.minEscrow > _escCap) continue
+        if (String(offer.miner) !== miner && !epFromDb(String(offer.miner))) continue
+        if (usedNonces.has(String(offer.miner) + ':' + String(offer.nonce))) continue
+        try {
+          const used = await api.query.computeChannel.usedOfferNonces(offer.miner, offer.nonce)
+          if (used.isSome) { usedNonces.add(String(offer.miner) + ':' + String(offer.nonce)); continue }
+        } catch { continue }
+        try { const _sl = await minerSlots(String(offer.miner), head); if (!Number.isFinite(_sl) || _sl < 1) continue } catch { continue }
+        if (!claimOffer(String(offer.miner), String(offer.nonce))) continue
+        maxFlop = offer.minEscrow
+        durationSec = Number(offer.maxDuration)
+        rt = await mkRt()
+        log(`relaxed pick miner=${String(offer.miner).slice(0, 10)} esc=${Number(offer.minEscrow) / 1e18} dur=${offer.maxDuration}`)
+        return cand
+      }
       log('pickOffer none ' + JSON.stringify(dbg) + ' ' + firsts.join(' | ') + ' head=' + head + ' maxFlop=' + maxFlop + ' rtDur=' + rt.maxDuration)
       return undefined
     }
