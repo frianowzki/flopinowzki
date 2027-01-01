@@ -828,11 +828,18 @@ async function main() {
       }
       if (!stale) return
       usedNonces.add(String(signed.offer.miner) + ':' + String(signed.offer.nonce))
-      const next = await adoptOffer(await pickOffer())
+      const _prevS = String(signed.offer.miner)
+      let next = null
+      probed = false
+      for (let _rq = 0; !next && _rq < 4; _rq++) {
+        next = await adoptOffer(await pickOffer())
+        if (!next) await new Promise((r) => setTimeout(r, 2000))
+      }
       if (!next) throw new Error(`offer nonce ${signed.offer.nonce} used/expired before submit and no other unused offer for this miner`)
       signed = next
       accepted = { ...accepted, offer: signed.offer }
       open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+      if (String(signed.offer.miner) !== _prevS) await probeMinerNow(); else probed = true
       log(`offer stale before submit, switched to offer nonce=${signed.offer.nonce}`)
     }
     let opened
@@ -948,8 +955,22 @@ async function main() {
           signed = next
           accepted = { ...accepted, offer: signed.offer }
           open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
-          if (String(signed.offer.miner) !== _prevM) await probeMinerNow()
+          if (String(signed.offer.miner) !== _prevM) await probeMinerNow(); else probed = true
           log(`offer nonce used, retry ${at + 1}/6 with offer nonce=${signed.offer.nonce}`)
+          continue
+        }
+        if (/MinerCapacityFullyReserved/.test(m) && at < 6) {
+          log(`miner capacity full on open (${m.slice(0, 60)}) — mark full 4m, switch offer`)
+          try { _fullMap[miner] = Date.now() + 240000; writeFileSync(_fullF, JSON.stringify(_fullMap)) } catch {}
+          const _prevMc = String(signed.offer.miner)
+          probed = false
+          const nextC = await adoptOffer(await pickOffer())
+          if (!nextC) throw e
+          signed = nextC
+          accepted = { ...accepted, offer: signed.offer }
+          open = { ...accepted, minerSignature: signed.minerSignature, agentSignature: signOfferAcceptance(rt.genesisHash, accepted, key) }
+          if (String(signed.offer.miner) !== _prevMc) await probeMinerNow(); else probed = true
+          log(`capacity-full retry ${at + 1}/6 with offer nonce=${signed.offer.nonce}`)
           continue
         }
         if (/unconfirmed/i.test(m)) {
