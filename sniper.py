@@ -755,7 +755,12 @@ def main():
                 if sn > 0 and exp_gn / sn > min(1500, max(400, dur - 280)):
                     log('skip %s snap=%d expGn=%.1fM wait~%dblk' % (str(o.get('miner'))[:8], sn, exp_gn / 1e6, int(exp_gn / sn)))
                     continue
-                esc = round(min(MAX_ESCROW_FLOP, max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05, (ESCROW_SOFT_CAP if ESCROW_SOFT_CAP > 0 else 0.0))), 2)
+                _esc_base = max(ESCROW_FLOOR, minme * 1.05 + 0.01, want * 1.05)
+                # escrow tiers: <=20 turns -> no forced 5 FLOP floor (just floor/minEsc/want),
+                # >20 turns -> at least SOFT_CAP (5), higher turns scale up via want*1.05
+                if turns_est > 20 and ESCROW_SOFT_CAP > 0:
+                    _esc_base = max(_esc_base, ESCROW_SOFT_CAP)
+                esc = round(min(MAX_ESCROW_FLOP, _esc_base), 2)
                 if esc + 0.01 < minme * 1.05:
                     log('skip %s esc cap: minEsc %.2f > SNIPER_MAX_ESCROW_FLOP' % (str(o.get('miner'))[:8], minme)); continue  # min-escrow only: voucher = min(escrow, gn*2e-8) so extra escrow buys nothing
                 _cand_key = (str(o.get('miner'))[:8], dur, round(esc, 2))
