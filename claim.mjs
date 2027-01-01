@@ -111,9 +111,13 @@ async function verifyGrantTx(w, txHash) {
     let paid = 0
     try {
       const pstr = JSON.stringify(d.params || {})
-      const re = new RegExp('"dest"\\s*:\\s*\\{[^}]*"Id"\\s*:\\s*"' + w.address + '"\\s*\\}[^}]*"value"\\s*:\\s*"?([0-9]+)', 'g')
+      // explorer prints planck values with thousands separators ("15,000,000,000,000,000,000"):
+      // capture the whole comma-grouped number and strip the separators — a [0-9]+ capture read
+      // "15,000..." as 15 and every real grant was rejected as dust (measured 12:24Z, a 15 FLOP
+      // grant to this wallet logged "tx pays only 1.5e-17 FLOP — NOT a fresh grant").
+      const re = new RegExp('"dest"\\s*:\\s*\\{[^}]*"Id"\\s*:\\s*"' + w.address + '"\\s*\\}[^}]*"value"\\s*:\\s*"?([0-9][0-9,_]*)', 'g')
       let mm
-      while ((mm = re.exec(pstr))) paid += Number(mm[1]) / 1e18
+      while ((mm = re.exec(pstr))) paid += Number(String(mm[1]).replace(/[,_]/g, '')) / 1e18
     } catch {}
     if (!(paid > 0)) return { ok: false, why: 'tx does not pay this wallet' }
     if (paid < 1) return { ok: false, why: `tx pays only ${paid} FLOP` }

@@ -940,6 +940,11 @@ async function main() {
           // prefer a full prompt: use only as many turns as the budget needs (faster cycle, bigger gN/turn)
           const fitT = Math.floor(budgetGn / (gnFull * CAL))
           const MAXT = Math.max(1, Math.min(capT, fitT > 0 ? fitT : capT))
+          // floor: a shrink below the caller's minimum (volume min_turns 20) means this channel can
+          // never earn a real voucher — abort instead of running a 1-turn session
+          const _minT = Math.max(1, Number(flag('min-turns', process.env.FLOP_MIN_TURNS || '20')) || 20)
+          const _floor = Math.min(_minT, turns)
+          if (MAXT < _floor) throw new Error(`snapshot cap too low: fit turns ${MAXT} < min ${_floor} (snap=${snap})`)
           if (budgetGn >= MAXT * gnFull * CAL) {
             // only trim: the caller's --turns (volume 12-48, long 80-400) is a ceiling, never raised
             if (turns > MAXT) { log(`auto turns ${turns} -> ${MAXT} (full prompt, snap=${snap}, budgetGn=${budgetGn})`); turns = MAXT }
